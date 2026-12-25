@@ -68,7 +68,7 @@ export function inferLoop(test: Expr, scope: Scope, body: Stmt[]) {
     update.right.value > 0
       ? BigInt(update.right.value)
       : 1n;
-  const lookahead = offset?.right.kind === 'literal' ? BigInt(offset.right.value) : 0n;
+  const lookahead = offset?.right.kind === 'literal' ? BigInt(offset.right.value!) : 0n;
   const slack = step - 1n - lookahead;
   // Subtract from the index to avoid overflowing a large bound.
   const upper = slack > 0n ? binary('-', left, literal(slack)) : left;

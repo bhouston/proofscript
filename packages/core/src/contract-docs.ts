@@ -1,8 +1,8 @@
 import ts from 'typescript';
 import { tagExpression } from './contract-expression.js';
 import { dependencies } from './engine.js';
-import type { Policy } from './declared-sorts.js';
-import type { Fn, Location } from './ir.js';
+import { nilOf, type Policy } from './declared-sorts.js';
+import { sortParts, type Fn, type Location, type Sort } from './ir.js';
 import { resolveSymbol } from './module-scope.js';
 import { proofOnly, refinement, type Parsed } from './syntax.js';
 import { location } from './unsupported.js';
@@ -69,7 +69,17 @@ export function contractDocs(source: ts.SourceFile, checker: ts.TypeChecker, inp
   const key = (loc: Location) => [loc.file, loc.line, loc.column].join(':');
   for (const fn of input.functions)
     dependencies(fn, (e) => {
-      if (e.kind === 'convert') conversions.set(key(e.loc), e.target);
+      if (e.kind !== 'convert') return;
+      const { operand, target } = e;
+      if (operand.kind === 'literal' && (operand.value === null || operand.value === undefined)) return;
+      // Adding or excluding null and undefined does not convert the number. IR names are unique in a function.
+      const { name } = operand.kind === 'var' ? operand : { name: undefined };
+      const declared = fn.ensures.some((p) => p.result === name)
+        ? fn.sort
+        : fn.params.find((p) => p.name === name)?.sort;
+      const own = operand.kind === 'convert' ? operand.target : (declared as Sort | undefined);
+      if (own && sortParts(own).base === sortParts(target).base) return;
+      conversions.set(key(e.loc), target);
     });
 
   // A type as it can be written in a comment of either output, where the
@@ -114,7 +124,16 @@ export function contractDocs(source: ts.SourceFile, checker: ts.TypeChecker, inp
       return print(root, (child) => {
         if (ts.isCallExpression(child) && ts.isIdentifier(child.expression)) {
           const spec = resolveSymbol(child.expression, checker)?.declarations?.[0];
-          if (spec && ts.isFunctionDeclaration(spec) && proofOnly(spec))
+          if (spec && ts.isFunctionDeclaration(spec) && proofOnly(spec)) {
+            // TypeScript narrows only a name, and the definition repeats the argument.
+            for (const arg of child.arguments) {
+              const nil = nilOf(checker.getTypeAtLocation(arg));
+              if ((nil.null || nil.undefined) && !ts.isIdentifier(arg))
+                throw new Inexpressible(
+                  at,
+                  'An argument that can be null or undefined has a JSDoc form only as a name',
+                );
+            }
             return inline(
               spec,
               spec.parameters.map((_, i) =>
@@ -122,6 +141,7 @@ export function contractDocs(source: ts.SourceFile, checker: ts.TypeChecker, inp
               ),
               at,
             );
+          }
         }
         if (ts.isArrowFunction(child)) {
           const inner = new Map(bound);
@@ -194,11 +214,10 @@ export function contractDocs(source: ts.SourceFile, checker: ts.TypeChecker, inp
       const name = refinement(source, type.typeName.text);
       if (!name) return;
       const spec = source.statements.find((s) => ts.isFunctionDeclaration(s) && s.name?.text === name);
-      add(
-        tag,
-        inline(spec as ts.FunctionDeclaration, [converted(value, at, location(at))], location(at)),
-        location(at),
-      );
+      const text = inline(spec as ts.FunctionDeclaration, [converted(value, at, location(at))], location(at));
+      // The predicate says nothing about an optional parameter that is left out.
+      const optional = ts.isParameter(at) && at.questionToken && !at.initializer;
+      add(tag, optional ? `${value} === undefined || ${text}` : text, location(at));
     }
     for (const p of node.parameters) refined(p.type, 'requires', p.name.getText(), p);
     refined(node.type, 'ensures', 'result', node.type!);

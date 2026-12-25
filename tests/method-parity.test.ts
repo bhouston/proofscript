@@ -427,6 +427,15 @@ return r;`,
     body: 'return a + step;',
   },
   {
+    name: 'nullable parameter',
+    gap: 'Expected a parameter with a supported JSDoc type',
+    params: { x: 'int | null' },
+    returns: 'int',
+    ensures: 'result === (x === null ? 0 : x)',
+    wrong: 'result === x',
+    body: 'return x ?? 0;',
+  },
+  {
     name: 'call of a verified function',
     before: `/**
  * @param {int} n

@@ -86,7 +86,7 @@ test.each([
   [scan, 'let j=data.length-1;j>=0;--j){\n  if(data[j]', 'let j=5n;j>=0n;--j){\n  if(data[0]', unsupported],
   [scan, 'return true;', 'return true; --j;', invariant],
   [scan, 'return true;', 'return true; break;', postcondition],
-  [scan, 'return true', 'return\ntrue', 'Expected bigint, number, boolean'],
+  [scan, 'return true', 'return\ntrue', 'Unsupported statement'],
   [scan, 'return false', 'return true', postcondition],
   [scan, '>=65535', '>=65536', postcondition],
   [scan, '>=65535', '<65535', postcondition],

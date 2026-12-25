@@ -1,4 +1,5 @@
 import ts from 'typescript';
+import { refuseNil } from './declared-sorts.js';
 import type { Expr, Field, Shape, Sort } from './ir.js';
 import { numericAnnotationName } from './jsdoc-numeric.js';
 import { dateHint } from './unsupported.js';
@@ -193,6 +194,7 @@ function fieldsOf(
       fail(prop, 'Expected a required readonly data field');
     const name = prop.name.text;
     const kind = prop.type.kind;
+    refuseNil(prop.type, checker, 'Record fields');
     const numericType = numericAnnotationName(prop.type, checker);
     const sort =
       kind === ts.SyntaxKind.BigIntKeyword

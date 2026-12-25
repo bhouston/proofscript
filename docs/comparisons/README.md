@@ -20,7 +20,7 @@ RattleScript is the version in this repository. The other revisions are [LemmaSc
 
 | Gap in RattleScript                                              | Tools that do it                                                     | Issue                                                       |
 | ---------------------------------------------------------------- | -------------------------------------------------------------------- | ----------------------------------------------------------- |
-| `null` and `undefined`                                           | LemmaScript, Theorem, esverify, RefScript                            | [#271](https://github.com/bhouston/rattlescript/issues/271) |
+| `null` in fields, arrays and methods                             | LemmaScript                                                          | [#525](https://github.com/bhouston/rattlescript/issues/525) |
 | Arrays of objects                                                | LemmaScript, RefScript, and Theorem, formver-ts and esverify in part | [#270](https://github.com/bhouston/rattlescript/issues/270) |
 | Object fields that are not `readonly`                            | LemmaScript, Theorem, RefScript                                      | [#394](https://github.com/bhouston/rattlescript/issues/394) |
 | Writes to object parameters                                      | Theorem, RefScript                                                   | [#490](https://github.com/bhouston/rattlescript/issues/490) |

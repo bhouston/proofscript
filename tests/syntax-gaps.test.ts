@@ -103,7 +103,10 @@ test('checked exports apply defaults before the argument guards', async () => {
 });
 
 test.each([
-  ['export function f(a: number, b?: number): number { return a; }', 'Optional parameters without a default'],
+  [
+    'export function f(a: number, b?: readonly number[]): number { return a; }',
+    'Only a bigint, number, boolean or string parameter can be optional',
+  ],
   ['export function f(a: number, b = a): number { return b; }', 'Parameter defaults must be closed constant'],
   [
     'function g(): number { return 1; }\nexport function f(a: number, b = g()): number { return b; }',
@@ -112,7 +115,7 @@ test.each([
   ['export function f(...xs: number[]): number { return 0; }', 'Only simple required parameters'],
   [
     'export function f(a: number, b = 1): number { return a; }\nexport function g(): number { return f(1, undefined); }',
-    "Unknown or unsupported variable 'undefined'",
+    'Expected number, got undefined',
   ],
 ])('rejects %s', async (body, message) => {
   const { messages } = await check(body);
@@ -132,9 +135,6 @@ test('nullish coalescing on a non-nullable value is that value', async () => {
     await check(`
       export function same(a: number): number { requires(a >= 0 && a <= 9); ensures((r: number) => r === a + 7); return (a ?? 0) + 7; }`),
   ).toEqual({ verified: ['same'], messages: [] });
-  expect(
-    (await check('export function f(a: number): number { return (a > 0 ? a : undefined) ?? 0; }')).messages,
-  ).toEqual(['Nullish coalescing needs a left operand whose type excludes null and undefined']);
 });
 
 test('top-level constants inline their closed initializer in each numeric mode', async () => {

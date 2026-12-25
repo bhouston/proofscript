@@ -1,8 +1,8 @@
 import ts from 'typescript';
 import type { TrustedDeclaration } from './assumptions.js';
-import { declared, primitive, type Policy } from './declared-sorts.js';
-import { isArray, isCollection } from './ir.js';
-import type { ArraySort, Expr, Fn, Param, Shape, Sort, Stmt } from './ir.js';
+import { declared, primitive, scalarAnnotation, type Policy } from './declared-sorts.js';
+import { isArray, isCollection, isNullable, sortParts } from './ir.js';
+import type { ArraySort, Expr, Fn, Param, Scalar, Shape, Sort, Stmt } from './ir.js';
 import { numericAnnotationName } from './jsdoc-numeric.js';
 import type { Libraries } from './library.js';
 import type { Scope } from './loop-inference.js';
@@ -72,14 +72,12 @@ export function marker(checker: ts.TypeChecker, call: ts.CallExpression) {
   return (binding.propertyName ?? binding.name).text;
 }
 
+/** The name of a parameter. One of a function can have a default or be optional. */
 export function parameterName(param: ts.ParameterDeclaration, defaults = false) {
-  if (param.questionToken && !param.initializer && defaults)
-    fail(param, 'Optional parameters without a default are unsupported. Give the parameter a constant default');
   if (
     !ts.isIdentifier(param.name) ||
     param.dotDotDotToken ||
-    param.questionToken ||
-    (param.initializer && !defaults) ||
+    ((param.questionToken || param.initializer) && !defaults) ||
     param.modifiers?.length ||
     param.name.text === 'this'
   ) {
@@ -175,6 +173,8 @@ export class Lowering {
   readonly policy: Policy;
   readonly mixed: boolean;
   readonly float64: boolean;
+  /** Whether values can be null or undefined. Methods have rules of their own for them. */
+  readonly nullable: boolean;
   /** The update of each enclosing loop, innermost last, replayed before a continue. */
   readonly tails: Stmt[][] = [];
   /** Constants whose initializer divides two safe integers, with the divisor. */
@@ -244,6 +244,7 @@ export class Lowering {
     } = signature);
     this.mixed = this.policy.mixed;
     this.float64 = this.policy.floating;
+    this.nullable = !this.methods;
     this.scan(this.declaration);
     for (const entry of this.fn.records ?? []) {
       const param = this.declaration.parameters.find((p) => p.name.getText() === entry.name)!;
@@ -331,7 +332,30 @@ export class Lowering {
 
   // A scalar refinement is a named predicate. Translate it into ordinary
   // obligations so calls, local writes and returns all use the same solver.
-  obligation(type: ts.TypeNode | undefined, name: string, at: ts.Node) {
+  obligation(
+    type: ts.TypeNode | undefined,
+    name: string,
+    at: ts.Node,
+    sort: Param['sort'] | undefined,
+  ): { expr: Expr; refinement: string } | undefined {
+    if (isNullable(sort)) {
+      const inner = this.freshCallbackBinding();
+      const { base } = sortParts(sort);
+      const check = this.obligation(scalarAnnotation(type), inner, at, base);
+      if (!check) return;
+      const loc = location(at);
+      const operand: Expr = { kind: 'var', name, loc };
+      const missing: Expr = { kind: 'literal', value: null, loc };
+      const value: Expr = { kind: 'convert', target: base as Scalar, operand, loc };
+      const expr: Expr = {
+        kind: 'conditional',
+        test: { kind: 'binary', op: '==', left: operand, right: missing, loc },
+        yes: { kind: 'literal', value: true, loc },
+        else: { kind: 'binding', name: inner, value, body: check.expr, loc },
+        loc,
+      };
+      return { ...check, expr };
+    }
     const inner =
       type && ts.isTypeOperatorNode(type) && type.operator === ts.SyntaxKind.ReadonlyKeyword ? type.type : type;
     const array = inner && ts.isArrayTypeNode(inner) ? inner : undefined;
@@ -358,8 +382,8 @@ export class Lowering {
     return { expr, refinement: type.typeName.text };
   }
 
-  write(stmt: Stmt, type: ts.TypeNode | undefined, name: string, at: ts.Node): Stmt[] {
-    const check = this.obligation(type, name, at);
+  write(stmt: Stmt, type: ts.TypeNode | undefined, name: string, at: ts.Node, sort: Sort): Stmt[] {
+    const check = this.obligation(type, name, at, sort);
     return check ? [stmt, { kind: 'assert', loc: location(at), ...check }] : [stmt];
   }
 

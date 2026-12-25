@@ -1,4 +1,4 @@
-import { isArray, type Expr, type Fn, type ProofDiagnostic } from './ir.js';
+import { isArray, isNullable, sortParts, type Expr, type Fn, type ProofDiagnostic, type Scalar } from './ir.js';
 
 /** One candidate replacement considered by {@link reviewContracts}. */
 export interface ReviewCase {
@@ -19,17 +19,24 @@ export interface ReviewCase {
 }
 
 function* candidates(fn: Fn): Generator<[string, Expr]> {
-  const { sort, loc } = fn;
+  const { loc } = fn;
+  const { base, ...nil } = sortParts(fn.sort);
+  const sort = base as Scalar;
+  const convert = (operand: Expr): Expr =>
+    isNullable(fn.sort) ? { kind: 'convert', target: fn.sort, operand, loc } : operand;
+  if (nil.null) yield ['null', convert({ kind: 'literal', loc, value: null })];
+  if (nil.undefined) yield ['undefined', convert({ kind: 'literal', loc, value: undefined })];
   const floating = sort === 'float64' || sort === 'float32';
   const values =
     sort === 'boolean' ? [false, true] : sort === 'bigint' ? [0n, 1n] : sort === 'string' ? ['', 'a'] : [0, 1];
   for (const value of values) {
     const shown = typeof value === 'string' ? JSON.stringify(value) : String(value) + (sort === 'bigint' ? 'n' : '');
-    yield [shown, { kind: 'literal', loc, value, floating }];
+    yield [shown, convert({ kind: 'literal', loc, value, floating })];
   }
   for (const { name, sort: input } of fn.params) {
-    if (input === sort) yield [name, { kind: 'var', loc, name }];
-    if (sort === 'number' && isArray(input)) yield [name + '.length', { kind: 'length', loc, name }];
+    if (input === fn.sort) yield [name, { kind: 'var', loc, name }];
+    else if (input === sort) yield [name, convert({ kind: 'var', loc, name })];
+    if (sort === 'number' && isArray(input)) yield [name + '.length', convert({ kind: 'length', loc, name })];
   }
 }
 
@@ -53,7 +60,7 @@ export async function reviewFunction(
     // private binding so it cannot capture any source parameter.
     const result = '#original';
     const loc = fn.loc;
-    const op = fn.sort === 'float64' || fn.sort === 'float32' ? 'is' : '===';
+    const op = sortParts(fn.sort).base?.startsWith('float') ? 'is' : '===';
     const equal: Expr = { kind: 'binary', loc, op, left: { kind: 'var', name: result, loc }, right: expr };
     const difference = await check({ ...fn, ensures: [{ result, expr: equal }] });
     if (!difference) results.push({ ...base, status: 'equivalent' });

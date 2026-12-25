@@ -120,6 +120,11 @@ test.each<[string, string, Files]>([
     "import type { Count } from './b.js';",
     { 'b.ts': 'export const Count = 1;\nexport type Count = int;' },
   ],
+  [
+    'a member of another type',
+    "import type { Pixel } from './b.js';\ntype Count = Pixel['n'];",
+    { 'b.ts': 'export interface Pixel { readonly n: int }' },
+  ],
 ])('%s cannot hide the obligation of a numeric type', async (_, statement, givenFiles) => {
   let files = givenFiles;
   files = { ...files, 'b.ts': "import type { int } from '@rattlescript/core';\n" + files['b.ts'] };
