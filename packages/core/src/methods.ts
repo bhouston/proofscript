@@ -27,7 +27,7 @@ import {
   unwrapped,
   type TypedPlace,
 } from './field-types.js';
-import { bindingOf, isGlobal } from './scopes.js';
+import { bindingOf, bindingsOf, isGlobal } from './scopes.js';
 import { extensionOf, javascriptFile } from './extensions.js';
 import { nullableDomain } from './null-guard.js';
 import { dirname, resolve } from 'node:path';
@@ -1396,8 +1396,11 @@ export class Methods {
   // Values that a name or a field held at some time, in no known order. Only a
   // declared type, a class or an object literal tells what it may still hold.
   private earlier(values: ts.Expression[], seen: ReadonlySet<ts.Node>) {
-    return values
-      .flatMap((value) => this.origins(value, seen))
+    return this.unordered(values.flatMap((value) => this.origins(value, seen)));
+  }
+
+  private unordered(sources: Origin[]) {
+    return sources
       .filter(({ literal }) => !literal || !isAbsent(literal))
       .flatMap((source) => {
         if (!source.literal || ts.isNewExpression(source.literal)) return source;
@@ -1406,8 +1409,14 @@ export class Methods {
   }
 
   private nameOrigins(node: ts.Identifier, seen: ReadonlySet<ts.Node>): Origin[] {
-    const name = bindingOf(node);
-    if (!name) return [isAbsent(node) ? { literal: node } : {}];
+    const names = bindingsOf(node);
+    if (!names.length) return [isAbsent(node) ? { literal: node } : {}];
+    const sources = names.flatMap((name) => this.declarationOrigins(name, node, seen));
+    // A `var` that is declared again holds the value of either declaration.
+    return names.length > 1 ? [{}, ...this.unordered(sources)] : sources;
+  }
+
+  private declarationOrigins(name: ts.Identifier, node: ts.Identifier, seen: ReadonlySet<ts.Node>): Origin[] {
     const { parent } = name;
     if (ts.isClassLike(parent) && !moduleWrites(name.getSourceFile()).bindings.has(name.text))
       return [{ literal: node }];

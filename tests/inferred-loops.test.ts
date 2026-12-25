@@ -256,3 +256,70 @@ test('a counter that a body moves back keeps its lower bound, and its start is n
   const wrong = await verify([fixture(source.replace('0 <= r', 'a <= r'), 'back.ts')]);
   expect(wrong.diagnostics[0]?.message).toMatch(/^Postcondition failed/);
 });
+
+// The bound of a counter in a countdown is the distance from the start, also where the test updates the index.
+const backward = [
+  ['a.length', 'for (let i = a.length - 1; i >= 0; i--)'],
+  ['a.length', 'let i = a.length;\nwhile (i--)'],
+  ['n', 'for (let i = n - 1; i >= 0; i--)'],
+] as const;
+const steps = [
+  'if (a[i] === 1) r++;',
+  'if (a[i] > 0) { if (a[i] === 1) r++; }',
+  'if (a[i] !== 1) { if (i > 5) r = 0; } else { r++; }',
+  'if (a[i] !== 1) continue;\nr++;',
+];
+const counts = backward.flatMap(([size, head]) => steps.map((step) => [head, step, size] as const));
+const counting = (head: string, step: string, ensures: string) => `/**
+ * @param {readonly number[]} a
+ * @param {int} n
+ * @returns {int}
+ * @requires 0 <= n && n <= a.length
+ * @ensures ${ensures}
+ */
+export function count(a, n) {
+  let r = 0;
+  ${head} { ${step} }
+  return r;
+}`;
+test.each(counts)('bounds a counter in %s { %s }', async (head, step, size) => {
+  const right = counting(head, step, `0 <= result && result <= ${size}`);
+  expect((await verify([fixture(right, 'count.js')])).diagnostics).toEqual([]);
+  // Node reaches the bound, so a smaller one and a larger step are wrong.
+  const run = async (source: string) =>
+    (await import('data:text/javascript,' + encodeURIComponent(source))).count([1, 1, 1], 3);
+  expect(await run(right)).toBe(3);
+  const double = right.replace('r++', 'r += 2');
+  expect(await run(double)).toBe(6);
+  for (const wrong of [right.replace('result <= ', 'result < '), double]) {
+    const report = await verify([fixture(wrong, 'count.js')]);
+    expect(report.verified).toEqual([]);
+    expect(report.diagnostics[0]?.message).toMatch(/^(Postcondition failed|Unsafe integer arithmetic)/);
+  }
+});
+
+test('bounds a sum and a falling counter in a countdown', async () => {
+  const source = `/**
+ * @param {readonly int[]} xs
+ * @returns {int}
+ * @requires xs.length <= 1000 && xs.every((x) => 0 <= x && x <= 100)
+ * @ensures 0 <= result && result <= 100 * xs.length
+ */
+export function sum(xs) {
+  let s = 0;
+  for (let i = xs.length - 1; i >= 0; i--) s += xs[i];
+  return s;
+}
+/** @param {readonly number[]} xs @returns {int} @ensures -xs.length <= result && result <= 0 */
+export function fall(xs) {
+  let r = 0;
+  let i = xs.length;
+  while (i--) if (xs[i] === 1) r--;
+  return r;
+}`;
+  expect((await verify([fixture(source, 'sum.js')])).diagnostics).toEqual([]);
+  const wrong = source.replace('<= 100 * xs', '<= 99 * xs').replace('-xs.length <=', '-xs.length <');
+  const report = await verify([fixture(wrong, 'sum.js')]);
+  expect(report.verified).toEqual([]);
+  expect(report.diagnostics).toHaveLength(2);
+});

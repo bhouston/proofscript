@@ -596,6 +596,16 @@ test.each([
   ['one arm', holder(`v ? new One() : ${literal}`), `v ? new One() : ${literal}`],
   ['local', holder('o', '', `const o = ${literal};`), 'o'],
   ['reassigned local', holder('o', '', `let o = null;\no = ${literal};`), 'o'],
+  [
+    'local declared again',
+    holder('new One()', 'set(v) { if (v) { var o = new One(); } else { var o = new Other(); } this.one = o; }'),
+    'o',
+  ],
+  [
+    'local declared again and assigned',
+    holder('new One()', 'set() { var o = new One(); var o = new One(); o = new Other(); this.one = o; }'),
+    'o',
+  ],
   ['another field', holder('this.o'), 'this.o'],
   ['another method', holder('new One()', `set() { this.one = ${literal}; }`), literal],
   ['a function', holder('new One()', '', `${typedH}export function f(h) { h.one = ${literal}; }`), literal],
@@ -629,6 +639,13 @@ test.each([
   ['null first', holder('null', 'set() { this.one = new One(); }')],
   ['declared parameter', holder('new One()', '\n/** @param {One} o */\nset(o) { this.one = o; }')],
   ['untyped parameter', holder('v')],
+  [
+    'local declared again',
+    holder(
+      'new One()',
+      'set(v) { var o = null; if (v) { var o = new One(); } else { var o = new Two(); } this.one = o; }',
+    ),
+  ],
   ['literal in another object', holder('new One()', `copy() { const data = {}; data.one = ${literal}; return data; }`)],
   [
     'array for export',
