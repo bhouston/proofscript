@@ -2,6 +2,7 @@ import { dom } from './platforms.js';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { runInNewContext } from 'node:vm';
 import { afterAll, expect, test } from 'vitest';
 import { verify } from '../packages/core/src/verify.js';
 
@@ -5105,4 +5106,54 @@ test('members without a contract that keep the invariant verify', async () => {
   const { verified, diagnostics } = await check({ name: 'kept', source });
   expect(diagnostics).toEqual([]);
   expect(verified).toHaveLength(4);
+});
+
+// TypeScript gives every declaration of a `var` the type of the first one.
+const redeclared = (body: string) => `class Rate {
+  /** @returns {number}
+   * @ensures result === 1 */
+  get() { return 1; }
+}
+class Fast extends Rate {}
+class Other { get() { return 3; } }
+class Holder {
+  constructor() {
+    /** @type {Rate} */
+    this.rate = new Rate();
+  }
+  /** @returns {number}
+   * @ensures result === 1 */
+  read() { return this.rate.get(); }
+}
+function make() { return new Other(); }
+function use(holder) { ${body} }
+`;
+const result = (source: string) =>
+  runInNewContext(`${source}\nconst holder = new Holder(); use(holder); holder.read()`) as number;
+
+test.each([
+  'var r = new Rate(); var r = make(); holder.rate = r;',
+  '{ var r = [new Rate()]; } { var r = [new Other()]; holder.rate = r[0]; }',
+  'var r = new Rate(); var { r } = { r: new Other() }; holder.rate = r;',
+  'var r = new Rate(); for (var r of [new Other()]) holder.rate = r;',
+  'var C = Rate; var C = Other; holder.rate = new C();',
+])('a var declared again cannot hide another class: %s', async (body) => {
+  const source = redeclared(body);
+  expect(result(source)).toBe(3);
+  const { verified, diagnostics } = await check({ name: 'redeclared', isolated: true, source });
+  expect(verified).toEqual([]);
+  expect(diagnostics[0]!.message).toMatch(/^The var \w is declared again with a value of another class\. /);
+});
+
+test.each([
+  'var r = new Rate(); var r = new Fast(); holder.rate = r;',
+  'var r = new Rate(); holder.rate = r; var r = null;',
+  'for (var i = 0; i < 2; i++) {} for (var i = 0; i < 3; i++) {}',
+  '{ let r = new Other(); } { let r = new Rate(); holder.rate = r; }',
+])('a var declared again with a value that fits verifies: %s', async (body) => {
+  const source = redeclared(body);
+  expect(result(source)).toBe(1);
+  const { verified, diagnostics } = await check({ name: 'redeclared', isolated: true, source });
+  expect(diagnostics).toEqual([]);
+  expect(verified).toEqual(['Rate.get', 'Holder.read']);
 });
