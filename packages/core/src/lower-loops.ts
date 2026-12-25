@@ -30,7 +30,7 @@ export function loop(
   head: (inner: Scope) => Stmt[] = () => [],
   tail: Stmt[] = [],
   counter = false,
-): Stmt {
+): Stmt[] {
   const { checker, fn, tails } = lowering;
   const statements = ts.isBlock(node.statement) ? node.statement.statements : [node.statement];
   const invariants: Expr[] = [];
@@ -64,8 +64,11 @@ export function loop(
   tails.pop();
   const inferred: { invariant?: string; decreases?: string } = {};
   let candidates: Expr[] | undefined;
+  // Unique, so that no loop inside this one changes it.
+  const start = '#start' + node.pos;
+  const before: Stmt[] = [];
   if (!invariants.length || !decreases || counter) {
-    const candidate = inferLoop(test, scope, body);
+    const candidate = inferLoop(test, scope, body, start, (index) => counter || startsAt(lowering, node, index, '0'));
     if (!candidate)
       fail(
         node,
@@ -74,8 +77,11 @@ export function loop(
           : 'Unsupported loop. Add /** @invariant ... @decreases ... */ directly before it, or start the body with invariant(...) followed by decreases(...)',
       );
     if (!invariants.length) {
+      const { index, sort, limit, guesses } = candidate;
       inferred.invariant = candidate.bounds;
-      candidates = guess(candidate.index, candidate.sort, candidate.limit, scope, body, fn, 'down' in candidate);
+      candidates = guess(index, sort, limit, scope, body, fn, 'down' in candidate, guesses);
+      const loc = location(node);
+      if (candidate.start) before.push({ kind: 'const', name: start, expr: { kind: 'var', name: index, loc }, loc });
     }
     if (!invariants.length || counter) invariants.push(candidate.invariant);
     if (!decreases) {
@@ -83,16 +89,35 @@ export function loop(
       inferred.decreases = candidate.distance;
     }
   }
-  return {
-    kind: 'while',
-    loc: location(node),
-    test,
-    invariants,
-    decreases,
-    inferred,
-    body,
-    ...(candidates?.length && { candidates }),
-  };
+  return [
+    ...before,
+    {
+      kind: 'while',
+      loc: location(node),
+      test,
+      invariants,
+      decreases,
+      inferred,
+      body,
+      ...(candidates?.length && { candidates }),
+    },
+  ];
+}
+
+/** Whether the last mention of a local before a loop declares it with this literal. The engine still checks the bounds. */
+function startsAt(lowering: Lowering, node: ts.IterationStatement, name: string, value: string) {
+  const { parent } = node;
+  const before: ts.Node[] = ts.isBlock(parent) ? parent.statements.slice(0, parent.statements.indexOf(node)) : [];
+  if (ts.isForStatement(node) && node.initializer) before.push(node.initializer);
+  const names = (n: ts.Node): boolean =>
+    (ts.isIdentifier(n) && lowering.irName(n) === name) || !!ts.forEachChild(n, names);
+  const last = before.findLast(names);
+  const list = last && ts.isVariableStatement(last) ? last.declarationList : last;
+  return (
+    !!list &&
+    ts.isVariableDeclarationList(list) &&
+    list.declarations.some((d) => names(d.name) && d.initializer?.getText().replace(/n$/, '') === value)
+  );
 }
 
 // `for (const x of xs)` over a readonly array parameter or const array local reads `xs[k]` for a
@@ -178,7 +203,7 @@ export function forOf(lowering: Lowering, node: ts.ForOfStatement, scope: Scope)
   };
   return [
     { loc: kLoc, kind: 'let', name: k, expr: { loc: kLoc, kind: 'literal', value: 0 } },
-    loop(lowering, node, inner, test, head, [next], true),
+    ...loop(lowering, node, inner, test, head, [next], true),
   ];
 }
 
@@ -194,5 +219,5 @@ export function forLoop(lowering: Lowering, node: ts.ForStatement, scope: Scope)
   const test = condition(lowering, node.condition, inner);
   const update = node.incrementor ? assign(lowering, node.incrementor, node.incrementor, inner) : [];
   if (!update) fail(node.incrementor!, 'Expected an update such as i++, i--, i += c or i -= c');
-  return [...start, loop(lowering, node, inner, test, undefined, update)];
+  return [...start, ...loop(lowering, node, inner, test, undefined, update)];
 }

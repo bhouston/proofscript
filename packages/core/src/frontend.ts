@@ -440,7 +440,7 @@ function statement(lowering: Lowering, node: ts.Statement, scope: Scope): Stmt[]
   const own = methods?.statement(lowering, node, scope);
   if (own) return own;
   const loc = location(node);
-  if (ts.isWhileStatement(node)) return [loop(lowering, node, scope, condition(lowering, node.expression, scope))];
+  if (ts.isWhileStatement(node)) return loop(lowering, node, scope, condition(lowering, node.expression, scope));
   if (ts.isForStatement(node)) return forLoop(lowering, node, scope);
   if (ts.isForOfStatement(node)) return forOf(lowering, node, scope);
   if (ts.isLabeledStatement(node)) fail(node, 'Labeled statements, break and continue are unsupported');

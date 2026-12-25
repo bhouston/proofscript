@@ -14,11 +14,20 @@ export type Scope = Map<string, Param['sort']>;
 
 // Only propose facts about simple integer guards. The engine checks them
 // exactly like user clauses, even if the body changes the bound or counter.
-export function inferLoop(test: Expr, scope: Scope, body: Stmt[]) {
+// `start` names the value of the counter before the loop, for a counter that
+// `startsAtZero` does not recognize. A start past the limit runs no iteration,
+// so the bounds admit it.
+export function inferLoop(
+  test: Expr,
+  scope: Scope,
+  body: Stmt[],
+  start: string,
+  startsAtZero: (index: string) => boolean,
+) {
   let guard = test;
   while (guard.kind === 'binary' && guard.op === '&&') guard = guard.left;
   if (guard.kind !== 'binary') return;
-  if (guard.op === '>=') return countdown(guard, scope, body);
+  if (guard.op === '>=') return countdown(guard, scope, body, start);
   if (guard.op !== '<') return;
   const { right, loc } = guard;
   const offset =
@@ -68,16 +77,35 @@ export function inferLoop(test: Expr, scope: Scope, body: Stmt[]) {
     update.right.value > 0
       ? BigInt(update.right.value)
       : 1n;
+  const other: Expr | undefined = startsAtZero(left.name) ? undefined : { kind: 'var', name: start, loc };
   const lookahead = offset?.right.kind === 'literal' ? BigInt(offset.right.value!) : 0n;
   const slack = step - 1n - lookahead;
   // Subtract from the index to avoid overflowing a large bound.
   const upper = slack > 0n ? binary('-', left, literal(slack)) : left;
-  let invariant = binary('&&', binary('<=', zero, left), binary('<=', upper, right));
-  let bounds =
-    show(0n) + ' <= ' + left.name + ' && ' + left.name + (slack > 0n ? ' - ' + show(slack) : '') + ' <= ' + bound;
+  let lower = binary('<=', zero, left);
+  let below = binary('<=', upper, right);
+  let bounds = show(0n) + ' <= ' + left.name;
+  let belowText = left.name + (slack > 0n ? ' - ' + show(slack) : '') + ' <= ' + bound;
+  if (other) {
+    lower = binary('||', lower, binary('<', other, zero));
+    bounds = '(' + bounds + ' || start < ' + show(0n) + ')';
+  }
+  // A limit that the body changes says nothing about the limit before the loop.
+  const name = right.kind === 'var' || right.kind === 'length' ? right.name : text;
+  if ((other || right.kind === 'var') && !(name && assigns(body, name))) {
+    below = binary('||', below, binary('===', left, other ?? zero));
+    belowText = '(' + belowText + ' || ' + left.name + ' === ' + (other ? 'start' : show(0n)) + ')';
+  }
+  let invariant = binary('&&', lower, below);
+  bounds += ' && ' + belowText;
+  const guesses = other ? [binary('<=', other, left)] : [];
   if (step > 1n) {
-    invariant = binary('&&', invariant, binary('===', binary('%', left, literal(step)), zero));
-    bounds += ' && ' + left.name + ' % ' + show(step) + ' === ' + show(0n);
+    const remainder = (e: Expr) => binary('%', e, literal(step));
+    if (other) guesses.push(binary('===', remainder(left), remainder(other)));
+    else {
+      invariant = binary('&&', invariant, binary('===', remainder(left), zero));
+      bounds += ' && ' + left.name + ' % ' + show(step) + ' === ' + show(0n);
+    }
   }
   return {
     index: left.name,
@@ -87,11 +115,23 @@ export function inferLoop(test: Expr, scope: Scope, body: Stmt[]) {
     bounds: sourceNames(bounds),
     decreases: binary('-', right, left),
     distance: sourceNames(bound + ' - ' + left.name),
+    guesses,
+    start: !!other,
   };
 }
 
+/** Whether a statement at any depth assigns the local. */
+function assigns(body: Stmt[], name: string): boolean {
+  return body.some(
+    (s) =>
+      (s.kind === 'assign' && s.name === name) ||
+      (s.kind === 'while' && assigns(s.body, name)) ||
+      (s.kind === 'if' && (assigns(s.yes, name) || assigns(s.else, name))),
+  );
+}
+
 // `i >= 0` with a final decrement: the visited elements are those after the index.
-function countdown({ left, right, loc }: Extract<Expr, { kind: 'binary' }>, scope: Scope, body: Stmt[]) {
+function countdown({ left, right, loc }: Extract<Expr, { kind: 'binary' }>, scope: Scope, body: Stmt[], start: string) {
   const last = body.at(-1);
   if (
     left.kind !== 'var' ||
@@ -108,15 +148,19 @@ function countdown({ left, right, loc }: Extract<Expr, { kind: 'binary' }>, scop
     return;
   const minus: Expr = { kind: 'unary', op: '-', operand: last.expr.right, loc };
   const name = sourceNames(left.name);
+  const binary = (op: string, a: Expr, b: Expr): Expr => ({ kind: 'binary', op, left: a, right: b, loc });
+  const first: Expr = { kind: 'var', name: start, loc };
   return {
     index: left.name,
     sort: 'number' as const,
     limit: right,
     down: true,
-    invariant: { kind: 'binary', op: '<=', left: minus, right: left, loc } as Expr,
-    bounds: '-1 <= ' + name,
+    invariant: binary('||', binary('<=', minus, left), binary('===', left, first)),
+    bounds: `(-1 <= ${name} || ${name} === start)`,
     decreases: left,
     distance: name,
+    guesses: [binary('<=', left, first)],
+    start: true,
   };
 }
 
@@ -132,7 +176,9 @@ export function guess(
   scope: Scope,
   body: Stmt[],
   fn: Fn,
-  down = false,
+  down: boolean,
+  // Tried last, so the limit never drops another guess for one of these.
+  bounds: Expr[],
 ): Expr[] {
   const { loc } = limit;
   const num = (value: number, s: Sort | undefined = sort): Expr => ({
@@ -326,6 +372,7 @@ export function guess(
       const e = template(v, scope.get(v) as Sort);
       if (e) add(e);
     }
+  bounds.forEach(add);
   return out;
 }
 
