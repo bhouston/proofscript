@@ -174,9 +174,9 @@ export function firstPositive(xs: readonly number[]): number {
 | `for...in`                          | Unsupported | Use `for...of` over a readonly array, or a counted loop.                                                                              |
 | `switch`                            | Partial     | Only [some forms in class methods](classes.md#check-class-methods-in-isolation). Use `if` in functions.                               |
 | Recursion                           | Supported   | Needs `@decreases` with a value that shrinks on every call.                                                                           |
-| Calls between checked functions     | Supported   | The caller knows only what the callee's contract promises.                                                                            |
-| `throw`                             | Partial     | `throw new RangeError(message)` in a function, with any [standard error class](#functions-that-throw).                                |
-| `try`, `catch`, `finally`           | Unsupported | `Unsupported statement: TryStatement`.                                                                                                |
+| Calls between checked functions     | Supported   | The caller knows only what the callee's contract promises. A call can be a [statement of its own](#calls-as-statements).              |
+| `throw`                             | Supported   | `throw new RangeError(message)`, with any [standard error class](#functions-that-throw).                                              |
+| `try`, `catch`, `finally`           | Supported   | The [caught value is unknown](#try-catch-and-finally). It can only be thrown again.                                                   |
 | `async`, `await` and generators     | Unsupported | Checked functions must be synchronous.                                                                                                |
 | Repeated and shadowed names         | Supported   | Names follow [TypeScript's scoping rules](tsconfig.md). Methods and isolated functions can shadow only scalar names.                  |
 | Arrow functions                     | Partial     | Top-level `const f = (a) => ...`, one per `const`. Put types on the parameters and the result. A type on `f` itself is not supported. |
@@ -213,7 +213,61 @@ export function truncate(s: string, n: int): string {
 - **A call that throws ends the caller too.** After the call, the caller knows the postconditions of the callee. The postconditions of the caller also hold only when it returns.
 - **Some permitted input must return.** If the solver proves that every input throws, the check fails with `Every permitted input throws, so the postconditions say nothing`. A function in which every path ends in a `throw` is rejected.
 - **What can be thrown.** Only `new` with `Error`, `EvalError`, `RangeError`, `ReferenceError`, `SyntaxError`, `TypeError` or `URIError`, and at most a message. The message can be a string, or a template or sum with numbers, booleans, `null` and `undefined`. Its own checks apply, such as array bounds. Options such as `{ cause }`, other values and other classes are rejected.
-- **What cannot throw.** Contracts, loop conditions, assertions, lemmas, specifications, array callbacks and methods cannot throw or call a function that may.
+- **What cannot throw.** Contracts, loop conditions, assertions, lemmas, specifications and array callbacks cannot throw or call a function that may.
+
+### `try`, `catch` and `finally`
+
+```ts
+import { ensures, type int } from '@rattlescript/core';
+
+function parsePort(n: int): int {
+  if (n < 1 || n > 65535) throw new RangeError('port');
+  return n;
+}
+
+export function portOrDefault(n: int): int {
+  ensures((result: int) => 1 <= result && result <= 65535);
+  let port: int = 8080;
+  try {
+    port = parsePort(n);
+  } catch {
+    // The assignment did not run, so port is 8080.
+  }
+  return port;
+}
+```
+
+The checker follows each way out of the block with the locals and fields as they are at that point.
+
+- **What reaches the `catch`.** A `throw`, and each call. A call can fail in ways that its contract does not show, because it can use up the stack. This includes built-in functions such as `Math.abs`, getters, properties that a declaration file declares, such as the `size` of a `Set` or the `length` of a typed array, each step of a `for...of` loop and imported helpers such as `assert(...)`, but not clauses in comments or in `.rts` files. The same holds for work that can exceed a size limit of the engine, such as joining strings or arrays, `push`, and sums of `bigint`. Arithmetic on numbers, comparisons, other reads and assignments cannot throw, so the `catch` cannot see a state between two of them.
+- **What must not happen, also in a `try`.** A `bigint` division by zero, a read through `null` and an index out of bounds are errors, even if a `catch` would hide them. Test for them with an `if`.
+- **The caught value is unknown.** `throw e` in the `catch` throws it again. Every other use is rejected.
+- **`finally` runs on every way out.** A `return`, `throw`, `break` or `continue` in it replaces the one that was on its way.
+- **A function that catches every throw does not throw.** The report does not say `May throw` for it.
+- **Outside every `try`,** a program that runs out of stack or memory is [outside the model](verification.md).
+
+One form is rejected. A function that returns an array cannot write to an array in a `finally` block.
+
+### Calls as statements
+
+A call can be a statement, with or without a result. The caller must meet the `@requires` of the callee and learns its `@ensures`. A guard without a result can state what it establishes:
+
+```ts
+import { ensures, type int } from '@rattlescript/core';
+
+function assertPositive(n: int): void {
+  ensures(() => n > 0);
+  if (n <= 0) throw new RangeError('n');
+}
+
+export function half(n: int): int {
+  ensures((result: int) => 0 <= result && result < n);
+  assertPositive(n);
+  return Math.floor(n / 2);
+}
+```
+
+In a comment, write `@ensures n > 0`. A guarantee of a function without a result cannot mention `result`.
 
 ## Classes
 
@@ -224,13 +278,13 @@ export function truncate(s: string, n: int): string {
 | Class invariants                           | Partial     | `@invariant` holds between method calls. Constructors must [establish it](classes.md#check-a-class-in-an-ordinary-module). |
 | `extends`                                  | Partial     | Rejected by default. `--isolated` can check a subclass if it can resolve every base class.                                 |
 | Private `#fields` and static methods       | Unsupported | `Unsupported method expression: this.#balance`.                                                                            |
-| `throw` in a method                        | Unsupported | `Expected a straight-line method body`. A throwing `default` in a supported `switch` is the exception.                     |
+| `throw` and `try` in a method              | Supported   | [Invariants hold where a method throws](classes.md#throw-in-a-method), as they do where it returns.                        |
 
 ## Common rejections and what to do
 
-### `Unsupported statement: TryStatement`
+### `Unsupported statement` or `Unsupported expression`
 
-Compute in a checked function, and catch errors in the code that calls it.
+Compute in a checked function, and leave the rest to the code that calls it.
 
 ```js
 /**

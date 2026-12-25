@@ -83,8 +83,8 @@ async function* examples(): AsyncGenerator<Checked> {
   for (const [folder, pattern, options] of suites)
     for (const name of readdirSync(folder).filter((n) => pattern.test(n))) {
       const path = resolve(folder, name);
-      const { verified } = await verify([path], options);
-      yield { files: { [path]: readFileSync(path, 'utf8') }, options, verified, origin: join(folder, name) };
+      const { verified, mayThrow } = await verify([path], options);
+      yield { files: { [path]: readFileSync(path, 'utf8') }, options, verified, mayThrow, origin: join(folder, name) };
     }
 }
 function* recorded(folder: string): Generator<Checked> {
