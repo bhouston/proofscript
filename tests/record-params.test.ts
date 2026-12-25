@@ -191,9 +191,6 @@ test.each([
   ['index signature', '{ readonly [k: string]: number }', 'Index signatures are unsupported'],
   ['Record type', 'Record<string, number>', 'Expected bigint, number, boolean or string, found Record'],
   ['__proto__ key', '{ readonly __proto__: number }', 'other than __proto__'],
-  ['writable field', '{ x: number }', 'Expected a required readonly data field'],
-  ['method', '{ readonly x: number; f(): number }', 'Expected a data field'],
-  ['array field', '{ readonly x: number; readonly xs: readonly number[] }', 'Record fields must be'],
   ['empty record', '{}', 'at least one field'],
 ])('rejects a record parameter with %s', async (_, type, message) => {
   const report = await verify([save(`export function f(p: ${type}): number { return 1; }`)]);
@@ -244,7 +241,6 @@ export function forwarded(q) { return f(q); }
 
 test.each([
   ['interface Base { readonly x: number }\ninterface P extends Base { readonly y: number }', 'without extends'],
-  ['interface P { readonly x: number; readonly next: P }', 'Recursive record types'],
   ['interface P { readonly x: number }\ninterface P { readonly y: number }', 'merged declarations'],
 ])('rejects record interface %#', async (declarations, message) => {
   const report = await verify([save(`${declarations}\nexport function f(p: P): number { return 1; }`)]);

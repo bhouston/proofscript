@@ -2,7 +2,7 @@ import { methodFile } from './extensions.js';
 // oxlint-disable-next-line import/no-cycle -- the verifier stages call each other; breaking the cycle needs a redesign
 import { lowerMethod, permittedPaths, type LoweredMethod } from './method-lowering.js';
 import type { MethodSources } from './method-source.js';
-import { checkNumericBindings, jsdocNumericName, lostType } from './jsdoc-numeric.js';
+import { boundNames, checkNumericBindings, jsdocNumericName, lostType } from './jsdoc-numeric.js';
 import { sequenceClause } from './lower-sequences.js';
 import type { Permissions, MethodFields } from './field-access.js';
 import ts from 'typescript';
@@ -101,10 +101,10 @@ function construction(cls: ts.ClassDeclaration, tags: ts.JSDocTag[]): Piece[] {
 // A parameter or a local with the same name takes precedence.
 function constants(fn: CheckedFunction, methods: Methods): Piece[] {
   const body = fn.body;
-  if (!body || fn.parameters.some((p) => !ts.isIdentifier(p.name))) return [];
+  if (!body) return [];
   // Each name, and the node of this file that uses it.
   const names = new Map<string, [id: ts.Identifier, at: ts.Node]>();
-  const own = new Set(fn.parameters.map((p) => p.name.getText()));
+  const own = new Set(fn.parameters.flatMap((p) => boundNames(p.name).map(({ text }) => text)));
   function visit(node: ts.Node, at?: ts.Node) {
     if (ts.isIdentifier(node) && !at && bindingName(node)) own.add(node.text);
     if (ts.isIdentifier(node) && !(ts.isPropertyAccessExpression(node.parent) && node.parent.name === node))
