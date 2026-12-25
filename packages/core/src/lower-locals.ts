@@ -10,6 +10,7 @@ import { bindRecord, changedRecord, ofRecord } from './lower-records.js';
 import { contract, convert, executable, numericDeclaration, type Lowering } from './lowering.js';
 import { binary as scalarBinary, compoundOperator, numeric, type Typed } from './scalar.js';
 import { fail, location } from './unsupported.js';
+import { localDeclaration } from './var-scope.js';
 
 export function variables(lowering: Lowering, list: ts.VariableDeclarationList, scope: Scope, ghost: boolean): Stmt[] {
   const { signatures, checker, projected, policy, ghosts, mutated } = lowering;
@@ -131,7 +132,7 @@ export function assign(lowering: Lowering, update: ts.Expression, node: ts.Node,
     return [{ loc, kind: 'assign', name, expr: { kind: 'store', loc, name, index, value } }];
   }
   if (!ts.isIdentifier(left)) fail(left, 'Assignment only supported for let locals and parameters');
-  const binding = checker.getSymbolAtLocation(left)?.valueDeclaration;
+  const binding = localDeclaration(left, checker);
   const parameter = binding && ts.isBindingElement(binding) ? ts.walkUpBindingElementsAndPatterns(binding) : binding;
   const name = lowering.irName(left);
   const sort = scope.get(name);

@@ -56,6 +56,7 @@ import { Scratch } from './scratch.js';
 import { binary, compoundOperator, type ObjectType, type Typed } from './scalar.js';
 import { listedValues, stringDefault } from './string-tokens.js';
 import { fail, location } from './unsupported.js';
+import { localDeclaration } from './var-scope.js';
 import { validLoopCount, validMatrixIndex } from './verified-es.js';
 
 type Declared = ObjectType & {
@@ -807,7 +808,7 @@ function lowerWith(
       if (count !== undefined) return count;
       const stated = entry ? views.integers.get(node.getText()) : undefined;
       if (stated !== undefined) return stated;
-      const binding = ts.isIdentifier(node) && checker.getSymbolAtLocation(node)?.valueDeclaration;
+      const binding = ts.isIdentifier(node) && localDeclaration(node, checker);
       if (binding && ts.isParameter(binding)) return widths.get(node.getText());
       if (entry && binding && ts.isVariableDeclaration(binding) && binding.initializer)
         return fixed(binding.initializer, entry);
@@ -1436,7 +1437,10 @@ function lowerWith(
           if (stated !== undefined) return expr ? [assert(expr), ...all] : all;
           return [{ kind: 'if', test: expr!, yes: all, else: [], loc }];
         });
-      return iterate(start);
+      const statements = iterate(start);
+      // Another loop can have a var of the name, with the same symbol.
+      counters.delete(checker.getSymbolAtLocation(counter.name)!);
+      return statements;
     }
 
     /** The first assignment to `let x;` declares it. Until then it is not in scope, so nothing can read it. */
