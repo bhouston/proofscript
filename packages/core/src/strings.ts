@@ -1,7 +1,17 @@
 import { Z3_decl_kind as Op, type Arith, type Bool, type Context, type IntNum, type Model, type Seq } from 'z3-solver';
 import type { StringMethod } from './ir.js';
 import { parseRegex, regexTerm } from './regex.js';
-import { cased, firstMatch, lastPart, matchCount, padding, partCount, replaced, trimmed } from './string-functions.js';
+import {
+  cased,
+  firstMatch,
+  lastPart,
+  matchCount,
+  padding,
+  partCount,
+  replaced,
+  replacedMatches,
+  trimmed,
+} from './string-functions.js';
 import { slicePosition } from './terms.js';
 
 // A JS string is a Z3 string over the BMP alphabet (see getContext). One SMT
@@ -47,10 +57,11 @@ function apart(pattern: string, value: string): boolean {
   );
 }
 
-/** The text of a constant, with escapes for some characters, or undefined for another term. */
+/** The text of a constant, or undefined for another term. */
 function constant(z: Seq): string | undefined {
   try {
-    return z.asString();
+    // Z3 writes some characters as escapes, and a backslash always.
+    return z.asString().replaceAll(/\\u\{([0-9a-f]+)\}/g, (_, code: string) => String.fromCharCode(parseInt(code, 16)));
   } catch {
     return undefined;
   }
@@ -201,7 +212,11 @@ export function stringOperation(
       const [pattern, value] = [text(1), text(2)];
       if (!exactReplacement(method, args, regex)) {
         const found = regex ? ctx.InRe(s, regexTerm(ctx, parseRegex(regex))) : s.contains(pattern);
-        return str(ctx.If(found, replaced(ctx, method, args as StringTerm[], regex), s));
+        const result = replaced(ctx, method, args as StringTerm[], regex);
+        const literal = args.length > 3 ? undefined : constant(value);
+        if (regex && literal !== undefined && !literal.includes('$'))
+          for (const fact of replacedMatches(s, result, literal, regex)) lemma(found.implies(fact));
+        return str(ctx.If(found, result, s));
       }
       const result = s.replaceAll(pattern, value);
       lemma(pattern.length().eq(1).and(value.contains(pattern).not()).implies(result.contains(pattern).not()));

@@ -2,6 +2,7 @@ import type { Arith, Bool, Context, Re, Seq } from 'z3-solver';
 import {
   anything,
   anyUnit,
+  coversSet,
   parseMatch,
   parseRegex,
   regexTerm,
@@ -115,6 +116,26 @@ export function replaced(ctx: Context, method: string, args: { z: Seq }[], regex
   const string = ctx.String.sort();
   const f = ctx.Function.declare(`#string.${method} ${regex}`, ...args.map(() => string), string);
   return f.call(...args.map(({ z }) => z)) as Seq;
+}
+
+/** What is known of `s` after each match of a regular expression, of which there is at least one, became `text`. */
+export function replacedMatches(s: Seq, result: Seq, text: string, literal: string): Bool[] {
+  const { ctx } = s;
+  const match = parseMatch(literal);
+  const [min, max] = [match.runs.reduce((n, run) => n + run.min, 0), match.runs.reduce((n, run) => n + run.max, 0)];
+  const facts: Bool[] = [];
+  // Each match changes the length in the same direction, or not at all.
+  if (text.length <= min) facts.push(result.length().le(s.length().add(text.length - min)));
+  if (text.length >= max) facts.push(result.length().ge(s.length().add(text.length - max)));
+  if (coversSet(match)) {
+    // Each unit of the set was in a match, so the others and those of the text are left.
+    const units = match.pivot[0]!.map((x) => 1 - x);
+    for (let i = 0; i < text.length; i++) units[text.charCodeAt(i)] = 1;
+    facts.push(
+      ctx.InRe(result, regexTerm(ctx, { kind: 'repeat', body: { kind: 'units', units }, min: 0, max: Infinity })),
+    );
+  }
+  return facts;
 }
 
 /** §22.1.3.23: the length of `s.split(separator)` for a nonempty constant separator. */

@@ -69,7 +69,7 @@ A top-level `const` with a string literal as its value counts as a literal.
 
 ### Computed replacements
 
-A replacement can contain `$&`, `$1` or another `$` pattern that stands for a part of the string. So the result is an unknown string if the replacement contains `$` or is not a string literal. The same holds for `replaceAll` with a pattern that is empty or not a string literal. RattleScript then knows only that:
+A replacement can contain `$&`, `$1` or another `$` pattern that stands for a part of the string. So the result is an unknown string if the replacement contains `$` or is not a string literal. The same holds for `replaceAll` with a pattern that is empty or not a string literal, and for a [regular expression with the `g` flag](#replace-and-split-with-a-regular-expression) that matches more than one text. RattleScript then knows only that:
 
 - without a match, the result is the string itself. An empty pattern always has a match.
 - `replace` changes only the first match, and a replacement without `$` is put there as it is.
@@ -193,7 +193,21 @@ A match starts as far to the left as it can, and each quantifier takes as much a
 - Without `$`, one optional part such as `\s*`, then a part of fixed length, then optional parts, as in `/\s*,\s*/`, `/\s+/` and `/\r?\n/`. The first optional part must not match the character after it. After `^`, all parts can be optional.
 - With `$`, a single part as in `/\/+$/`, a fixed length as in `/\.js$/`, or a first character that no later part matches, as in `/\.[^.]*$/`. With both `^` and `$`, any sequence of parts.
 
-The `i` and `s` flags work as in `test`. The `g` flag works for a pattern that matches a single text, as in `s.replace(/_/g, '-')`, and for any of these patterns with a [computed replacement](#computed-replacements). `split` ignores it, and takes no `^` or `$`. The last part of a split needs a pattern that is one character class, as in `/[\\/]/` or `/\s+/`.
+The `i` and `s` flags work as in `test`. `split` ignores the `g` flag, and takes no `^` or `$`. The last part of a split needs a pattern that is one character class, as in `/[\\/]/` or `/\s+/`.
+
+With the `g` flag, `replace` and `replaceAll` change every match. The result is exact for a pattern that matches a single text, as in `s.replace(/_/g, '-')`. For other patterns it is an unknown string, of which [some facts](#computed-replacements) are known. If the replacement is a string literal without `$`, there are two more:
+
+- how the length can change, from the lengths of the replacement and of the shortest and longest match.
+- which characters are left, for a pattern that is one character class. Those are the characters outside the class and those of the replacement.
+
+```ts
+/** @ensures /^[a-z0-9-]*$/.test(result) */
+export function slug(title: string): string {
+  return title.toLowerCase().replace(/[^a-z0-9]+/g, '-');
+}
+```
+
+A contract that needs more, such as `!result.includes('--')` for this function, fails.
 
 ## Convert integers to strings
 

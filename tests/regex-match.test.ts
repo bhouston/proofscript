@@ -226,7 +226,6 @@ test.each([
   ['result !== s', String.raw`return s.replace(/\s+/, '');`, 'Postcondition failed'],
   ["result === ''", 'return s.split(/[ab]/).pop()!;', 'Postcondition failed'],
   ['true', 'return s.split(/[ab]/)[1];', 's.split(/[ab]/)[1] can be undefined'],
-  ['true', "return s.replace(/[ab]/g, '');", 'The g flag is supported only for a regular expression that matches'],
   ['true', "return s.replaceAll(/a/, '');", 'replaceAll throws a TypeError without the g flag'],
   ['true', "return s.replace(/a/y, '');", 'the y flag'],
   ['true', "return s.replace(/a|b/, '');", 'alternatives'],

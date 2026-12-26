@@ -2,9 +2,13 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
+import { getContext } from '../packages/core/src/engine.js';
 import { compile, verify } from '../packages/core/src/index.js';
+import { replacedMatches } from '../packages/core/src/string-functions.js';
+import { stringLiteral } from '../packages/core/src/terms.js';
 
-// replace and replaceAll with a replacement that is not a literal, or that has a `$`.
+// replace and replaceAll whose result is not modeled exactly: the replacement is not a literal or has a `$`, or each
+// match of a regular expression is replaced that matches several texts.
 const root = mkdtempSync(join(tmpdir(), 'rattlescript-replacements-'));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 let id = 0;
@@ -33,6 +37,14 @@ const yes = [
   ["result.startsWith('a') && result.endsWith('c')", "return 'abc'.replace('b', v);"],
   ["v.includes('$') || result === 'a' + v + 'c'", "return 'abc'.replace(/b+/, v);"],
   ["!result.includes('$')", "return s.replaceAll('$', '-');"],
+  // Each match of a pattern that matches several texts, with a literal.
+  ['/\\s/.test(s) || result === s', String.raw`return s.replace(/\s+/g, ' ');`],
+  ['result.length <= s.length', String.raw`return s.replace(/\s+/g, ' ');`],
+  ["!result.includes(' ') && !result.includes('\\n')", String.raw`return s.replace(/\s+/g, '\t').replace(/\s/g, '');`],
+  ["!result.includes('<') && !result.includes('>') && result.length === s.length", "return s.replace(/[<>]/g, '_');"],
+  ['/^[a-z0-9-]*$/.test(result)', "return s.replaceAll(/[^a-z0-9]+/g, '-');"],
+  ["!s.includes('a') || result.length < s.length", "return s.replace(/[ab]/g, '');"],
+  ['result.length >= s.length', "return s.replace(/[&<]/g, '&amp;');"],
   // The same call gives the same text.
   ['result === s.replaceAll(t, v)', 'return s.replaceAll(t, v);'],
   ['result === s.replaceAll(/a/g, (x) => t + x + v)', 'return s.replaceAll(/a/g, (m) => t + (m + v));'],
@@ -56,6 +68,11 @@ const wrong = [
   ["t !== '' || result === s", "return s.replaceAll(t, '-');"],
   ['result === s.replaceAll(/a/g, (m) => t + v + m)', 'return s.replaceAll(/a/g, (m) => t + m + v);'],
   ['result === s.replaceAll(/a/g, v)', "return s.replaceAll('a', (m) => v + m);"],
+  ["!result.includes('  ')", String.raw`return s.replace(/\s+/g, ' ');`],
+  ["!result.includes('&')", "return s.replace(/[&<]/g, '&amp;');"],
+  // An `a` that has no `b` before it stays.
+  ["!result.includes('a')", "return s.replace(/ba+/g, 'c');"],
+  ['result.length === s.length', "return s.replace(/[ab]+/g, 'c');"],
   ["result === s.replace('a', v)", "return s.replaceAll('a', v);"],
 ] as const;
 test('rejects contracts that some replacement breaks, and marks the counterexample', async () => {
@@ -78,7 +95,6 @@ test.each([
   ["return s.replaceAll('a', (m = v) => v + m);", form],
   ["const n = s.length; return s.replaceAll('a', (m) => m + n);", 'Expected string, got'],
   ["const r = s.replaceAll('a', (m) => m + later); const later = ''; return r;", "unsupported variable 'later'"],
-  ['return s.replaceAll(/a+/g, v).replaceAll(/a+/g, "b");', 'The g flag is supported only for'],
   ['return s.replaceAll(/a|b/g, v);', 'alternatives'],
   ['return s.replaceAll(/a+/, v);', 'replaceAll throws a TypeError without the g flag'],
 ])('rejects %s', async (body, message) => {
@@ -101,6 +117,31 @@ export function g(s: string, t: string): string { return s; }\n`;
   expect(g('abcb', 'x')).toBe('abcb');
   expect(() => g('abcc', 'x')).toThrow();
 });
+
+test('states only facts that hold for what Node.js gives', async () => {
+  const ctx = await getContext();
+  const alphabet = ['a', 'b', '\\', '\n', '\ud83d'];
+  let strings = [''];
+  for (let k = 0; k < 3; k++) strings = ['', ...strings.flatMap((s) => alphabet.map((c) => s + c))];
+  const patterns = ['a+', '[ab]', '[ab]+', '[^a]', 'ab*', 'ba+', 'b?a', '\\s+', '[\\n\\\\]{2}', '[ab]a*', 'a{2,3}'];
+  const pinned = ['^a+', '^a*', 'a$', '[ab]+$', 'a*$', '^[ab]*$', 'a?$'];
+  let count = 0;
+  for (const pattern of [...patterns, ...pinned])
+    for (const text of ['', 'a', 'c', '\\', '\n', 'ab', 'ccc', '\ud83d']) {
+      const matched = strings.filter((s) => new RegExp(pattern).test(s));
+      const facts = matched.flatMap((s) =>
+        replacedMatches(
+          stringLiteral(ctx, s),
+          stringLiteral(ctx, s.replaceAll(new RegExp(pattern, 'g'), text)),
+          text,
+          `/${pattern}/`,
+        ),
+      );
+      count += facts.length;
+      expect(ctx.isTrue(await ctx.simplify(ctx.And(...facts))), `/${pattern}/g ${JSON.stringify(text)}`).toBe(true);
+    }
+  expect(count).toBeGreaterThan(10_000);
+}, 300_000);
 
 test('agrees with Node.js on random inputs', async () => {
   let state = 656;

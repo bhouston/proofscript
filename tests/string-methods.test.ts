@@ -106,7 +106,6 @@ test.each([
   ['s.split(/,|;/)[0]', 'Unsupported regular expression /,|;/: alternatives'],
   ["s.split('')[0]", "s.split('')[0] can be undefined"],
   ["s.split(',')[1]", "s.split(',')[1] can be undefined"],
-  ["s.replaceAll(/[ab]/g, '-')", 'The g flag is supported only for a regular expression that matches a single text'],
   ["s.padStart(3, 'ab')", 'String method padStart needs a string literal of one code unit to pad with'],
   ["s.padEnd(3, '')", 'String method padEnd needs a string literal of one code unit to pad with'],
   ["s.padEnd(3, '😀')", 'String method padEnd needs a string literal of one code unit to pad with'],

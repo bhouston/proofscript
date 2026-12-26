@@ -360,8 +360,6 @@ export function text(lowering: Lowering, node: ts.Expression, scope: Scope, mode
     const global = !!literal && /g[a-z]*$/.test(literal.text);
     const pattern = literal && patternOf(lowering, literal, global);
     if (literal && name === 'replaceAll' && !global) fail(first, 'replaceAll throws a TypeError without the g flag');
-    if (global && pattern?.regex && written(lowering, replacement)?.includes('$') === false)
-      fail(first, 'The g flag is supported only for a regular expression that matches a single text, such as /_/g');
     const around = ts.isFunctionLike(replacement) && aroundMatch(lowering, replacement, scope, mode);
     if (pattern || around) {
       const operands: Expr[] = [
