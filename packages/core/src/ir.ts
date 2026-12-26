@@ -583,6 +583,8 @@ export interface Fn {
 export interface Report {
   /** Names of functions whose obligations were established. */
   verified: string[];
+  /** Names of the functions with `@trusted`, whose contracts were assumed and not checked. Absent if there are none. */
+  trusted?: string[];
   /** Source errors, unsupported constructs and unsuccessful proof obligations. */
   diagnostics: Diagnostic[];
   /** The names in `verified` whose code can throw, itself or in a call. Their postconditions hold whenever they return. */

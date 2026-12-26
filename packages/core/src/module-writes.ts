@@ -1,5 +1,5 @@
 import ts from 'typescript';
-import { bodyTags, confusedLimit, limitName } from './contract-expression.js';
+import { bodyTags, confusedLimit, forEachRead, limitName } from './contract-expression.js';
 import { errorChecks } from './error-budget.js';
 import { bindingName, unnamedType } from './jsdoc-numeric.js';
 import { bindingOf, isFileVar, isGlobal } from './scopes.js';
@@ -422,7 +422,7 @@ export const usesEval = (node: ts.Node): ts.Node | undefined =>
 export const replacesDeclarations = (node: ts.Node, script: boolean): ts.Identifier | ts.WithStatement | undefined =>
   ts.isWithStatement(node) || (ts.isIdentifier(node) && (script || node.text === 'eval') && runsText(node))
     ? node
-    : ts.forEachChild(node, (child) => replacesDeclarations(child, script));
+    : forEachRead(node, (child) => replacesDeclarations(child, script));
 
 // `eval` and `Function` run text that this package does not read.
 export function runsText(node: ts.Identifier) {
@@ -610,7 +610,7 @@ export function moduleWrites(file: ts.SourceFile): ModuleWrites {
       !(node.parent.flags & ts.NodeFlags.BlockScoped)
     )
       variable(node.name);
-    ts.forEachChild(node, visit);
+    forEachRead(node, visit);
   }
   const taken = contractName(file);
   if (taken) fail(file, confused(taken));
