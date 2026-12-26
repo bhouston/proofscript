@@ -921,6 +921,47 @@ export class Methods {
       .every((file) => this.roots.includes(file) || (files.size === 1 && files.has(file)));
   }
 
+  /** The classes with an invariant in the files that are read. */
+  withInvariants() {
+    const files = new Map([...this.roots, ...this.files.values()].map((file) => [resolve(file.fileName), file]));
+    return [...files.values()]
+      .flatMap((file) => file.statements.filter(ts.isClassDeclaration))
+      .filter((cls) => cls.name && classInvariants(cls).length);
+  }
+
+  /** Whether an object of one class may be one of the other. An unknown class may be any. */
+  mayBeSame(a: ClassRef | undefined, b: ClassRef | undefined) {
+    const [x, y] = [a, b].map((ref) => ref && this.classDeclaration(ref));
+    return !x || !y || this.related(x, y) || this.related(y, x);
+  }
+
+  /** The fields that a read of `key` may read: the field itself, or those that a getter of that name reads. */
+  dataKeys(key: string, seen = new Set<string>()): Set<string> {
+    if (seen.has(key)) return seen;
+    seen.add(key);
+    const visit = (node: ts.Node): void => {
+      if (ts.isPropertyAccessExpression(node)) this.dataKeys(node.name.text, seen);
+      ts.forEachChild(node, visit);
+    };
+    for (const file of [...this.roots, ...this.files.values()])
+      for (const cls of file.statements.filter(ts.isClassDeclaration))
+        for (const member of cls.members)
+          if (ts.isGetAccessor(member) && memberKey(member.name) === key && member.body) visit(member.body);
+    return seen;
+  }
+
+  /** Whether each object of the class makes the object in its field itself, so that no two of them share one. */
+  ownsField(cls: ts.ClassDeclaration, key: string) {
+    const places = this.places(cls, key).filter(({ object }) => this.mayHold(object, cls) !== false);
+    const values = [...this.chain(cls)].flatMap((c) => storedValues(c, key));
+    return (
+      values.length > 0 &&
+      [...values, ...places.map(placeValue)].every(
+        (value) => value && results(value).every((v) => ts.isNewExpression(v) || v.kind === ts.SyntaxKind.NullKeyword),
+      )
+    );
+  }
+
   // The checked file may also patch or derive from a class that it imports.
   private *writers(chain: Iterable<ts.ClassDeclaration>) {
     const own = new Set([...chain].map((c) => c.getSourceFile()));
