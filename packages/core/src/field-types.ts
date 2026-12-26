@@ -1,6 +1,6 @@
 import ts from 'typescript';
 import { bindingName, lostSignature, lostStatementType } from './jsdoc-numeric.js';
-import { isPattern, memberKey, moduleWrites, reflected, storing } from './module-writes.js';
+import { memberKey, moduleWrites, reflected, storing } from './module-writes.js';
 import { bindingsOf, namesOf } from './scopes.js';
 import { declaredType } from './string-tokens.js';
 
@@ -11,9 +11,8 @@ export function unwrapped(givenNode: ts.Expression) {
 }
 
 // Where a file may state the type of a field: a class field, an assignment, a
-// bare `this.key;` or an entry of a property list. `object` holds the field. The value is `unseen` if a pattern or a
-// loop supplies it.
-export type TypedPlace = { node: ts.Node; object: ts.Expression | ts.ClassLikeDeclaration; unseen?: boolean };
+// bare `this.key;` or an entry of a property list. `object` holds the field.
+export type TypedPlace = { node: ts.Node; object: ts.Expression | ts.ClassLikeDeclaration };
 const typedPlaces = new WeakMap<ts.SourceFile, Map<string, TypedPlace[]>>();
 
 export function placesOf(file: ts.SourceFile) {
@@ -21,25 +20,22 @@ export function placesOf(file: ts.SourceFile) {
   if (cached) return cached;
   const places = new Map<string, TypedPlace[]>();
   typedPlaces.set(file, places);
-  const add = (name: string | undefined, node: ts.Node, object: TypedPlace['object'], unseen = false) => {
+  const add = (name: string | undefined, node: ts.Node, object: TypedPlace['object']) => {
     if (name === undefined) return;
     const list = places.get(name);
-    if (list) list.push({ node, object, unseen });
-    else places.set(name, [{ node, object, unseen }]);
+    if (list) list.push({ node, object });
+    else places.set(name, [{ node, object }]);
   };
-  const access = (target: ts.Expression, unseen = false) => {
+  const access = (target: ts.Expression) => {
     const node = unwrapped(target);
-    if (ts.isPropertyAccessExpression(node)) add(node.name.text, target, node.expression, unseen);
+    if (ts.isPropertyAccessExpression(node)) add(node.name.text, target, node.expression);
     else if (ts.isElementAccessExpression(node) && ts.isStringLiteralLike(node.argumentExpression))
-      add(node.argumentExpression.text, target, node.expression, unseen);
+      add(node.argumentExpression.text, target, node.expression);
   };
   const visit = (node: ts.Node): void => {
     if (ts.isPropertyDeclaration(node) && !(ts.getCombinedModifierFlags(node) & ts.ModifierFlags.Static))
       add(memberKey(node.name), node, node.parent);
     if (modifies(node)) access(node.left);
-    // An element of a pattern can have a default: `[this.a = 1] = values`.
-    if (ts.isExpression(node) && !modifies(node.parent) && isPattern(node))
-      access(modifies(node) ? node.left : node, true);
     if (ts.isExpressionStatement(node)) access(node.expression);
     const call = reflected(node);
     if (ts.isCallExpression(node) && call) {
@@ -101,8 +97,7 @@ function modifies(node: ts.Node): node is ts.BinaryExpression {
 }
 
 // The expression that a place stores in its field, if it is written there.
-export function placeValue({ node, unseen }: TypedPlace): ts.Expression | undefined {
-  if (unseen) return;
+export function placeValue({ node }: TypedPlace): ts.Expression | undefined {
   if (ts.isPropertyDeclaration(node)) return node.initializer;
   if (ts.isCallExpression(node)) {
     const value = node.arguments[2];

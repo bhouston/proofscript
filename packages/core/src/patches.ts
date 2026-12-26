@@ -206,8 +206,6 @@ function escapes(node: ts.Node, checker: ts.TypeChecker, cls: boolean, seen = ne
     const method = reflected(parent);
     if (method) {
       if (index === 0 && returnsArgument.includes(method)) return follow(parent);
-      // `Object.create(C.prototype, members)` makes an instance with other methods.
-      if (method === 'create' && parent.arguments.length > 1) return cls;
       return method === 'apply' || (index === 0 && !cls && mutators.includes(method));
     }
     if (!callee || !checker.getSymbolAtLocation(callee.name)?.declarations?.every(builtIn)) return true;
@@ -338,6 +336,8 @@ export interface MemberUse {
   key: string;
   /** A field. Only an accessor of a derived class changes how it is read. */
   data: boolean;
+  /** Whether it is only used of the object that the method is called on. */
+  self: boolean;
   at: ts.Node;
 }
 
@@ -349,31 +349,36 @@ export interface MemberUse {
 export function usedClasses(user: ts.ClassDeclaration, checker: ts.TypeChecker, files: Iterable<ts.SourceFile>) {
   const found = new Map<ts.ClassDeclaration, ts.Node>();
   const members: MemberUse[] = [];
-  const add = (d: ts.Declaration, key: string, at: ts.Node) => {
+  const add = (d: ts.Declaration, key: string, self: boolean, at: ts.Node) => {
     const data = !ts.isMethodDeclaration(d) && !ts.isAccessor(d);
     // In JavaScript an assignment in the constructor declares a field.
     const cls = data ? ts.findAncestor(d, ts.isClassDeclaration) : d.parent;
     if (!cls || !ts.isClassDeclaration(cls) || cls.getSourceFile().isDeclarationFile) return;
-    members.push({ cls, key, data, at });
+    members.push({ cls, key, data, self, at });
     if (data || cls === user || found.has(cls)) return;
     found.set(cls, at);
     search(cls, at);
   };
   function search(cls: ts.ClassDeclaration, at?: ts.Node) {
     const visit = (node: ts.Node): void => {
-      if (ts.isPropertyAccessExpression(node))
-        for (const d of checker.getSymbolAtLocation(node.name)?.declarations ?? []) add(d, node.name.text, at ?? node);
+      if (ts.isPropertyAccessExpression(node)) {
+        const self = [ts.SyntaxKind.ThisKeyword, ts.SyntaxKind.SuperKeyword].includes(node.expression.kind);
+        for (const d of checker.getSymbolAtLocation(node.name)?.declarations ?? [])
+          add(d, node.name.text, self, at ?? node);
+      }
       ts.forEachChild(node, visit);
     };
     visit(cls);
     const comments = cls.getFullText().match(/\/\*\*[\s\S]*?\*\//g) ?? [];
-    const read = new Set([...comments.join('\n').matchAll(/\.\s*([\w$]+)/g)].map(([, name]) => name!));
-    for (const key of read) members.push({ cls, key, data: true, at: at ?? cls });
+    const read = new Map<string, boolean>();
+    for (const [, self, key] of comments.join('\n').matchAll(/(\bthis\s*)?\.\s*([\w$]+)/g))
+      read.set(key!, !!self && read.get(key!) !== false);
+    for (const [key, self] of read) members.push({ cls, key, data: true, self, at: at ?? cls });
     for (const file of read.size ? files : [])
       for (const other of file.statements)
         for (const member of ts.isClassDeclaration(other) ? other.members : [])
           if (ts.isGetAccessor(member) && read.has(member.name.getText()))
-            add(member, member.name.getText(), at ?? cls);
+            add(member, member.name.getText(), read.get(member.name.getText())!, at ?? cls);
   }
   search(user);
   return { found, members };
