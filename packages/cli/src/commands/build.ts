@@ -1,7 +1,7 @@
 import { mkdirSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { defineCommand } from 'yargs-file-commands';
-import { projectOf, sourceOptions, verificationOptions, printReport } from '../cli-shared.js';
+import { nullChecks, projectOf, sourceOptions, verificationOptions, printReport } from '../cli-shared.js';
 import { compile } from '@rattlescript/core';
 
 export const command = defineCommand({
@@ -43,6 +43,6 @@ export const command = defineCommand({
         console.log(`Wrote ${output.javascript ? `${base}.js and ` : ''}${base}.d.ts`);
       }
     }
-    printReport({ ...report, summaries, skippedFiles: skipped });
+    printReport({ ...report, summaries, skippedFiles: skipped, ...nullChecks(compilerOptions) });
   },
 });
