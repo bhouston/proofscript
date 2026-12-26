@@ -49,6 +49,8 @@ const missing = (node: ts.Node, field: ts.Symbol | undefined, checker: ts.TypeCh
 export const unsupportedCall = (method: string) =>
   `Array method ${method} is unsupported on an array of objects. Use every, some, find, findIndex, map, reduce or a loop, which can read the fields. The result of filter or slice needs a name, as in const ys = xs.filter(...)`;
 
+export const unbound = 'Bind a call that returns objects of an array directly to a const, or return it';
+
 const optionalScalar = 'Only a scalar field can be read with ?., as in item?.price. Test the object first';
 
 export function recordPath(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode): RecordPath | undefined {
@@ -77,7 +79,11 @@ function optionalPath(lowering: Lowering, node: ts.Expression, scope: Scope, mod
   }
   if (!ts.isPropertyAccessExpression(node) && !ts.isElementAccessExpression(node)) return;
   const parent = optionalPath(lowering, node.expression, scope, mode);
-  if (!parent) return;
+  if (!parent) {
+    const object = ts.isNonNullExpression(node.expression) ? node.expression.expression : node.expression;
+    if (ts.isCallExpression(object) && lowering.signatureOf(object.expression)?.fn.recordResult) fail(object, unbound);
+    return;
+  }
   const { name, array } = parent;
   if (array) {
     // The length is a number, which recordValue reads.
