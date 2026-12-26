@@ -65,7 +65,7 @@ What TypeScript accepts is assumed to fit. Examples are a value of type `any`, s
 
 ### Objects of a class
 
-Where a type names a class, RattleScript takes the value to be an object that this class or a subclass made with `new`. TypeScript also accepts an object literal with the same members, whose methods can do something else:
+Where a type names a class, RattleScript takes the value to be an object that this class or a subclass made with `new`. TypeScript also accepts an object literal or a value of another type with the same members, whose methods can do something else:
 
 ```ts
 class Rate {
@@ -85,9 +85,22 @@ const total = new Cart().read({ get: () => 3 }); // Error: Rate is a class
 
 RattleScript reports such a literal for a parameter, a field, a variable, an element of an array or a result, also with `as Rate` or in one arm of a conditional. `Readonly<Rate>` and an interface that extends `Rate` count as the class too. It then checks no class in the file of `Cart`, because `Cart.read` relies on `Rate.get`. Use `new Rate()`, or declare an `interface` or a record type if plain objects are meant.
 
-A literal is accepted if no checked method relies on the class, or if the checked methods only read fields that the literal gives a plain value and the class has no `@invariant`. This is common in tests, as in `box.contains({ x: 1, y: 2 })`. `Partial<Rate>` and a `Pick` that leaves out a member do not fit where a `Rate` is expected, so they accept plain objects. A checked method cannot take a parameter of such a type. A default check looks at every file that runs with the class, and `--isolated` only at the checked file.
+It reports a value of another type in the same way, such as one of an interface or of an unrelated class, also in an array, a `Map` or another generic type:
 
-A literal whose type TypeScript infers is not found, as in `const rates: Rate[] = [1, 2].map(() => ({ get: () => 3 }))` or `new Map([['a', { get: () => 3 }]])`. Write the type at the literal, as in `new Map<string, Rate>(...)`, and RattleScript reports it. Other ways to pass an object that the class did not make are not found either. See [what you still have to trust](verification.md#what-you-still-have-to-trust).
+```ts
+interface Priced {
+  get(): number;
+}
+function total(cart: Cart, priced: Priced) {
+  return cart.read(priced); // Error: Rate is a class
+}
+```
+
+If you know that the value is an object of the class, test it with `priced instanceof Rate` or write `priced as Rate`. RattleScript trusts such a cast.
+
+A literal or another value is accepted if no checked method relies on the class, or if the checked methods only read fields that it gives a plain value and the class has no `@invariant`. This is common in tests, as in `box.contains({ x: 1, y: 2 })`. `Partial<Rate>` and a `Pick` that leaves out a member do not fit where a `Rate` is expected, so they accept plain objects. A checked method cannot take a parameter of such a type. A default check looks at every file that runs with the class, and `--isolated` only at the checked file.
+
+Some ways to pass an object that the class did not make are not found: a value of type `any`, as from `JSON.parse`, an object with a property of the other type, as in `const line: { rate: Rate } = other`, a function that returns the other type, and an array given for an `Iterable<Rate>`. See [what you still have to trust](verification.md#what-you-still-have-to-trust).
 
 ### Read an instance in a function
 
@@ -449,7 +462,7 @@ RattleScript rejects a file when a name may not mean what its declaration says. 
 - A field whose `@type` stands anywhere else, such as in another method or inside an `if`, unless the class field or a top-level constructor assignment declares the same type or a union that includes it. Only a nested `@type {number}` needs no such declaration. A comment on `other.data = data` counts too, unless `other` has a type or a value that shows it is an object of an unrelated class. Declare the type of `other` if RattleScript cannot tell.
 - A field that the module gives, by its name, a value of another type, as in `this.count = names` with `@param {Array<string>} names`, `this.visible++` in a `boolean` field or `this.sizes.push('a')` in an array of numbers. RattleScript compares the declared types itself, also those from other files, and uses the [type errors of TypeScript](#when-a-method-is-rejected). A check such as `if (typeof value === 'number')` does not narrow a declared type like `number | string`, but a cast does. A value stored through an object whose class is unknown, as in `data.count = names`, is accepted and assumed to fit the field. So is [whatever is stored under a calculated key](verification.md#what-you-still-have-to-trust), as in `Object.assign(this, options)`.
 - A field of type `(Once|Repeat)` that is read as a number, unless each name is a constant with a numeric value, or a type for numbers. The constants can be in the same file or in one that it imports with a relative path. Import them with `import`, or with `/** @import { Once, Repeat } from './constants.js' */` if only comments use them.
-- An object literal in place of an instance of a class, as described in [objects of a class](#objects-of-a-class). So is an instance of an unrelated class that the module stores in a field declared with a class, and an object literal or an instance of a class that it stores in a field that holds an array, a `Map` or a `Set`.
+- An object literal or a value of another type in place of an instance of a class, as described in [objects of a class](#objects-of-a-class). So is an instance of an unrelated class that the module stores in a field declared with a class, and an object literal or an instance of a class that it stores in a field that holds an array, a `Map` or a `Set`.
 - A base class that cannot be resolved, such as a mixin call. Export the base class from the module that declares it, since re-exports are not followed.
 - A function or class that is assigned or declared a second time.
 - A declaration that has the name of a JavaScript built-in, such as `String` or `Map`, including a type in a comment such as `@typedef {Q} Array`. A parameter or variable of a function without a contract can have such a name, unless a method calls that function or a type comment next to it uses the name.

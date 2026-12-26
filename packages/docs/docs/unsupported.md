@@ -167,7 +167,7 @@ A parameter property in a class with contracts rejects the methods of every clas
 
 TypeScript compares types by their members, so it accepts every object that has those of the class. The methods of such an object can do something else than the ones that the class declares. A proof that relies on the contract of `Rate.get` would be wrong for it.
 
-RattleScript takes a value of a class type to be an object that this class or a subclass made. It rejects an object literal in its place if a [checked method relies on the class](classes.md#objects-of-a-class), also if the literal is in code that is not checked. It does not find an object that gets there in a less direct way, such as through `any`. The verification guide lists [what it assumes](verification.md#what-you-still-have-to-trust).
+RattleScript takes a value of a class type to be an object that this class or a subclass made. It rejects an object literal or a value of another type, such as an interface, in its place if a [checked method relies on the class](classes.md#objects-of-a-class), also in code that is not checked. It does not find an object that gets there in a less direct way, such as through `any`. The verification guide lists [what it assumes](verification.md#what-you-still-have-to-trust).
 
 Make the object with `new`:
 
