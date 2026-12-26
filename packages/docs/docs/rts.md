@@ -178,8 +178,10 @@ TypeScript says which members there are and which types they have. So a field th
 - a member of a built-in base type, as in `interface Fault extends Error`
 - a field that two declarations of one interface repeat
 - a numeric type such as `uint8` or `int` as the type argument that gives the field its type, because TypeScript only knows `number`. In `Box<uint8>`, declare the field with `uint8` instead of `T`
+- a field of a numeric type such as `uint8` in a mapped type that can change it, such as `{ [K in keyof T]: number }`. `Pick`, `Omit`, `Partial`, `Required`, `Readonly` and `{ [K in keyof T]: T[K] }` keep the numeric type
+- a key of a `Record` in a base type, or one whose type is a type argument, as in `interface Row<T> { cells: Record<'a', T> }`
 
-An interface that shares its name with a class is rejected as a whole. A field cannot be read if its type is the one around it, also with other type arguments, as `v` in `Box<Box<bigint>>`. Class methods read only an interface without `extends` and type arguments.
+An interface that shares its name with a class is rejected as a whole, also in a mapped type. A field cannot be read if its type is the one around it, also with other type arguments, as `v` in `Box<Box<bigint>>`. Class methods read only an interface without `extends` and type arguments.
 
 Read fields by name, as in `box.min.x`, in code and contracts. Pass a record parameter, a nested record such as `box.min`, or a fresh object literal with the declared fields to another verified function or a specification. A literal can give a field that the function cannot read another object, an array literal, an arrow function, a parameter or a field of one, as in `total({ total: 1n, tags: order.tags })`. The type of an argument must declare each field that the parameter declares, also one that is optional or cannot be read. Otherwise reading it could run a getter, which TypeScript accepts there. A fresh literal can leave out optional fields. A local pattern such as `const { x, y } = box.min` names fields, with renames and nesting but without defaults and rest elements. The record itself cannot be stored in a local, returned or read with a computed key. A literal key works, as in `box['min']`.
 

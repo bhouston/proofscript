@@ -301,3 +301,137 @@ export function byte(xs: readonly Byte[]): number { return xs.length; }`;
     messages: ['Use a numeric annotation directly, without aliases or unions', 'Postcondition failed'],
   });
 });
+
+const both = { 'both.ts': 'export class Both { x = 1n; }\nexport interface Both { r: number }' };
+const mapped = `import type { uint8 } from '@rattlescript/core';
+import type { Both } from './both.js';
+interface Pixel { r: uint8; q: number }
+interface Loose { r: number }
+class P { static r: number = 300; r: uint8 = 1; }
+interface Union extends Pick<Pixel | Record<'r', number>, 'r'> {}
+interface Space { r: uint8 }
+namespace Space { export const r: number = 300; }
+interface Box<T> { v: T }
+type Same<T> = { [K in keyof T]: T[K] };
+type AsNumbers<T> = { [K in keyof T]: number };
+type OrNull<T> = { [K in keyof T]: number | null };
+type Maybe<T> = { [K in keyof T]?: number };
+type Of<T, J extends keyof T> = { [K in keyof T]: T[J] };
+type Chosen<T, K extends keyof T> = { [N in K]: number };
+type Test<T> = { [K in keyof T]: T[K] extends number ? number : T[K] };
+type From<T, S extends { [K in keyof T]: unknown }> = { [K in keyof T]: S[K] };
+type Swap<T> = { [K in keyof T as K extends 'r' ? 'q' : 'r']: T[K] };
+interface Child extends AsNumbers<Pixel> {}
+interface Kept extends Omit<Same<Pixel>, 'q'> {}
+interface Hidden extends Omit<Both, 'x'> {}
+type Circle = { k: 'circle'; r: uint8 };
+type Shape = AsNumbersOf<Circle> | { k: 'none' };
+type AsNumbersOf<T> = { [K in keyof T]: T[K] extends string ? T[K] : number };
+`;
+
+test.each([
+  'Pixel',
+  'Same<Pixel>',
+  "Pick<Same<Pixel>, 'r'>",
+  'Required<Partial<Pixel>>',
+  'Kept',
+  'Readonly<Kept>',
+  'Same<P>',
+])('a field of %s keeps its numeric type', async (type) => {
+  const source = (max: number) =>
+    `${mapped}/** @ensures result <= ${max} */\nexport function f(p: ${type}): number { return p.r; }`;
+  expect(await check(source(255), both)).toMatchObject({ verified: ['f'] });
+  expect((await check(source(254), both)).messages).toContain('Postcondition failed');
+});
+
+const changes = 'A mapped type can change a numeric type such as uint8 or int';
+test.each([
+  ['p: AsNumbers<Pixel>', 'p.r', changes],
+  ['{ r }: AsNumbers<Pixel>', 'r', changes],
+  ['p: readonly AsNumbers<Pixel>[]', 'p.length > 0 ? p[0]!.r : 0', changes],
+  ['p: Box<AsNumbers<Pixel>>', 'p.v.r', changes],
+  ['p: OrNull<Pixel>', 'p.r ?? 0', changes],
+  ['p: Maybe<Pixel>', 'p.r ?? 0', changes],
+  ["p: Of<Pixel, 'q'>", 'p.r', changes],
+  ["p: Chosen<Pixel, 'r'>", 'p.r', changes],
+  ['p: Test<Pixel>', 'p.r', changes],
+  ["p: From<Pick<Pixel, 'r'>, Loose>", 'p.r', changes],
+  ['p: Swap<Pixel>', 'p.r', 'found Swap'],
+  ['p: Child', 'p.r', changes],
+  ["p: Pick<Child, 'r'>", 'p.r', changes],
+  ['p: Same<Child>', 'p.r', changes],
+  ['p: Union', 'p.r', changes],
+  ["p: Pick<Pixel | Record<'r', number>, 'r'>", 'p.r', 'Expected'],
+  ["p: Same<Pixel | Record<'r', number>>", 'p.r', 'A union of object types'],
+  ['p: Shape', "p.k === 'circle' ? p.r : 0", changes],
+  ['p: AsNumbers<P>', 'p.r', changes],
+  ['p: Box<typeof P>', 'p.v.r', 'Record fields must be'],
+  ['p: Same<typeof P>', 'p.r', 'Postcondition failed'],
+  ['p: Box<typeof Space>', 'p.v.r', 'Expected a record with at least one field'],
+  ['p: Same<Both>', 'p.r', 'Both is a class and an interface'],
+  ['p: Hidden', 'p.r', 'Both is a class and an interface'],
+])('rejects { %s } { return %s }', async (parameter, value, message) => {
+  const { verified, messages } = await check(
+    `${mapped}/** @ensures result <= 255 */\nexport function f(${parameter}): number { return ${value}; }`,
+    both,
+  );
+  expect(verified).toEqual([]);
+  expect(messages.join()).toContain(message);
+});
+
+test('a mapped type of a package or in JSDoc changes a numeric type', async () => {
+  const files = {
+    'node_modules/pk/package.json': '{ "name": "pk", "types": "index.d.ts" }',
+    'node_modules/pk/index.d.ts': 'export type AsNumbers<T> = { readonly [K in keyof T]: number };',
+    'b.js': `/** @typedef {{ r: uint8 }} Pixel */
+/** @template T
+ * @typedef {{ [K in keyof T]: number }} AsNumbers */
+/**
+ * @param {AsNumbers<Pixel>} p
+ * @returns {number}
+ * @ensures result <= 255
+ */
+export function g(p) { return p.r; }`,
+  };
+  const { verified, messages } = await check(
+    `import type { uint8 } from '@rattlescript/core';
+import type { AsNumbers } from 'pk';
+import { g } from './b.js';
+/** @ensures result <= 255 */
+export function f(p: AsNumbers<{ r: uint8 }>): number { return p.r; }
+export const h = g;`,
+    files,
+  );
+  expect(verified).toEqual([]);
+  expect(messages.filter((m) => m.startsWith(changes))).toHaveLength(2);
+});
+
+test.each([
+  ["r: Required<Record<'a', T>>", 'x: Box<string>', 'x.r.a', 'Record fields must be'],
+  ["r: Record<'a', T>", 'x: Box<string>', 'x.r.a', 'Record fields must be'],
+  ['r: Record<string, T>', 'x: Box<string>', "x.r.a ?? ''", 'Record fields must be'],
+  ['r: T', "x: Box<Required<Partial<Record<'a', string>>>>", 'x.r.a', 'Record fields must be'],
+  ['r: T', 'x: Child', "x.a ?? ''", 'Nothing declares this field by name'],
+])('a key of a Record that comes through { %s } as %s is not read', async (field, parameter, value, message) => {
+  const { verified, messages } = await check(`interface Box<T> { ${field}; n: T }
+interface Child extends Partial<Record<'a', string>> { n: string }
+/** @ensures result === (${value}) */
+export function f(${parameter}): string { return ${value}; }
+/** @ensures result === x.n */
+export function other(x: Box<string>, y: Child): string { return x.n; }`);
+  expect(verified).toEqual(['other']);
+  expect(messages.join()).toContain(message);
+});
+
+test('Record in a generic interface without the type argument, and fields beside a base Record', async () => {
+  const { verified, messages } = await check(`interface Box<T> { r: Required<Partial<Record<'a', string>>>; n: T }
+interface Child extends Partial<Record<'a' | 'b', string>> { a: string; n: string }
+/** @ensures result === x.r.a + x.n */
+export function box(x: Box<string>): string { return x.r.a + x.n; }
+/** @ensures result === x.a + x.n */
+export function child(x: Child): string { return x.a + x.n; }
+/** @ensures result === x.a */
+export function part(x: Partial<Child>): string { return x.a!; }`);
+  expect(verified).toEqual(['box', 'child']);
+  expect(messages).toEqual(['x.a can be undefined']);
+});

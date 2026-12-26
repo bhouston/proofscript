@@ -27,7 +27,16 @@ import {
   type RecordPath,
   once,
 } from './lowering.js';
-import { fieldArrays, leaves, missingField, mixedElement, padding, propertyKey, refuseKey } from './records.js';
+import {
+  asDeclared,
+  fieldArrays,
+  leaves,
+  missingField,
+  mixedElement,
+  padding,
+  propertyKey,
+  refuseKey,
+} from './records.js';
 import { checked, present, tagValues } from './tagged-unions.js';
 import { platformFile } from './library.js';
 import { numericRefinement } from './numeric-refinement.js';
@@ -47,7 +56,11 @@ const missing = (node: ts.Node, field: ts.Symbol | undefined, checker: ts.TypeCh
     node,
     field?.declarations?.[0],
     checker,
-    field && { optional: !!(field.flags & ts.SymbolFlags.Optional), type: checker.getTypeOfSymbol(field) },
+    field && {
+      optional: !!(field.flags & ts.SymbolFlags.Optional),
+      type: checker.getTypeOfSymbol(field),
+      changed: !asDeclared(field, checker),
+    },
     other,
   );
 

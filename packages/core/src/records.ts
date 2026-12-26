@@ -43,6 +43,8 @@ interface Member {
   type?: ts.Type;
   /** The types that lead to the member. One of them can have type arguments. */
   from?: ts.TypeNode[];
+  /** Whether another type can have changed the declared type, which TypeScript does not show for one such as uint8. */
+  changed?: boolean | undefined;
   /** Why no function can read the member. */
   problem?: string | undefined;
   /** The type that says which keys there are, for an index signature in a utility type and for `Record<K, T>`. */
@@ -71,11 +73,47 @@ const typeOf = (prop: Data): ts.TypeNode | undefined =>
   (ts.isBinaryExpression(prop) ? undefined : prop.type) ?? ts.getJSDocType(prop);
 
 /** Whether TypeScript fills type arguments into the declared type of a member, or makes another type of it. */
-function filled({ node, type }: Member, checker: ts.TypeChecker): boolean {
+function filled({ node, type, changed }: Member, checker: ts.TypeChecker): boolean {
   const given = type && isData(node) ? typeOf(node) : undefined;
+  if (!given) return false;
   return (
-    !!given && checker.getNonNullableType(checker.getTypeFromTypeNode(given)) !== checker.getNonNullableType(type!)
+    changed || checker.getNonNullableType(checker.getTypeFromTypeNode(given)) !== checker.getNonNullableType(type!)
   );
+}
+
+/** Whether a mapped type gives each property the type that it has, as in `{ [K in keyof T]: T[K] }` and `Pick`. */
+function keepsTypes({ typeParameter, nameType, type }: ts.MappedTypeNode, checker: ts.TypeChecker): boolean {
+  const named = (node: ts.TypeNode | undefined) =>
+    node && ts.isTypeReferenceNode(node) && !node.typeArguments
+      ? checker.getSymbolAtLocation(node.typeName)
+      : undefined;
+  if (nameType || !type || !ts.isIndexedAccessTypeNode(type)) return false;
+  if (named(type.indexType) !== checker.getSymbolAtLocation(typeParameter.name)) return false;
+  let keys = typeParameter.constraint;
+  // The parameter K of Pick<T, K extends keyof T>.
+  const parameter = named(keys)?.declarations?.[0];
+  if (parameter && ts.isTypeParameterDeclaration(parameter)) keys = parameter.constraint;
+  if (!keys || !ts.isTypeOperatorNode(keys) || keys.operator !== ts.SyntaxKind.KeyOfKeyword) return false;
+  const source = named(keys.type);
+  return !!source && source === named(type.objectType);
+}
+
+/**
+ * Whether a property has the type that its declaration names. To TypeScript, uint8 and number are one type, so only the
+ * way to the property shows it. The links are internal to TypeScript. Without them, a property of a mapped type counts
+ * as changed.
+ */
+export function asDeclared(property: ts.Symbol, checker: ts.TypeChecker): boolean {
+  type Links = {
+    containingType?: ts.Type;
+    mappedType?: { declaration: ts.MappedTypeNode };
+    syntheticOrigin?: ts.Symbol;
+  };
+  const { containingType, mappedType, syntheticOrigin } = (property as { links?: Links }).links ?? {};
+  // A property that TypeScript makes of those of a union or an intersection.
+  if (containingType) return false;
+  if (!mappedType) return !!property.valueDeclaration;
+  return !!syntheticOrigin && keepsTypes(mappedType.declaration, checker) && asDeclared(syntheticOrigin, checker);
 }
 
 /** The members of the object in a field. */
@@ -87,6 +125,9 @@ function membersIn(member: Member, checker: ts.TypeChecker): Members | undefined
 
 const hiddenNumeric =
   'A numeric type such as uint8 or int is unsupported as a type argument here. Declare the field with it directly';
+
+const changedNumeric =
+  'A mapped type can change a numeric type such as uint8 or int. Only Pick, Omit, Partial, Required, Readonly and a mapped type with the value T[K] keep it';
 
 const isMember = (d: ts.Node): d is Member['node'] => ts.isTypeElement(d) || ts.isClassElement(d) || isClassField(d);
 
@@ -265,6 +306,7 @@ function utilityMembers(type: ts.TypeReferenceNode, name: string, checker: ts.Ty
         readonly: member.readonly || name === 'Readonly',
         type: checker.getTypeOfSymbol(field),
         from: member.from ?? [type],
+        changed: member.changed,
         problem: member.problem,
       },
     ];
@@ -272,6 +314,7 @@ function utilityMembers(type: ts.TypeReferenceNode, name: string, checker: ts.Ty
   return { owner: type, list };
 }
 
+const classAndInterface = (name: string) => `${name} is a class and an interface. Give one of them another name`;
 const builtInObject = (name: string) => `${name} is a built-in object. Pass the values that the function needs instead`;
 
 /** The members that TypeScript finds in an object type, also those of a base type, with their type arguments. */
@@ -288,9 +331,11 @@ function foundMembers(owner: ts.Node, type: ts.Type, from: ts.TypeNode[], checke
       ? classProblem(parent, checker)
       : another && isData(node)
         ? `${name} has several declarations. Declare it once`
-        : declarations.some((d) => platformFile(d.getSourceFile()))
-          ? `${name} belongs to a built-in object, so reading it can run a getter`
-          : undefined;
+        : declarations.some(ts.isClassLike)
+          ? classAndInterface((parent as ts.InterfaceDeclaration).name.text)
+          : declarations.some((d) => platformFile(d.getSourceFile()))
+            ? `${name} belongs to a built-in object, so reading it can run a getter`
+            : undefined;
     return [
       {
         node,
@@ -299,6 +344,7 @@ function foundMembers(owner: ts.Node, type: ts.Type, from: ts.TypeNode[], checke
         readonly: !!property.valueDeclaration && declaredMember(node).readonly,
         type: checker.getTypeOfSymbol(property),
         from,
+        changed: !asDeclared(property, checker),
         problem,
       },
     ];
@@ -323,8 +369,7 @@ function interfaceMembers(
   // Its properties can be getters whose value changes, such as History.length.
   if (platform) unsupported(type, builtInObject(name));
   // The class does not set the fields of the interface.
-  if (declarations!.some(ts.isClassLike))
-    unsupported(type, `${name} is a class and an interface. Give one of them another name`);
+  if (declarations!.some(ts.isClassLike)) unsupported(type, classAndInterface(name));
   if (!another && !declaration!.heritageClauses && !declaration!.typeParameters) return ownMembers(declaration!);
   return foundMembers(declaration!, given, from, checker);
 }
@@ -340,6 +385,8 @@ function typeMembers(
   const [declaration] = symbol?.declarations ?? [];
   if (!declaration || !(type.flags & ts.TypeFlags.Object)) return;
   if (checker.isArrayType(type) || checker.isTupleType(type)) return;
+  // The type of the class itself, as in `typeof P`, has the same symbol as that of its instances.
+  if (ts.isClassDeclaration(declaration) && type !== checker.getDeclaredTypeOfSymbol(symbol!)) return;
   if (ts.isInterfaceDeclaration(declaration)) return interfaceMembers(node, type, symbol!, from, checker);
   if (ts.isClassDeclaration(declaration) && !declaration.typeParameters)
     return classMembers(node, declaration, checker);
@@ -638,7 +685,8 @@ function recordField(
   const whole = member.type ?? checker.getTypeFromTypeNode(propType);
   const refuseHidden = () => {
     const from = [...(member.from ?? []), propType];
-    if (!written && from.some((type) => hidesNumeric(type, checker))) unsupported(propType, hiddenNumeric);
+    if (!written && from.some((type) => hidesNumeric(type, checker)))
+      unsupported(propType, member.changed ? changedNumeric : hiddenNumeric);
   };
   if (onlyNil(whole) && !defaulted) {
     const nil = nilOf(whole);
@@ -681,12 +729,13 @@ export function missingField(
   {
     optional = !!declaration && isMember(declaration) && declaredMember(declaration).optional,
     type,
+    changed,
   }: Partial<Member> = {},
   given?: string,
 ): never {
   const member =
     declaration && isMember(declaration)
-      ? { ...declaredMember(declaration), optional, ...(type && { type, from: [] }) }
+      ? { ...declaredMember(declaration), optional, ...(type && { type, from: [], changed }) }
       : undefined;
   if (member)
     try {
