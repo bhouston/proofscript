@@ -414,8 +414,7 @@ test('a counterexample says which elements are one object', async () => {
       counterexample: { xs: '[{ a: 1, b: 2 }]', ys: '[{ a: 1, b: 2 }]', 'xs[0] === ys[0]': 'true', $result: 'false' },
     },
   ]);
-  const [{ counterexample }] = report.diagnostics as [{ counterexample: object }];
-  expect(Object.keys(counterexample).join()).not.toContain('#');
+  expect(JSON.stringify(report.diagnostics)).not.toContain('#id');
 });
 
 test('a checked export compares elements at run time', async () => {

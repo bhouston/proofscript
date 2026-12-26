@@ -256,7 +256,8 @@ export function byTag(items: readonly Item[], tag: string): Item | undefined {
 - The result of `find` can be `undefined`. Test it as in `if (hit)` or `hit === undefined`, or read a scalar field with `hit?.price`. `items[i] === undefined` says whether the index is outside the array.
 - Pass the array, or an element such as `items[i]`, to another checked function. For the array, both functions must declare each field with the same type.
 - A function can return an element, as in `Item` or `Item | undefined`, or an array of elements, as in `readonly Item[]` or `Item[]`. The value is an element, `undefined`, the array, a `filter` or `slice` of it, or a call of another such function, also in `test ? items[0] : undefined`. Bind the call to a `const`, or return it. Each field needs the same type in the result as in the array. A new object needs an [inline result type](#verify-a-record-result).
-- An element is only a way to its fields. Comparing two elements and storing one with `let` are rejected. So are `includes`, `indexOf`, spread and changes to the result of `filter` or `slice`.
+- `===` between two elements, such as `items[0] === items[1]` or `items.some((item) => item === result)`, asks whether they are the same object, as in JavaScript. Equal fields do not prove that, and one object can be in an array twice or in two arrays. The same object has the same fields.
+- An element is only a way to its fields. Storing one with `let` is rejected, and so is comparing it with a [record parameter](#pass-a-record) or an object inside an element. So are `includes`, `indexOf`, spread and changes to the result of `filter` or `slice`.
 - An element cannot be a condition if TypeScript accepts `''` or `0` for its type, as for `{ length: number }`. Compare it with `undefined`.
 - Elements that can be `null`, reading an array in a field of an element, generic functions, functions of a package and class methods are rejected too.
 

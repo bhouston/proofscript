@@ -117,7 +117,6 @@ import {
 import { isLemma, isNative, proofOnly, refinement } from './syntax.js';
 import { builtIn, javascriptFile, relativePath } from './extensions.js';
 import {
-  arrayOf,
   declaredName,
   elementSort,
   isArray,
