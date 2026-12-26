@@ -3,7 +3,7 @@ import { bodyTags, confusedLimit, limitName } from './contract-expression.js';
 import { errorChecks } from './error-budget.js';
 import { bindingName, jsdocNumericName, unnamedType } from './jsdoc-numeric.js';
 import { bindingOf, isFileVar, isGlobal, namesOf } from './scopes.js';
-import { fail } from './unsupported.js';
+import { fail, replacesNames } from './unsupported.js';
 import { suppresses } from './untrusted.js';
 
 // Isolated checks read declarations and ignore the rest of the module. This is
@@ -756,8 +756,17 @@ function localUses({ name, parent: list }: ts.VariableDeclaration): ts.Node[] {
 export const usesEval = (node: ts.Node): ts.Node | undefined =>
   ts.isIdentifier(node) && node.text === 'eval' && runsText(node) ? node : ts.forEachChild(node, usesEval);
 
+/**
+ * Code that can give a function or a constant of the module another value. The text that `Function` runs does not see
+ * the names of a module, but it sees those of a script.
+ */
+export const replacesDeclarations = (node: ts.Node, script: boolean): ts.Identifier | ts.WithStatement | undefined =>
+  ts.isWithStatement(node) || (ts.isIdentifier(node) && (script || node.text === 'eval') && runsText(node))
+    ? node
+    : ts.forEachChild(node, (child) => replacesDeclarations(child, script));
+
 // `eval` and `Function` run text that this package does not read.
-function runsText(node: ts.Identifier) {
+export function runsText(node: ts.Identifier) {
   if (node.text === 'eval')
     return valueUse(node) || (ts.isCallExpression(node.parent) && node.parent.expression === node);
   return (
@@ -913,14 +922,14 @@ export function moduleWrites(file: ts.SourceFile): ModuleWrites {
   let numbers = false;
   function visit(node: ts.Node): void {
     // Any name in it may be a property: `with (Q.prototype) { a = f; }`.
-    if (ts.isWithStatement(node)) fail(node, 'A with statement may replace any declaration of the module');
+    if (ts.isWithStatement(node)) fail(node, replacesNames(node));
     // The checks below go by name, so they also apply to every use of a local name.
     if (shadows(node) && unchecked(node)) return;
     prototypes ||= reachesPrototype(node, arrayMethod);
     if (readsGlobal(node)) globals ??= node;
     numbers ||= memberNumber(node);
     if (shadows(node)) fail(node, shadowed(node.text));
-    if (ts.isIdentifier(node) && runsText(node)) fail(node, `${node.text} may replace any declaration of the module`);
+    if (ts.isIdentifier(node) && runsText(node)) fail(node, replacesNames(node));
     if (unknownConstructor(node))
       fail(node, 'A constructor that is taken from a value may be Function or Object. Name the constructor');
     if ((ts.isIdentifier(node) && indirect(node)) || (ts.isStringLiteralLike(node) && namedMember(node)))

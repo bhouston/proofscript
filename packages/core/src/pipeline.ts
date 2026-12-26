@@ -168,6 +168,8 @@ const errorText = ({ file, start, length }: ts.Diagnostic) => file?.text.slice(s
 function typeError(error: ts.Diagnostic, imported?: ReadonlySet<string>): Diagnostic {
   const found = diagnostic(error);
   const name = errorText(error);
+  if (error.code === 2367 && /[^!=][!=]=[^=]/.test(name))
+    found.message += ' If the types differ, convert one value first and use === or !==';
   if (undefinedName(error) && imported?.has(name))
     found.message = `${name} is imported, and isolated functions cannot use imports. Try checking this file without --isolated`;
   return found;
@@ -636,8 +638,7 @@ function classInputs(
     }
     if ('unsupported' in rewritten) {
       const { line, character } = source.getLineAndCharacterOfPosition(rewritten.unsupported.getStart());
-      const message = 'Optional members and parameter properties are unsupported in checked classes';
-      diagnostics.push({ file, line: line + 1, column: character + 1, message });
+      diagnostics.push({ file, line: line + 1, column: character + 1, message: rewritten.message });
       continue;
     }
     generated.set(file + '.js', { ...rewritten, source });

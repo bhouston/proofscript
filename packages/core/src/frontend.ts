@@ -17,7 +17,7 @@ import { genericStep } from './callback-context.js';
 // oxlint-disable-next-line import/no-cycle -- the verifier stages call each other; breaking the cycle needs a redesign
 import { commonJs, commonJsUnsupported, standardCalls } from './isolated.js';
 import { contractClass, hasContractTag, inert } from './methods.js';
-import { moduleWrites, usesEval } from './module-writes.js';
+import { moduleWrites, replacesDeclarations } from './module-writes.js';
 import {
   assignments,
   builtinUse,
@@ -72,7 +72,8 @@ import { functionCall, rangedParameters } from './lower-calls.js';
 import { tableRead, wholeTable } from './lower-tables.js';
 import { conversion, mathCall, numberConstant } from './lower-math.js';
 import { known, typeTest } from './lower-unknown.js';
-import { fail, findJsx, jsxUnsupported, location, Unsupported } from './unsupported.js';
+import { refuseFeatures } from './refused-features.js';
+import { fail, findJsx, jsxUnsupported, location, replacesNames, Unsupported } from './unsupported.js';
 import { tableOf } from './constant-tables.js';
 import {
   arrowBinding,
@@ -128,7 +129,7 @@ import { libraryTypes, platformFile, type Libraries } from './library.js';
 // oxlint-disable-next-line import/no-cycle -- the verifier stages call each other; breaking the cycle needs a redesign
 import { importProblem, type LibraryImport, type LibraryImports, type LibraryUse } from './library-imports.js';
 import { literalDeclaration, topLevel, type Untrusted } from './untrusted.js';
-import { checkVars } from './var-scope.js';
+import { checkVars, isModule } from './var-scope.js';
 import { basename } from 'node:path';
 import ts from 'typescript';
 
@@ -1005,11 +1006,11 @@ export function lower(
       if (!(e instanceof Unsupported)) throw e;
       for (const type of libraryTypes(e.node, checker)) unmodeled.add(type);
       // The author of the project can act on the import, not on the library.
-      diagnostics.push(
-        external
-          ? { ...location(external.use.node), message: importProblem(external.use, e.message, e.node) }
-          : { ...location(e.node), message: e.message },
-      );
+      const found = external
+        ? { ...location(external.use.node), message: importProblem(external.use, e.message, e.node) }
+        : { ...location(e.node), message: e.message };
+      // Code such as `eval` stops the check of its function and then that of the file.
+      if (!diagnostics.some((d) => JSON.stringify(d) === JSON.stringify(found))) diagnostics.push(found);
       if (owner === undefined) fatal = true;
       else if (owner) unsupported.add(owner);
     }
@@ -1511,6 +1512,7 @@ export function lower(
       // In TypeScript code the type annotations decide, not the JSDoc types.
       const lost = javascriptFile.test(entry.declaration.getSourceFile().fileName) && lostType(entry.declaration);
       if (lost) fail(lost.node, lost.message);
+      refuseFeatures(entry.declaration, checker);
       if (!projected && !entry.fn.trusted) checkClaims(entry.declaration, checker);
       lowerBody(entry, environment);
     }, externals.get(entry.declaration));
@@ -1537,6 +1539,7 @@ export function lower(
   // Classes that the code passes on, and the first built-in object or prototype that it can change under another name.
   const passed = new Map<ts.Node, ts.Node>();
   let hidden: ts.Node | undefined;
+  const script = sources.some((file) => !isModule(file, checker));
   // The names of the functions are only looked at if a file was rejected, so any of them can have such code.
   for (const file of projected ? [] : new Set([...(statementsOnly ? sources : unread), ...loaded]))
     try {
@@ -1551,9 +1554,8 @@ export function lower(
         if (!cls) hidden ??= node;
         else if (!passed.has(cls)) passed.set(cls, node);
       });
-      const found = file.text.includes('eval') && usesEval(file);
-      // It can also replace the functions of the module.
-      if (found) attempt(() => fail(found, 'eval may replace any declaration of the module'));
+      const found = replacesDeclarations(file, script);
+      if (found) attempt(() => fail(found, replacesNames(found)));
       const { properties, foreign } = moduleWrites(file);
       for (const name of properties) replaced.add(name);
       written.set(file, foreign);
