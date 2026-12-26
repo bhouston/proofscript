@@ -324,14 +324,22 @@ test.each([
   ['x: readonly int[], y: readonly int[]', 'return x == y;', 'Arrays support only'],
   ['x: readonly int[], undefined: readonly int[]', 'return x == undefined;', 'Arrays support only'],
   ['x: readonly int[]', 'const n = (x || [1]).length; return n > 0;', 'Unsupported expression'],
-  // TypeScript does not say that the element can be missing.
-  ['x: readonly { readonly a: int }[]', 'return x[5] == null;', 'Objects in an array'],
-  ['x: readonly { readonly a: int }[]', 'const y = x[5]; return y ? true : false;', 'Objects in an array'],
-  ['x: readonly { readonly a: int }[]', 'return x.every((y) => y != null);', 'Objects in an array'],
 ])('rejects (%s) with %s', async (params, body, message) => {
   const { verified, messages } = await check(fn('f', params, 'boolean', 'true', body));
   expect(verified).toEqual([]);
   expect(messages.join('\n')).toContain(message);
+});
+
+// TypeScript does not say that the element can be missing.
+test.each([
+  ['return x[5] == null;', 'result === x.length <= 5'],
+  ['const y = x[5]; return y ? true : false;', 'result === x.length > 5'],
+  ['return x.every((y) => y != null);', 'result'],
+])('an element of an array of objects is missing outside the array: %s', async (body, ensures) => {
+  const params = 'x: readonly { readonly a: int }[]';
+  expect(await check(fn('f', params, 'boolean', ensures, body))).toEqual({ verified: ['f'], messages: [] });
+  const wrong = await check(fn('f', params, 'boolean', `!(${ensures})`, body));
+  expect(wrong.messages).toEqual(['Postcondition failed']);
 });
 
 test('an object is no condition in a method', async () => {
