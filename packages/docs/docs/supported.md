@@ -297,7 +297,7 @@ export function startOfUTCDay(date: Date): number {
 - **UTC setters** and `setTime` are exact, and so are the UTC getters of such a `Date`, which contracts of loops and assertions can use too. An hour, a day or a month that is out of range moves the date, as in `setUTCMonth(12)` or `setUTCDate(0)`. An argument that is `NaN` or infinite, and a time beyond 8.64e15, give an invalid date. Only `setUTCFullYear` and `setTime` make an invalid date valid.
 - **Local setters** depend on the time zone, and a proof covers every one. A change of the clock can skip or repeat an hour, and Samoa skipped the whole of 30 December 2011. So after `setHours(0, 0, 0, 0)`, `getHours()` can be 1, and the time can be later than before. A proof knows that the local time follows the setter, but not the offset from UTC before and after it, only that each is at most 26 hours and a whole number of seconds. That is enough to prove that a date stays valid, or to limit how far it moves. Use the UTC setters where an exact time matters.
 - **Large arguments.** Only the range of the new time is known for a year or a month above one million in size, and for another argument above one billion.
-- Proofs are fastest where the time comes from a `Date` or an `int`. A fractional `number` can reach the solver limit.
+- Proofs are fastest where the time comes from a `Date`, an `int`, or a `number` parameter that a precondition makes a safe integer, as in `@requires Number.isInteger(x) && Math.abs(x) <= 8640000000000000` or `@requires Number.isSafeInteger(x)`. Any other `number` can reach the solver limit.
 
 ### Type parameters
 
@@ -589,10 +589,13 @@ export function width(s: Shape): bigint {
 }
 ```
 
-- The other forms are `const unhandled: never = s`, `s satisfies never`, and `assertNever(s)` without `return` or after `throw`. They work in a `switch`, after an `if` and anywhere else a statement can be.
+- The other forms are `const unhandled: never = s`, `s satisfies never`, `return s`, and `assertNever(s)` without `return`, after `throw` or as the value of a variable. They work in a `switch`, after an `if` and anywhere else a statement can be.
+- `assertNever(s)` can be a branch of a conditional, as in `s.kind === 'square' ? s.side : s.kind === 'circle' ? 2n * s.radius : assertNever(s)`.
+- A message can contain the value, as in ``throw new Error(`Unexpected ${s satisfies never}`)`` and `throw new Error(JSON.stringify(s))`.
 - If the statement can run, for example because of a cast, the check reports `Type invariant failed: never`. If it cannot, the rest of its block is not checked.
 - Nothing can call a function with a parameter of type `never`, so it is counted as [not checked](#code-that-is-not-checked) and cannot have a contract.
-- As a part of an expression, as in `a ? b : assertNever(s)`, the call is rejected.
+- The call is rejected in a contract and on the right side of `&&`, `||` and `??`.
+- The function needs a parameter of type `never`. A function such as `fail(message: string): never` is rejected.
 
 ### Functions that throw
 
