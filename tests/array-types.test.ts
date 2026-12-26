@@ -427,6 +427,56 @@ m(xs) { ${code} }
     await rejected(javascript("import('./b.js').Far", length('true')), 'Types of other files are unsupported here');
   });
 
+  test('the advice of a message works', async () => {
+    const field = (type: string, result = 'number', body = 'this.xs.length', post = 'result === this.xs.length') =>
+      `type R = number[];
+export class A {
+  xs: ${type} = [];
+  /** @ensures ${post} */
+  m(): ${result} { return ${body}; }
+}`;
+    await rejected({ 'a.ts': field('R') }, 'write it out, such as number[]');
+    expect(await check(field('number[]'))).toEqual(verified);
+    const whole = (type: string, result: string) => field(type, result, 'this.xs', 'result.length === this.xs.length');
+    await rejected({ 'a.ts': whole('number[]', 'number[]') }, 'or as Array<number> to return a field of that type');
+    expect(await check(whole('Array<number>', 'Array<number>'))).toEqual(verified);
+  });
+
+  test.each(['Array<P>', 'P[]'])('a class of another file is no element: %s', async (type) => {
+    const method = `export class A {
+  /** @requires ps.length === 1
+   * @ensures Object.is(result, ps[0].x) */
+  m(ps: ${type}): number { return ps[0].x; }
+}`;
+    const point = 'export class P {\n  x: number = 1;\n}\n';
+    await rejected(
+      { 'a.ts': `import { P } from './b.js';\n${method}`, 'b.ts': point },
+      'In a TypeScript file, a method can only use a class of the same file',
+    );
+    if (type === 'Array<P>') expect(await check(point + method)).toEqual(verified);
+  });
+
+  test('an alias of an array with elements that are unsupported', async () => {
+    const code = (type: string) => `type T = Array<number | null>;
+export class A {
+  /** @ensures result === xs.length */
+  m(xs: ${type}): number { return xs.length; }
+}`;
+    for (const type of ['T', 'Array<number | null>'])
+      await rejected({ 'a.ts': code(type) }, 'Arrays of number | null are unsupported');
+  });
+
+  test('parentheses around the elements mean nothing', async () => {
+    const code = (post: string) => `import type { uint8 } from '@rattlescript/core';
+export class A {
+  /** @requires xs.length === 1
+   * @ensures ${post} */
+  m(xs: (uint8)[]): number { return xs[0]; }
+}`;
+    expect(await check(code('result <= 255'))).toEqual(verified);
+    expect(await check(code('result <= 254'))).toEqual(failed);
+  });
+
   test('an alias in a namespace names the types of the namespace', async () => {
     const { verified: proved } = await check(`export class P { x: number = 1; }
 declare namespace N {
