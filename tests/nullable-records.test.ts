@@ -239,3 +239,56 @@ export function copy(v: Tags | null): bigint { return v ? other({ a: v.x, b: v.t
   expect(() => copy(getter('tags', { x: 1n }))).toThrow('invalid argument v.tags');
   expect(ran).toBe(0);
 });
+
+describe('a field with several scalar types', () => {
+  const props = `interface Props { gap: string | number; pad?: 'auto' | number | null; n: number }
+/** @ensures p != null || result === 'none' */
+function gapOf(p: Props | null): string | number { return p ? p.gap : 'none'; }
+/** @requires !p || typeof p.gap === 'string' */
+function named(p?: Props): number { return p ? 1 : 0; }
+`;
+  const f = async (param: string, result: string, body: string, post = 'true') => {
+    const { verified, messages } = await check(
+      `${props}/** @ensures ${post} */\nexport function f(${param}): ${result} { ${body} }`,
+    );
+    return { verified: verified.includes('f'), messages };
+  };
+  test.each([
+    ['p?: Props', 'string | number', "return p ? p.gap : 'x';", 'p ? Object.is(result, p.gap) : result === "x"'],
+    ['p?: Props', 'string | number', "return p?.gap ?? 'x';", "p !== undefined || result === 'x'"],
+    ['p: Props | null', 'string | number', "return p ? (p.pad ?? 'none') : 0;", 'p !== null || result === 0'],
+    // The text and the truth of the value.
+    ['p?: Props', 'boolean', 'return p?.gap ? true : false;', 'p !== undefined || !result'],
+    [
+      'p: { v: string | boolean } | null',
+      'string',
+      "return p ? `${p.v}` : 'x';",
+      "p === null ? result === 'x' : p.v !== true || result === 'true'",
+    ],
+    // Calls.
+    ['', 'string | number', 'return gapOf(null);', "result === 'none'"],
+    ['q: Props | null', 'string | number', 'return gapOf(q);', "q !== null || result === 'none'"],
+    ['q: Props | null', 'number', "return q && typeof q.gap === 'string' ? named(q) : named();", 'result >= 0'],
+  ])('f(%s): %s { %s }', async (param, result, body, post) => {
+    expect(await f(param, result, body, post)).toEqual({ verified: true, messages: [] });
+    expect(await f(param, result, body, `!(${post})`)).toEqual({ verified: false, messages: ['Postcondition failed'] });
+  });
+  const kinds = 'Conversion to string requires a string, number, bigint, boolean, null or undefined';
+  test.each([
+    ['p?: Props', 'string | number', 'return p!.gap;', 'p can be undefined'],
+    ['p?: Props', 'number', 'return named(p);', 'Precondition failed calling named'],
+    ['p?: Props', 'number', "return typeof p?.gap === 'string' ? 1 : p!.n;", 'p can be undefined'],
+    ['u: any', 'string | number', 'return gapOf({ gap: u as string | number, n: 1 });', 'Precondition failed calling'],
+    ['u: any', 'string', "return typeof u === 'number' ? 'n' : `${u}`;", kinds],
+    ["p?: { kind: 'n'; v: number } | { kind: 's'; v: string }", 'number', 'return p ? 1 : 0;', 'can be optional'],
+  ])('refuses f(%s): %s { %s }', async (param, result, body, message) => {
+    const { verified, messages } = await f(param, result, body);
+    expect(verified).toBe(false);
+    expect(messages).toEqual([expect.stringContaining(message)]);
+  });
+  test('checked exports test the type of the field only if there is an object', async () => {
+    const { gapOf } = await load(props.replace('function gapOf', 'export function gapOf'));
+    expect([gapOf(null), gapOf({ gap: 1, n: 2 }), gapOf({ gap: 'a', n: 2 })]).toEqual(['none', 1, 'a']);
+    expect(() => gapOf({ gap: true, n: 2 })).toThrow(TypeError);
+  });
+});

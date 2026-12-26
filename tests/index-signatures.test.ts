@@ -55,7 +55,7 @@ describe('reads of a literal key', () => {
     ['p: Page', 'return p.attrs.id;', 'p.attrs.id can be undefined'],
     ["r: Partial<Record<'a', string>>", 'return r.a!;', 'r.a can be undefined'],
     ['l: Link', 'return l.b as string;', 'l.b can be something other than string'],
-    ['r: Record<string, any>', 'return r.a;', 'Expected string, got a value of any type'],
+    ['r: Record<string, any>', 'return r.a;', 'Expected string, got a value that can have another type'],
   ])('%s needs a test before %s', async (param, body, message) => {
     const { verified, messages } = await one(param, body);
     expect(verified).toEqual([]);
@@ -311,4 +311,88 @@ export function none(r: Text): bigint { return 1n; }`),
   expect(() => m.deep({ title: 't', attrs: getter('id') })).toThrow('invalid argument p.attrs.id');
   expect(() => m.none(null)).toThrow('invalid argument r');
   expect(ran).toBe(0);
+});
+
+describe('values with several scalar types', () => {
+  const calls = `type Values = Record<string, string | number>;
+type Maybe = { [key: string]: string | number | null };
+/** @ensures r.a !== undefined || result === 'none' */
+function keyOf(r: Values): string | number { return r.a ?? 'none'; }
+function first(x: string | number): number { return typeof x === 'string' ? 1 : 0; }
+`;
+  const f = async (param: string, result: string, body: string, post = 'true') => {
+    const { verified, messages } = await check(
+      `${calls}/** @ensures ${post} */\nexport function f(${param}): ${result} { ${body} }`,
+    );
+    return { verified: verified.includes('f'), messages };
+  };
+  test.each([
+    [
+      'r: Values',
+      'string | number',
+      "return r.a ?? 'x';",
+      "r.a === undefined ? result === 'x' : Object.is(result, r.a)",
+    ],
+    ['r?: Values', 'string | number', "return r?.a ?? 'x';", "r !== undefined || result === 'x'"],
+    [
+      'r: Maybe',
+      'number',
+      'const a = r.a; if (a === null) return 7; if (a === undefined) return 8; return first(a);',
+      'r.a === null ? result === 7 : r.a !== undefined || result === 8',
+    ],
+    // The text and the truth of the value.
+    ['r: Values', 'boolean', 'return r.a ? true : false;', 'r.a !== undefined || !result'],
+    [
+      'r: Record<string, string | boolean>',
+      'string',
+      "return `${r.a ?? 'x'}`;",
+      "r.a === undefined ? result === 'x' : r.a !== true || result === 'true'",
+    ],
+    // Calls.
+    ['', 'string | number', 'return keyOf({ b: 1 });', "result === 'none'"],
+    ['r: Values', 'string | number', 'return keyOf(r);', "r.a !== undefined || result === 'none'"],
+  ])('f(%s): %s { %s }', async (param, result, body, post) => {
+    expect(await f(param, result, body, post)).toEqual({ verified: true, messages: [] });
+    expect(await f(param, result, body, `!(${post})`)).toEqual({ verified: false, messages: ['Postcondition failed'] });
+  });
+  const kinds = 'Conversion to string requires a string, number, bigint, boolean, null or undefined';
+  test.each([
+    // A missing key.
+    ['r: Values', 'string | number', 'return r.a;', 'Return type invariant failed: number|string'],
+    ['r: Values', 'string | number', 'return r.a!;', 'r.a can be null or undefined'],
+    ['r: Values', 'number', 'return first(r.a);', 'Precondition failed calling first'],
+    ['r: Values', 'number', "return typeof r.a === 'string' ? 1 : r.a;", 'r.a can be something other than number'],
+    [
+      'r: Values',
+      'number',
+      "const { a } = r; return typeof a === 'string' ? 1 : a;",
+      'can be something other than number',
+    ],
+    ['{ a }: Values', 'string | number', 'return a;', 'Return type invariant failed: number|string'],
+    [
+      'r: Values',
+      'string',
+      "return typeof r.a === 'number' ? 'n' : `${r.a}`;",
+      'r.a can be something other than string',
+    ],
+    // A value of null.
+    ['r: Maybe', 'string | number', 'return r.a!;', 'r.a can be null or undefined'],
+    ['r: Maybe', 'string | number', 'return r.a === null ? 0 : r.a;', 'Return type invariant failed: number|string'],
+    // The wrong type.
+    ['u: any', 'string | number', 'return keyOf({ a: u });', 'Precondition failed calling keyOf'],
+    ['r: Record<string, unknown>', 'string', "return typeof r.a === 'number' ? 'n' : `${r.a}`;", kinds],
+  ])('refuses f(%s): %s { %s }', async (param, result, body, message) => {
+    const { verified, messages } = await f(param, result, body);
+    expect(verified).toBe(false);
+    expect(messages).toEqual([expect.stringContaining(message)]);
+  });
+  test.each([
+    ['boolean', "typeof r.a === 'string' || typeof r.a === 'number'", 'result'],
+    ['boolean', '!r.a', "!result || r.a === '' || r.a === 0"],
+  ])('a missing key counts in a %s such as %s', async (result, value, post) => {
+    expect(await f('r: Values', result, `return ${value};`, post)).toEqual({
+      verified: false,
+      messages: ['Postcondition failed'],
+    });
+  });
 });
