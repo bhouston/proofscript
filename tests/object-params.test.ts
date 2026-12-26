@@ -821,3 +821,18 @@ export function value(): number { return byte; }`);
     'Postcondition failed',
   ]);
 });
+
+test.each([
+  ["export const start: { gap: number } = { gap: 'x' };", "(typeof start)['gap']"],
+  ["export const [start] = [(): { gap: number } => ({ gap: 'x' })];", "ReturnType<typeof start>['gap']"],
+  ['export const start: { gap: number } = { gap: 1 };', "(typeof start)['gap']", 'f'],
+  ['export const [start] = [(): { gap: number } => ({ gap: 1 })];', "ReturnType<typeof start>['gap']", 'f'],
+])('an error in %s matters to the type %s', async (lib, type, ...verified) => {
+  const name = `./${save(lib).split('/').at(-1)!.slice(0, -3)}`;
+  const file = save(`import type { start } from '${name}';
+/** @ensures typeof result === 'number' */
+export function f(p: { v: ${type}; w: string }): number { return p.v; }`);
+  const report = await verify([file]);
+  expect(report.verified).toEqual(verified);
+  expect(messages(report)).toEqual(verified.length ? [] : [expect.stringMatching(/^TS2322 /)]);
+});
