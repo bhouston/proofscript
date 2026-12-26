@@ -61,7 +61,7 @@ export class Node {
 
 If `clear` may store `null`, declare the field as `{Point | null}`. In a method with a contract, the solver proves that a value that can be `null`, or that has to be one of several literals, fits the field.
 
-What TypeScript accepts is assumed to fit. Examples are a value of type `any`, such as an untyped parameter or a value from an import that `--isolated` does not follow, a check that a later call undoes, a read past the end of an array, a cast, and a `number` in an `int` field. A verified method is therefore only as good as the rest of its class: fix or remove every reported problem before you rely on it.
+What TypeScript accepts is assumed to fit. Examples are a value of type `any`, such as an untyped parameter or a value that `--isolated` gets from a package, since it follows only relative imports, a check that a later call undoes, a read past the end of an array, a cast, and a `number` in an `int` field. A verified method is therefore only as good as the rest of its class: fix or remove every reported problem before you rely on it.
 
 ### Objects of a class
 
