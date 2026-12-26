@@ -1,6 +1,6 @@
 import { Z3_decl_kind as Op, type Arith, type Bool, type Context, type IntNum, type Model, type Seq } from 'z3-solver';
 import type { StringMethod } from './ir.js';
-import { parseRegex, regexTerm } from './regex.js';
+import { coversSet, parseMatch, parseRegex, regexTerm, without } from './regex.js';
 import {
   cased,
   firstMatch,
@@ -291,4 +291,60 @@ export function stringOperation(
     case 'test':
       throw new Error('The engine evaluates RegExp tests with regexTerm');
   }
+}
+
+/** Whether a string can start inside another occurrence of itself, as in `aa` or `aba`. */
+export const overlaps = (text: string) =>
+  Array.from({ length: text.length }, (_, k) => k).some((k) => k && text.startsWith(text.slice(k)));
+
+/**
+ * §22.1.3.23: the array of `s.split(separator)`. It is a function of the string. The first parts and the last one are
+ * those that a read with a literal index gives, and every part has the facts of a part.
+ */
+export function splitParts(
+  ctx: Context,
+  s: Seq,
+  { separator, regex }: { separator: string; regex?: string },
+  assume: (fact: Bool) => void,
+): { length: Arith; sort: 'string'; read: (index: Arith) => StringTerm } {
+  // The parts for an empty separator are the code units.
+  if (!separator)
+    return { length: s.length(), sort: 'string', read: (index) => ({ sort: 'string', z: charAt(ctx, s, index) }) };
+  const text = ctx.String.val(separator);
+  const operands: Operand[] = [
+    { sort: 'string', z: s },
+    { sort: 'string', z: text },
+  ];
+  const length = stringOperation(ctx, 'split().length', operands, () => {}, assume, assume, regex).z as Arith;
+  // oxlint-disable-next-line unicorn/no-array-sort
+  const [string, int] = [ctx.String.sort(), ctx.Int.sort()];
+  const parts = ctx.Function.declare(`#string.part ${regex ?? JSON.stringify(separator)}`, string, int, string);
+  const at = (index: Arith) => parts.call(s, index) as Seq;
+  const set = regex && coversSet(parseMatch(regex)) ? parseMatch(regex).pivot[0]! : undefined;
+  const exact = (index: number, place: Arith) => {
+    const missing: Bool[] = [];
+    const operand: Operand = { sort: 'number', z: ctx.Int.val(index) };
+    const add = (_: string, violation: Bool) => missing.push(violation);
+    // The facts about every part say what the lemmas about the first ones do.
+    const lemma = index < 0 ? assume : () => {};
+    const { z } = stringOperation(ctx, 'split', [...operands, operand], add, assume, lemma, regex);
+    assume(ctx.Or(...missing, at(place).eq(z as Seq)));
+  };
+  for (const k of [0, 1, 2]) exact(k, ctx.Int.val(k));
+  if (regex ? set : !overlaps(separator)) exact(-1, length.sub(1));
+  const k = ctx.Int.const('#part');
+  const part = at(k);
+  const facts = [s.contains(part), part.length().le(s.length())];
+  if (!regex) facts.push(part.contains(text).not());
+  if (set) facts.push(ctx.InRe(part, regexTerm(ctx, without(set))));
+  assume(
+    ctx.ForAll(
+      [k],
+      k
+        .ge(0)
+        .and(k.lt(length))
+        .implies(ctx.And(...facts)),
+    ),
+  );
+  return { length, sort: 'string', read: (index) => ({ sort: 'string', z: at(index) }) };
 }
