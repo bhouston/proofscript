@@ -1,7 +1,7 @@
 import ts from 'typescript';
 import { arrayType } from './declared-sorts.js';
 import { knownNumericType, numericAnnotationName } from './jsdoc-numeric.js';
-import { contractClass, inert, isStaticMember } from './methods.js';
+import { contractClass, foreignClass, inert, isStaticMember } from './methods.js';
 import { memberKey, moduleWrites } from './module-writes.js';
 import { resolveSymbol } from './module-scope.js';
 import { mayDerive } from './patches.js';
@@ -14,6 +14,10 @@ import { enumValue } from './refused-features.js';
 // except for the facts in `context`. `origin` maps an offset in the generated
 // text back to the TypeScript source.
 const type = (node: ts.TypeNode) => node.getText().replace(/\s+/g, ' ');
+
+/** Whether a type means the same in every file. */
+const universal = (node: ts.TypeNode): boolean =>
+  ts.isToken(node) || ts.isLiteralTypeNode(node) || (ts.isUnionTypeNode(node) && node.types.every(universal));
 
 const numberLike = (t: ts.Type): boolean =>
   t.isUnion() ? t.types.every(numberLike) : !!(t.flags & ts.TypeFlags.NumberLike);
@@ -76,6 +80,7 @@ function derived(source: ts.SourceFile) {
 function context(source: ts.SourceFile, program: ts.SourceFile, checker: ts.TypeChecker, kept: ReadonlySet<string>) {
   let text = '';
   const unresolved = new Set<string>();
+  const foreign = new Set<string>();
   // An enum or a namespace has a value. A method that uses it gets the message of `refuseFeatures`.
   function named(name: string, d: ts.Declaration | undefined) {
     if (d && ts.isEnumDeclaration(d)) text += enumValue(name);
@@ -99,7 +104,9 @@ function context(source: ts.SourceFile, program: ts.SourceFile, checker: ts.Type
       // The value of an enum shows that its name is a number.
       if (number && ts.isEnumDeclaration(declaration)) unresolved.add(id.text);
       else text += '/** @typedef {' + (number ? 'number' : 'number|unknown') + '} ' + id.text + ' */\n';
-    } else unresolved.add(id.text);
+    } else if (declaration && ts.isClassLike(declaration) && declaration.getSourceFile() !== program)
+      foreign.add(id.text);
+    else unresolved.add(id.text);
   }
   // Only the program has symbols. Contracts on functions add an import of their helpers after the user's statements.
   for (const s of program.statements.slice(0, source.statements.length)) {
@@ -125,6 +132,7 @@ function context(source: ts.SourceFile, program: ts.SourceFile, checker: ts.Type
       named(s.name.text, checker.getSymbolAtLocation(s.name)?.valueDeclaration);
   }
   if (unresolved.size) text += 'import { ' + [...unresolved].join(', ') + " } from 'unresolved';\n";
+  if (foreign.size) text += `import { ${[...foreign].join(', ')} } from '${foreignClass}';\n`;
   text += derived(source);
   // Restate the writes of the omitted code in a form the checker reads.
   const { bindings, properties, accessors, redefined } = moduleWrites(source);
@@ -204,9 +212,10 @@ export function classesAsJavaScript(
     // A class in another file or in a namespace can share the name of one here.
     const alias = ts.findAncestor(element, ts.isTypeAliasDeclaration);
     const here = alias ? alias.parent === program : element.getSourceFile() === program;
-    const known = ts.isToken(element) || (ts.isTypeReferenceNode(element) && here);
+    const known = universal(element) || (ts.isTypeReferenceNode(element) && here);
     const name = numericAnnotationName(element, checker) ?? (known ? type(element) : undefined);
     if (!name) return type(node);
+    if (ts.isUnionTypeNode(element)) return `${readonly ? 'Readonly' : ''}Array<${name}>`;
     return readonly ? `readonly ${name}[]` : ts.isArrayTypeNode(array.type) ? `${name}[]` : `Array<${name}>`;
   }
   const typeOnly = new Set([

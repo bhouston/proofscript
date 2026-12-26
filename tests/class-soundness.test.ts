@@ -616,7 +616,8 @@ export class C {
   }
 }`,
     },
-    message: 'Cannot resolve Inner, so count may be an accessor',
+    message:
+      'Cannot resolve Inner, so count may be an accessor. In a TypeScript file, a method can only use a class of the same file',
   },
   {
     name: 'ts interface alias',
@@ -2787,7 +2788,8 @@ export class C {
   }
 }`,
     },
-    message: 'Cannot resolve D, so c may be an accessor',
+    message:
+      'Cannot resolve D, so c may be an accessor. In a TypeScript file, a method can only use a class of the same file',
   },
   {
     name: 'ts method interface',
@@ -4339,3 +4341,46 @@ export class Cart {
     );
   }
 });
+
+const readsPoint = `
+export class A {
+  /**
+   * @param {Point} p
+   * @returns {boolean}
+   * @ensures result === true
+   */
+  m(p) { return Object.is(p.x, p.x); }
+}`;
+const siblings = {
+  'Point.js': 'export class Point { constructor() { /** @type {number} */ this.x = 0; } }',
+  'index.js': "export { Point } from './getter.js';",
+  'getter.js': 'let n = 0;\nexport class Point { get x() { return n++; } }',
+  'getters.js': "let n = 0;\nexport const getters = (o) => Object.defineProperty(o, 'x', { get() { return n++; } });",
+};
+
+test.each([
+  "import { Point } from './index.js';",
+  "import { Other as Point } from './index.js';",
+  "import * as Point from './index.js';",
+  "import { Point } from 'package';",
+  "/** @import { Point } from './index.js' */",
+  "/** @typedef {import('./index.js').Point} Point */",
+  "/** @typedef {import('./Point.js').Point | null} Point */",
+  "import { getters } from './getters.js';\n/** @constructor */\nexport function Point() { getters(this); }",
+])('does not take a sibling class for the one of %s', async (declared) => {
+  for (const isolated of [true, false]) {
+    const report = await check({ name: '', isolated, source: declared + readsPoint, extra: siblings });
+    expect(report.verified).toEqual([]);
+    expect(report.diagnostics.map((d) => d.message)).toContainEqual(
+      expect.stringMatching(/^Cannot resolve Point, so x may be an accessor/),
+    );
+  }
+});
+
+test.each(['', "/** @typedef {import('./Point.js').Point} Point */", "/** @import { Point } from './Point.js' */"])(
+  'finds a class of a sibling module: %s',
+  async (declared) => {
+    const report = await check({ name: '', isolated: true, source: declared + readsPoint, extra: siblings });
+    expect(report).toMatchObject({ verified: ['A.m'], diagnostics: [] });
+  },
+);

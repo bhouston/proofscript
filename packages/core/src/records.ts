@@ -45,6 +45,8 @@ interface Member {
   from?: ts.TypeNode[];
   /** Why no function can read the member. */
   problem?: string | undefined;
+  /** The type that says which keys there are, for an index signature in a utility type and for `Record<K, T>`. */
+  keys?: ts.Type;
 }
 
 type Data = ts.PropertySignature | ClassField;
@@ -248,11 +250,12 @@ const utilities = new Set(['Pick', 'Omit', 'Partial', 'Required', 'Readonly']);
 function utilityMembers(type: ts.TypeReferenceNode, name: string, checker: ts.TypeChecker): Members | undefined {
   const record = members(type.typeArguments![0]!, checker);
   if (!record) return;
-  const made = new Map(checker.getPropertiesOfType(checker.getTypeFromTypeNode(type)).map((f) => [f.name, f]));
+  const whole = checker.getTypeFromTypeNode(type);
+  const made = new Map(checker.getPropertiesOfType(whole).map((f) => [f.name, f]));
   const list = record.list.flatMap((member): Member[] => {
     const key = keyName(member.node);
     // An index signature or a computed name stays.
-    if (!key || !('text' in key)) return [{ ...member, optional: member.optional || name !== 'Readonly' }];
+    if (!key || !('text' in key)) return [{ ...member, keys: whole }];
     const field = made.get(key.text as string);
     if (!field) return [];
     return [
@@ -395,7 +398,10 @@ export function members(type: ts.TypeNode, checker: ts.TypeChecker): Members | u
     if (symbol.name === 'ReturnType') return resultMembers(type, checker);
     // JSDoc also has Object<string, T>.
     if (/^(?:Record|Object)$/.test(symbol.name) && type.typeArguments.length === 2)
-      return { owner: type, list: [{ node: type, optional: false, readonly: false }] };
+      return {
+        owner: type,
+        list: [{ node: type, optional: false, readonly: false, keys: checker.getTypeFromTypeNode(type) }],
+      };
     return utilities.has(symbol.name) ? utilityMembers(type, symbol.name, checker) : undefined;
   }
   const given = checker.getTypeFromTypeNode(type);
@@ -540,18 +546,16 @@ function inferredField(
 }
 
 /** What an index signature or `Record<K, T>` says about a key that a function reads. */
-function indexedField({ node, optional }: Member, key: string, checker: ts.TypeChecker) {
+function indexedField({ node, keys }: Member, key: string, checker: ts.TypeChecker) {
   if (!/^[\p{ID_Start}$_][\p{ID_Continue}$]*$/u.test(key) || key === '__proto__')
     unsupported(
       node,
       `The key ${JSON.stringify(key)} is unsupported. Only a plain name other than __proto__ can be read`,
     );
   // `getProperty` also finds the members of Object.prototype.
-  const declared =
-    ts.isTypeReferenceNode(node) &&
-    checker.getPropertiesOfType(checker.getTypeFromTypeNode(node)).some(({ name }) => name === key);
-  const all = ts.isTypeReferenceNode(node)
-    ? !!checker.getIndexInfoOfType(checker.getTypeFromTypeNode(node), ts.IndexKind.String)
+  const declared = keys && checker.getPropertiesOfType(keys).find(({ name }) => name === key);
+  const all = keys
+    ? !!checker.getIndexInfoOfType(keys, ts.IndexKind.String)
     : (node as ts.IndexSignatureDeclaration).parameters[0]?.type?.kind === ts.SyntaxKind.StringKeyword;
   if (!declared && !all) unsupported(node, 'Only an index signature with keys of type string is supported');
   if (!declared && key in Object.prototype)
@@ -559,7 +563,12 @@ function indexedField({ node, optional }: Member, key: string, checker: ts.TypeC
       node,
       `Every object has a member ${key}, which a read gives where the key is missing. Declare the field by name`,
     );
-  return { name: key, type: indexType(node)!, optional: optional || !declared };
+  return {
+    name: key,
+    type: indexType(node)!,
+    optional: !declared || !!(declared.flags & ts.SymbolFlags.Optional),
+    found: declared && checker.getTypeOfSymbol(declared),
+  };
 }
 
 /**
@@ -576,7 +585,7 @@ function recordField(
 ): Shape[number] {
   const { node: prop } = given;
   const indexed = key === undefined ? undefined : indexedField(given, key, checker);
-  const member = indexed ? { ...given, optional: indexed.optional } : given;
+  const member = indexed ? { ...given, optional: indexed.optional, type: indexed.found } : given;
   if (given.problem) unsupported(prop, given.problem);
   if (ts.isAccessor(prop) && ts.isClassLike(prop.parent))
     unsupported(

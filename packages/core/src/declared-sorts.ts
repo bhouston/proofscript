@@ -330,8 +330,14 @@ export function reliedOn(node: ts.Expression, checker: ts.TypeChecker, proved: (
     const operator = parent.operatorToken.getText();
     if (calculation.test(operator)) return false;
     // A comparison with another variable can narrow the type of that one.
-    if (/^[!=]==?$/.test(operator)) return ![parent.left, parent.right].some((side) => ts.isLiteralExpression(side));
+    const literal = (side: ts.Expression) =>
+      ts.isLiteralExpression(side) ||
+      side.kind === ts.SyntaxKind.NullKeyword ||
+      (ts.isIdentifier(side) && checker.isUndefinedSymbol(checker.getSymbolAtLocation(side)!));
+    if (/^[!=]==?$/.test(operator)) return !(literal(parent.left) || literal(parent.right));
   }
+  // `typeof x` has an answer for every value.
+  if (ts.isTypeOfExpression(parent)) return false;
   if (ts.isPrefixUnaryExpression(parent) || ts.isIfStatement(parent) || ts.isWhileStatement(parent)) return false;
   const stored = ts.isVariableDeclaration(parent) || ts.isBinaryExpression(parent);
   const context = checker.getContextualType(at as ts.Expression);
@@ -759,13 +765,14 @@ export function arrayType(
   checker: ts.TypeChecker,
 ): { type: ts.TypeNode; element: ts.TypeNode; readonly: boolean } | undefined {
   if (!type) return;
+  const plain = (node: ts.TypeNode): ts.TypeNode => (ts.isParenthesizedTypeNode(node) ? plain(node.type) : node);
   if (ts.isParenthesizedTypeNode(type)) return arrayType(type.type, checker);
   const frozen = (inner: ts.TypeNode) => {
     const array = arrayType(inner, checker);
     return array && { ...array, readonly: true };
   };
   if (ts.isTypeOperatorNode(type) && type.operator === ts.SyntaxKind.ReadonlyKeyword) return frozen(type.type);
-  if (ts.isArrayTypeNode(type)) return { type, element: type.elementType, readonly: false };
+  if (ts.isArrayTypeNode(type)) return { type, element: plain(type.elementType), readonly: false };
   const name = ts.isTypeReferenceNode(type) ? type.typeName.getText() : '';
   const argument = ts.isTypeReferenceNode(type) && type.typeArguments?.[0];
   // The project can declare a type of the same name.
@@ -774,7 +781,9 @@ export function arrayType(
     arrayNames.has(name) &&
     builtIn(checker.getSymbolAtLocation((type as ts.TypeReferenceNode).typeName)?.declarations?.[0])
   )
-    return name === 'Readonly' ? frozen(argument) : { type, element: argument, readonly: name === 'ReadonlyArray' };
+    return name === 'Readonly'
+      ? frozen(argument)
+      : { type, element: plain(argument), readonly: name === 'ReadonlyArray' };
   return arrayType(aliased(type, checker), checker);
 }
 
