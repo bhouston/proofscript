@@ -325,7 +325,9 @@ export function splitParts(
     const missing: Bool[] = [];
     const operand: Operand = { sort: 'number', z: ctx.Int.val(index) };
     const add = (_: string, violation: Bool) => missing.push(violation);
-    const { z } = stringOperation(ctx, 'split', [...operands, operand], add, assume, assume, regex);
+    // The facts about every part say what the lemmas about the first ones do.
+    const lemma = index < 0 ? assume : () => {};
+    const { z } = stringOperation(ctx, 'split', [...operands, operand], add, assume, lemma, regex);
     assume(ctx.Or(...missing, at(place).eq(z as Seq)));
   };
   for (const k of [0, 1, 2]) exact(k, ctx.Int.val(k));
