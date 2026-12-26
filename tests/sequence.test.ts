@@ -294,7 +294,7 @@ test.each([
   [
     'this.capacity = capacity;',
     'if (capacity > 0) this.capacity = capacity;',
-    'The field capacity can have no value here',
+    'capacity can be undefined in a new Queue. Give it an initializer, assign it in the constructor outside of if, or add undefined to its type',
   ],
   [
     'class Queue',

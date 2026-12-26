@@ -21,7 +21,7 @@ const append = `class Queue {
    */
   add(start,count){this.list.push({start,count});}
 }`;
-const clear = `class Queue {
+const clear = `class Queue { /** @type {Array<{start: number, count: number}>} */ list = [];
   /** @requires writableRanges(this.list)
    * @ensures this.list.length === 0
    */

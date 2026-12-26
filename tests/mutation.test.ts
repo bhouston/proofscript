@@ -11,7 +11,7 @@ function check(contract: string, body: string) {
   const path = join(directory, `case${++index}.js`);
   writeFileSync(
     path,
-    `/** @typedef {{ x: number, y: number }} Point */ class Vector {
+    `/** @typedef {{ x: number, y: number }} Point */ class Vector { x = 0; y = 0;
     /** @param {Vector|Point} p
      * @param {number} s
      * @return {Vector}
