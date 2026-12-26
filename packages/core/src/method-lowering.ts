@@ -383,63 +383,44 @@ function lowerWith(
   };
 
   /**
-   * The classes with an invariant that a write can break in an object that the method does not know: one that reads the
-   * field through another object, as `this.child.x` for a write to `x`.
+   * The classes with an invariant that a write to `x` can break in an object that the method does not know: one that
+   * reads `this.child.x`, or one that reads `this.x` where the written object may be of the class, as a subclass.
    */
   function unknownObjects(accesses: Access[], at: Callable) {
     const writes = accesses.filter(({ root: path, kind, element }) => kind === 'write' && !element && path !== fresh);
     if (!writes.length) return [];
-    const refOf = (cls: ts.ClassDeclaration) => ({ file: cls.getSourceFile(), name: cls.name!.text });
-    /** The class and field that the object at a path comes from. */
-    const origin = (path = '') => {
-      const [first, ...steps] = path.split('.');
-      const param = at.parameters.find(({ name }) => name.getText() === first);
-      let owner = first === 'this' ? type : param && declaredType(ts.getJSDocType(param))?.type;
-      for (const key of steps.slice(0, -1)) {
-        const next: ReturnType<Methods['field']> = owner && methods.field(owner, key);
-        owner = typeof next === 'object' ? next : undefined;
-      }
-      const cls = steps.length && owner ? methods.classDeclaration(owner) : undefined;
-      return cls && { cls, key: steps.at(-1)! };
-    };
     return methods.withInvariants().flatMap((cls) => {
       const { copy } = withContracts(sources, cls);
-      const other = refOf(cls);
-      const own = new Set<string>();
-      let breaks = false;
+      const other = { file: cls.getSourceFile(), name: cls.name!.text };
       const getters = new Set<ts.Node>();
-      const read = (node: ts.Node): boolean => {
+      const breaks = (node: ts.Node): boolean => {
         const path = fieldPath(node);
-        const getter = path?.length && methods.accessor(other, path[0]!);
-        if (getter && getter.body && !getters.has(getter)) {
+        if (!path) return false;
+        const getter = methods.accessor(other, path[0]!);
+        if (getter?.body && !getters.has(getter)) {
           getters.add(getter);
-          some(getter.body, read);
+          if (some(getter.body, breaks)) return true;
         }
-        if (!path || path.length < 2) return false;
-        const steps = path.length;
         let owner: ClassRef | undefined = other;
-        for (const key of path.slice(0, -1)) {
+        return path.some((key, i) => {
+          const holder = owner;
           const next: ReturnType<Methods['field']> = owner && methods.field(owner, key);
           owner = typeof next === 'object' ? next : undefined;
-        }
-        const keys = methods.dataKeys(path.at(-1)!);
-        // A getter can read the field of any object that it reaches.
-        const direct = keys.size === 1;
-        const owned = !getter && methods.ownsField(cls, path[0]!);
-        if (owned) own.add(path[0]!);
-        // Two objects never share one that each of them makes itself. The engine compares those of one class.
-        const elsewhere = (path?: string) => {
-          const from = owned && direct && steps === 2 ? origin(path) : undefined;
-          return !!from && !methods.mayBeSame(refOf(from.cls), other) && methods.ownsField(from.cls, from.key);
-        };
-        breaks ||= writes.some(
-          (write) => keys.has(write.key) && (!direct || methods.mayBeSame(write.type, owner)) && !elsewhere(write.root),
-        );
-        return false;
+          const keys = methods.dataKeys(key);
+          // The invariants of an object with this type are checked, but not those of one that may only be of the class.
+          if (!i)
+            return writes.some(
+              ({ key: written, type }) =>
+                keys.has(written) && !(type && methods.sameType(type, other)) && methods.mayBeSame(type, other),
+            );
+          // A getter can read the field of any object that it reaches.
+          return writes.some(
+            (write) => keys.has(write.key) && (keys.size > 1 || methods.mayBeSame(write.type, holder)),
+          );
+        });
       };
-      some((copy.members.at(-1) as ts.MethodDeclaration).body!, read);
-      const id = breaks && classOf(other, at);
-      return id ? [{ class: id, own: [...own] }] : [];
+      const id = some((copy.members.at(-1) as ts.MethodDeclaration).body!, breaks) && classOf(other, at);
+      return id ? [id] : [];
     });
   }
 
