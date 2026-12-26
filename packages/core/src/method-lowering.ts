@@ -139,7 +139,10 @@ type Nullish = { kind: Expr; domain?: NullableDomain; object?: Expr; value?: Typ
 /** What the contract of a method says that a field holds. */
 type Stated = 'sequence' | 'array' | 'capacity' | 'view' | 'integer' | 'flag' | 'owner';
 
-const isView = (type: ts.TypeNode | undefined) => type?.getText() === 'Float64Array';
+const isView = (type: ts.TypeNode | undefined) => {
+  const named = namedType(type);
+  return named?.name === 'Float64Array' && !named.generic;
+};
 
 const isAccess = (node: ts.Node): node is ts.AccessExpression =>
   ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node);
