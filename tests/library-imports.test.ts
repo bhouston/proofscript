@@ -459,6 +459,11 @@ describe('unsupported declarations', () => {
       'can change the array x',
     ],
     [
+      'a mutable array of the generic form',
+      '/** @ensures true */ export declare function half(x: Array<bigint>): bigint;',
+      'can change the array x',
+    ],
+    [
       'a mutable record',
       '/** @ensures true */ export declare function half(x: { y: bigint }): bigint;',
       'can change the field x.y',

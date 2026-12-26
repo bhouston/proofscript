@@ -171,7 +171,7 @@ test.each([
   ],
   [
     'function g():{readonly x:number}{return {x:1};} function run():number{const p=g();return p.y;}',
-    'Unknown record field',
+    'Unknown record field. The function that returns the record does not declare it',
   ],
 ])('checks bounds and call shapes in %s', (text, message) => {
   const prelude = "import { requires, ensures, forall, type IncreasingBigInt } from '@rattlescript/core';";
