@@ -1,3 +1,4 @@
+import { resolve } from 'node:path';
 import { methodFile } from './extensions.js';
 // oxlint-disable-next-line import/no-cycle -- the verifier stages call each other; breaking the cycle needs a redesign
 import { lowerMethod, permittedPaths, type LoweredMethod } from './method-lowering.js';
@@ -12,9 +13,12 @@ import { Methods, stable, hasContractTag, isStaticMember } from './methods.js';
 import { contractCalls, moduleWrites, patchedBuiltins } from './module-writes.js';
 import { bodyClause, bodyComments, bodyTags, strayTag } from './contract-expression.js';
 import type { Diagnostic, ProofDiagnostic } from './ir.js';
+import type { Rejection } from './jsdoc.js';
 import { constArrow, type CheckedFunction } from './module-scope.js';
 import type { Parsed } from './syntax.js';
-import { findJsx, jsxUnsupported, location, Unsupported } from './unsupported.js';
+import { bindingsOf } from './scopes.js';
+import { topLevel } from './untrusted.js';
+import { fail, findJsx, jsxUnsupported, location, Unsupported } from './unsupported.js';
 
 /** Text of the projection, and where it comes from. */
 type Piece = {
@@ -221,7 +225,7 @@ export function isolate(
   packTypes: ReadonlySet<string>,
   untrusted: ReadonlySet<string>,
   methodSources: MethodSources,
-): Parsed | Diagnostic {
+): Parsed | Rejection {
   try {
     return project(source, unbound, error, annotate, float64, usage, classesOnly, packTypes, untrusted, methodSources);
   } catch (e) {
@@ -242,6 +246,24 @@ export function commonJs(node: ts.Node): ts.Node | undefined {
   return ts.forEachChild(node, commonJs);
 }
 
+// A declaration whose body a method can run.
+const isCallee = (node: ts.Node) =>
+  (ts.isClassElement(node) && ts.isClassLike(node.parent)) ||
+  (ts.isFunctionDeclaration(node) && ts.isSourceFile(node.parent));
+
+function calleeName(node: ts.Node) {
+  const { name } = node as ts.NamedDeclaration;
+  const cls = ts.isClassLike(node.parent) ? (node.parent.name?.text ?? 'class') + '.' : '';
+  return cls + (name?.getText() ?? 'constructor');
+}
+
+/** A use of a declaration of the file for which `test` holds. */
+function useOf(node: ts.Node, test: (statement: ts.Node) => boolean): ts.Identifier | undefined {
+  const property = ts.isPropertyAccessExpression(node.parent) && node.parent.name === node;
+  if (ts.isIdentifier(node) && !property && bindingsOf(node).some((name) => test(topLevel(name)))) return node;
+  return ts.forEachChild(node, (child) => useOf(child, test));
+}
+
 function project(
   source: ts.SourceFile,
   unbound: Set<number>,
@@ -253,7 +275,7 @@ function project(
   packTypes: ReadonlySet<string>,
   untrusted: ReadonlySet<string>,
   methodSources: MethodSources,
-): Parsed | Diagnostic {
+): Parsed | Rejection {
   const methods = new Methods([source]);
   try {
     moduleWrites(source);
@@ -263,19 +285,30 @@ function project(
   // The ordinary checker reports these in a class-only pass.
   const form = !classesOnly && source.fileName.endsWith('.cjs') && commonJs(source);
   if (form) return error(form.getStart(), commonJsUnsupported);
-  for (const statement of source.statements)
-    for (const node of ts.isClassDeclaration(statement) ? statement.members : classesOnly ? [] : [statement]) {
-      const jsx = ts.getJSDocTags(node).some((tag) => unbound.has(tag.getStart())) && findJsx(node);
-      if (jsx) return error(jsx.getStart(), jsxUnsupported);
-    }
   const pieces: Piece[] = [];
   const lowered: LoweredMethod[] = [];
   const direct = new Methods([source]);
   const problems: Diagnostic[] = [];
+  // A position in the source, not in the projection.
+  const inSource = (d: Diagnostic) => ({ ...d, file: d.file === source.fileName ? methodFile(d.file) : d.file });
+  /**
+   * The declarations that are left out, by their place. This file is read again if another module leads back to it, so
+   * a node is no key. `callee` names the code with the problem, which can be another declaration.
+   */
+  const left = new Map<string, { node: ts.Node; problem: Diagnostic; callee: string }>();
+  const place = (node: ts.Node) => resolve(node.getSourceFile().fileName) + ':' + node.pos;
+  /** Leave out one declaration, and later whatever calls it. The others are checked. */
+  function leaveOut(node: ts.Node, e: unknown, prefix = '') {
+    const { message, ...at } = inSource(stopped(node, e));
+    const callee = (e instanceof Unsupported && ts.findAncestor(e.node, isCallee)) || node;
+    left.set(place(node), { node, problem: { ...at, message: prefix + message }, callee: calleeName(callee) });
+  }
   /** Without a method, lower the constructor. */
   function lower(cls: ts.Identifier, method?: ts.MethodDeclaration | ts.AccessorDeclaration) {
     const kind = !method || ts.isMethodDeclaration(method) ? '' : ts.isGetAccessorDeclaration(method) ? 'get$' : 'set$';
     const name = cls.text + '.' + kind + (method?.name.getText() ?? 'constructor');
+    const jsx = method && findJsx(method);
+    if (jsx) fail(jsx, jsxUnsupported);
     const result = lowerMethod(source, name, methodSources, direct, method && usage, !float64);
     const read = new Set([source, ...direct.sources()]);
     checkNumericBindings(source.fileName, result.texts.join('\n'), read, packTypes);
@@ -288,6 +321,42 @@ function project(
     return e instanceof Unsupported
       ? { ...location(e.node), message: e.message }
       : error(node.getStart(), (e as Error).message);
+  }
+  /** The text of a function, with the constants that it uses. */
+  function functionPieces(statement: ts.Statement, arrow: ts.ArrowFunction | undefined): Piece[] {
+    const fn = arrow ?? (statement as ts.FunctionDeclaration);
+    const jsx = findJsx(statement);
+    if (jsx) fail(jsx, jsxUnsupported);
+    // A const arrow cannot be reassigned or redeclared.
+    if (ts.isFunctionDeclaration(statement)) stable(statement);
+    standardCalls(statement, moduleWrites(source).properties);
+    const lost = lostType(fn);
+    if (lost) fail(lost.node, lost.message);
+    if (ts.getJSDocTags(statement).some((tag) => tag.tagName.text === 'snapshot'))
+      throw new Error('Snapshots require an instance method');
+    if (reserved(statement)) throw new Error('Reserved $ or escape in isolated function');
+    const origin = statement.getFullStart();
+    const bindings = constants(fn, methods);
+    if (!bindings.length) return [{ origin, text: statement.getFullText() + '\n' }];
+    if (arrow && !ts.isBlock(arrow.body)) {
+      const { body } = arrow;
+      const split = body.getStart();
+      return [
+        { origin, text: source.text.slice(origin, split) },
+        { origin: split, text: '{\n' },
+        ...bindings,
+        { origin: split, text: 'return ' },
+        { origin: split, text: source.text.slice(split, body.end) },
+        { origin: body.end, text: ';}\n' },
+        { origin: body.end, text: source.text.slice(body.end, statement.end) + '\n' },
+      ];
+    }
+    const split = fn.body!.getStart() + 1;
+    return [
+      { origin, text: source.text.slice(origin, split) + '\n' },
+      ...bindings,
+      { origin: split, text: source.text.slice(split, statement.end) + '\n' },
+    ];
   }
   // Reporting counts the clauses of the source.
   const isolatedTags = new Map<string, ts.JSDocTag[]>();
@@ -307,6 +376,7 @@ function project(
     }
     return tags;
   }
+  const functions: { statement: ts.Statement; pieces: Piece[] }[] = [];
   for (const statement of source.statements) {
     const arrow = constArrow(statement)?.fn;
     const cls = ts.isClassDeclaration(statement) ? statement : undefined;
@@ -320,43 +390,9 @@ function project(
       // The ordinary checker owns top-level functions in a class-only pass.
       if (!tags.length || classesOnly) continue;
       try {
-        // A const arrow cannot be reassigned or redeclared.
-        if (ts.isFunctionDeclaration(statement)) stable(statement);
-        standardCalls(statement, moduleWrites(source).properties);
+        functions.push({ statement, pieces: functionPieces(statement, arrow) });
       } catch (e) {
-        return error(statement.getStart(), (e as Error).message);
-      }
-      const lost = lostType(arrow ?? (statement as ts.FunctionDeclaration));
-      if (lost) return error(lost.node.getStart(), lost.message);
-      if (ts.getJSDocTags(statement).some((tag) => tag.tagName.text === 'snapshot'))
-        return error(statement.getStart(), 'Snapshots require an instance method');
-      if (reserved(statement)) return error(statement.getStart(), 'Reserved $ or escape in isolated function');
-      const origin = statement.getFullStart();
-      let bindings: Piece[];
-      try {
-        bindings = constants(arrow ?? (statement as ts.FunctionDeclaration), methods);
-      } catch (e) {
-        return error(statement.getStart(), (e as Error).message);
-      }
-      if (!bindings.length) pieces.push({ origin, text: statement.getFullText() + '\n' });
-      else if (arrow && !ts.isBlock(arrow.body)) {
-        const { body } = arrow;
-        const split = body.getStart();
-        pieces.push(
-          { origin, text: source.text.slice(origin, split) },
-          { origin: split, text: '{\n' },
-          ...bindings,
-          { origin: split, text: 'return ' },
-          { origin: split, text: source.text.slice(split, body.end) },
-          { origin: body.end, text: ';}\n' },
-          { origin: body.end, text: source.text.slice(body.end, statement.end) + '\n' },
-        );
-      } else {
-        const split = (arrow ?? (statement as ts.FunctionDeclaration)).body!.getStart() + 1;
-        pieces.push({ origin, text: source.text.slice(origin, split) + '\n' }, ...bindings, {
-          origin: split,
-          text: source.text.slice(split, statement.end) + '\n',
-        });
+        leaveOut(statement, e);
       }
     }
     if (!ts.isClassDeclaration(statement) || !statement.name) continue;
@@ -393,7 +429,9 @@ function project(
       } catch (e) {
         const message = 'Cannot check the constructor. ' + (e as Error).message;
         const at = (invariants[0] ?? own[0])!.getStart();
-        problems.push({ ...error(at, message), file: methodFile(source.fileName) });
+        const problem = inSource(error(at, message));
+        const node = constructor ?? statement;
+        left.set(place(node), { node, problem, callee: calleeName(node) });
       }
       isolatedTags.set(statement.name.text + '$constructor', [...own, ...classTags]);
     } else if (invariants.length) {
@@ -404,12 +442,8 @@ function project(
       }
       isolatedTags.set(statement.name.text + '$constructor', invariants);
     }
-    /** The problem of a member that is checked only because of the invariant. It does not stop the others. */
-    const unkept = (member: ts.Node, e: unknown) => {
-      const { message, ...at } = stopped(member, e);
-      const file = at.file === source.fileName ? methodFile(at.file) : at.file;
-      problems.push({ ...at, file, message: 'Cannot check that this member keeps the class invariant. ' + message });
-    };
+    // Such a member is checked only because of the invariant.
+    const unkept = 'Cannot check that this member keeps the class invariant. ';
     for (const method of statement.members) {
       if (ts.isGetAccessorDeclaration(method) || ts.isSetAccessorDeclaration(method)) {
         const kept = invariants.length > 0 && !isStaticMember(method);
@@ -421,8 +455,7 @@ function project(
             throw new Error('Expected a plain accessor without a numeric mode override');
           lower(statement.name, method);
         } catch (e) {
-          if (tags.length) return stopped(method, e);
-          unkept(method, e);
+          leaveOut(method, e, tags.length ? '' : unkept);
         }
         continue;
       }
@@ -460,14 +493,43 @@ function project(
         if (usage && Object.keys(permissions).length)
           (usage.permissions ??= new Map()).set(functions[0]!.name, permissions);
       } catch (e) {
-        if (tags.length) return stopped(method, e);
-        unkept(method, e);
+        leaveOut(method, e, tags.length ? '' : unkept);
       }
     }
   }
+  const isLeft = (node: ts.Node) => left.has(place(node));
+  for (let count = -1; count !== left.size;) {
+    count = left.size;
+    for (const { statement } of functions) {
+      const use = isLeft(statement) ? undefined : useOf(statement, isLeft);
+      if (use) leaveOut(statement, new Unsupported(use, 'Unverified callee ' + use.text));
+    }
+  }
+  pieces.push(...functions.flatMap((fn) => (isLeft(fn.statement) ? [] : fn.pieces)));
+  const reported = new Set<string>();
+  const names = new Set([...left.values()].map(({ node }) => calleeName(node)));
+  for (const { node, problem, callee } of left.values()) {
+    const { file, line, column } = problem;
+    const at = [file, line, column].join(':');
+    // Report a problem once, where it is.
+    const elsewhere =
+      callee !== calleeName(node) && (reported.has(at) || (names.has(callee) && file === methodFile(source.fileName)));
+    problems.push(elsewhere ? inSource(error(node.getStart(), 'Unverified callee ' + callee)) : problem);
+    reported.add(at);
+  }
+  // A method runs the bodies of its callees, also of those that they call.
+  const checked = lowered.filter(({ declaration, callees }) => {
+    const callee = callees.find(isLeft);
+    if (callee) problems.push(inSource(error(declaration.getStart(), 'Unverified callee ' + calleeName(callee))));
+    return !callee;
+  });
+  const others = { others: problems };
   for (const offset of unbound)
     if (!classesOnly || source.statements.some((s) => ts.isClassDeclaration(s) && s.pos <= offset && offset < s.end))
-      return error(offset, strayTag(source, offset, 'Expected a contract on a function or instance method'));
+      return {
+        ...error(offset, strayTag(source, offset, 'Expected a contract on a function or instance method')),
+        ...others,
+      };
   if (pieces.some((piece) => piece.construction))
     pieces.push({ origin: 0, text: "\nimport { assert as post$$assert } from '@rattlescript/core';\n" });
   // The functions share a lookup table, so it stays outside them.
@@ -481,7 +543,7 @@ function project(
       }
   const input = pieces.map((p) => p.text).join('');
   const parsed: ReturnType<typeof annotate> =
-    pieces.length || !(lowered.length || problems.length)
+    pieces.length || !(checked.length || problems.length)
       ? annotate(input)
       : { text: '', bind() {}, original: (d) => d };
   if (!parsed) return error(0, 'Expected a JSDoc contract in isolated mode');
@@ -505,13 +567,13 @@ function project(
     }
     return d;
   }
-  if ('message' in parsed) return original(parsed);
+  if ('message' in parsed) return { ...original(parsed), ...others };
   checkNumericBindings(source.fileName, parsed.text, [source, ...methods.sources()], packTypes);
-  const read = new Map([...methods.sources(), ...(lowered.length ? direct.sources() : [])].map((f) => [f.fileName, f]));
+  const read = new Map([...methods.sources(), ...(checked.length ? direct.sources() : [])].map((f) => [f.fileName, f]));
   const dependencyCalls = [...read.values()].flatMap((file) => contractCalls(file, true).map(({ name }) => name));
   return {
     ...parsed,
-    methods: lowered,
+    methods: checked,
     problems,
     isolatedTags,
     imported,
