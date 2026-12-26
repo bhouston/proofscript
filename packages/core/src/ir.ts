@@ -248,6 +248,8 @@ export type Expr = { loc: Location } & (
   | { kind: 'slice'; name: string; from?: Expr; to?: Expr }
   // The elements of `name` at the positions in the array `at`, which are all inside.
   | { kind: 'pick'; name: string; at: string }
+  // The parts of a string between the matches of a separator, which is the literal of a RegExp if `regex` is given.
+  | { kind: 'parts'; operand: Expr; separator: string; regex?: string }
   // An unaliased local array that the function may mutate. `fresh` creates it
   // from a dense literal; `push` and `store` are the values of the assignments
   // that lower `name.push(...values)` and `name[index] = value`.
@@ -307,6 +309,7 @@ export function mapChildren(e: Expr, f: (child: Expr) => Expr): Expr {
     case 'convert':
     case 'unary':
     case 'increase':
+    case 'parts':
       return { ...e, operand: f(e.operand) };
     case 'test':
       return e.operand ? { ...e, operand: f(e.operand) } : e;
