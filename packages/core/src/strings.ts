@@ -1,11 +1,13 @@
 import { Z3_decl_kind as Op, type Arith, type Bool, type Context, type IntNum, type Model, type Seq } from 'z3-solver';
 import type { StringMethod } from './ir.js';
-import { cased, padding, trimmed } from './string-functions.js';
+import { cased, firstMatch, lastPart, matchCount, padding, partCount, trimmed } from './string-functions.js';
 import { slicePosition } from './terms.js';
 
 // A JS string is a Z3 string over the BMP alphabet (see getContext). One SMT
 // character is one UTF-16 code unit, never a code point.
 export type StringTerm = { sort: 'string'; z: Seq };
+/** The most copies that `repeat` writes out, for a string that is not constant. */
+export const maxRepeat = 100;
 type Operand = StringTerm | { sort: 'number'; z: Arith };
 type Result = Operand | { sort: 'boolean'; z: Bool };
 
@@ -33,6 +35,15 @@ export function showString(ctx: Context, model: Model, z: Seq): string {
   const units: number[] = [];
   for (let i = 0; i < length; i++) units.push(int(z.at(i).toCode()));
   return units.some(Number.isNaN) ? '<string of length ' + length + '>' : quote(units);
+}
+
+/** Whether no text around `value` can make an occurrence of `pattern` that has a character of `value`. */
+function apart(pattern: string, value: string): boolean {
+  // Z3 writes some characters as escapes, which are not text to compare.
+  if ((pattern + value).includes('\\') || pattern.includes(value) || value.includes(pattern)) return false;
+  return !Array.from(value).some(
+    (_, k) => pattern.endsWith(value.slice(0, k + 1)) || pattern.startsWith(value.slice(k)),
+  );
 }
 
 const num = (z: Arith): Result => ({ sort: 'number', z });
@@ -66,6 +77,7 @@ export function stringOperation(
   obligation: (message: string, violation: Bool) => void,
   define: (fact: Bool) => void,
   lemma: (fact: Bool) => void,
+  regex?: string,
 ): Result {
   // The frontend fixes the sort of every argument for each method.
   const text = (i: number) => (args[i] as StringTerm).z;
@@ -88,6 +100,12 @@ export function stringOperation(
       obligation('String index out of bounds', i.lt(0).or(i.ge(n)));
       return str(charAt(ctx, s, i));
     }
+    case 'at': {
+      const i = int(1);
+      const at = ctx.If(i.lt(0), i.add(n), i);
+      obligation('the string has no code unit at this index (the result is undefined)', at.lt(0).or(at.ge(n)));
+      return str(charAt(ctx, s, at));
+    }
     case 'charAt':
       // str.at is "" outside [0, length), exactly like charAt.
       return str(charAt(ctx, s, int(1)));
@@ -100,6 +118,16 @@ export function stringOperation(
       // §22.1.3.9: the start clamps to [0, length]; an empty needle matches there.
       const from = optional(2);
       return num(s.indexOf(text(1), from ? clamp(from) : 0));
+    }
+    case 'lastIndexOf': {
+      // §22.1.3.10: the last match that starts at or before the clamped position.
+      const t = text(1);
+      const from = optional(2);
+      const start = from ? clamp(from) : n;
+      const within = from ? s.extract(0, start.add(t.length())) : s;
+      const at = within.lastIndexOf(t);
+      lemma(at.eq(-1).or(at.ge(0).and(at.add(t.length()).le(n))));
+      return num(ctx.If(t.length().eq(0), start, at));
     }
     case 'includes': {
       const from = optional(2);
@@ -137,12 +165,17 @@ export function stringOperation(
     case 'replace':
       // Only the first occurrence. An empty pattern prepends the replacement,
       // as in JS. The frontend admits only replacements without `$` patterns.
+      if (regex) {
+        const { found, before, after } = firstMatch(ctx, s, regex, define);
+        return str(before.concat(ctx.If(found, text(2), ctx.String.val(''))).concat(after));
+      }
       return str(s.replace(text(1), text(2)));
     case 'replaceAll': {
       // §22.1.3.20. SMT-LIB differs only for an empty pattern, which the frontend rejects.
       const [pattern, value] = [text(1), text(2)];
       const result = s.replaceAll(pattern, value);
       lemma(pattern.length().eq(1).and(value.contains(pattern).not()).implies(result.contains(pattern).not()));
+      if (apart(pattern.asString(), value.asString())) lemma(result.contains(pattern).not());
       lemma(s.contains(pattern).or(result.eq(s)));
       lemma(pattern.length().neq(value.length()).or(result.length().eq(n)));
       return str(result);
@@ -150,8 +183,28 @@ export function stringOperation(
     case 'split': {
       // §22.1.3.23: the part at a constant index, between the matches of a nonempty separator.
       const separator = text(1);
+      const index = Number((int(2) as IntNum).value());
+      if (regex && index < 0) return str(lastPart(ctx, s, regex, define));
+      if (regex) {
+        let rest = s;
+        for (let k = index; k > 0; k--) {
+          const { found, after } = firstMatch(ctx, rest, regex, define);
+          obligation('split has no part at this index (the result is undefined)', found.not());
+          rest = after;
+        }
+        return str(firstMatch(ctx, rest, regex, define).before);
+      }
+      if (index < 0) {
+        // The frontend admits only a separator that cannot overlap itself, so split finds the last match too.
+        const at = s.lastIndexOf(separator);
+        const from = ctx.If(at.lt(0), ctx.Int.val(0), at.add(separator.length()));
+        const last = s.extract(from, n.sub(from));
+        lemma(last.contains(separator).not());
+        lemma(last.suffixOf(s).and(s.eq(s.extract(0, from).concat(last))));
+        return str(last);
+      }
       let start: Arith = ctx.Int.val(0);
-      for (let k = Number((int(2) as IntNum).value()); k > 0; k--) {
+      for (let k = index; k > 0; k--) {
         const at = s.indexOf(separator, start);
         obligation('split has no part at this index (the result is undefined)', at.lt(0));
         start = at.add(separator.length());
@@ -159,7 +212,19 @@ export function stringOperation(
       const end = s.indexOf(separator, start);
       const part = s.extract(start, ctx.If(end.lt(0), n, end).sub(start));
       lemma(part.contains(separator).not());
+      if (!index) lemma(s.eq(part.concat(s.extract(part.length(), n.sub(part.length())))));
       return str(part);
+    }
+    case 'split().length':
+      return num(regex ? matchCount(ctx, s, regex, define) : partCount(ctx, s, text(1), define));
+    case 'repeat': {
+      // §22.1.3.18. The frontend admits a constant string or a constant count.
+      const count = int(1);
+      obligation('repeat throws a RangeError for a negative count', count.lt(0));
+      const times = ctx.isIntVal(count) ? Number(count.value()) : Infinity;
+      if (times > maxRepeat) return str(padding(ctx, s, count, define));
+      if (times <= 0) return str(ctx.String.val(''));
+      return str(Array.from({ length: times }, () => s).reduce((all, one) => all.concat(one)));
     }
     case 'padStart':
     case 'padEnd': {
