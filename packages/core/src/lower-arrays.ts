@@ -429,14 +429,14 @@ export function count(lowering: Lowering, node: ts.Expression, scope: Scope, mod
   const { expression: object, name: method } = call.expression;
   if (!ts.isIdentifier(object)) return;
   const path = recordPath(lowering, object, scope, mode);
-  const records = path?.array && path;
+  const records = path?.array ? path : undefined;
   const name = records ? firstField(records).name : lowering.irName(object);
   const sort = scope.get(name);
   if (!isArray(sort)) return;
   const array =
     method.text === 'slice'
       ? sliced(lowering, call, name, scope, mode)
-      : iterate(lowering, call, scope, mode, name, sort, 'filter', undefined, records || undefined).expr;
+      : iterate(lowering, call, scope, mode, name, sort, 'filter', undefined, records).expr;
   return { sort: 'number', expr: { kind: 'count', array, loc: location(node) } };
 }
 
@@ -489,7 +489,7 @@ export function arrayValue(
     ['map', 'filter', 'slice'].includes(node.expression.name.text)
   ) {
     const path = recordPath(lowering, node.expression.expression, scope, mode);
-    const records = path?.array && path;
+    const records = path?.array ? path : undefined;
     const name = records ? firstField(records).name : lowering.irName(node.expression.expression);
     const method = node.expression.name.text;
     const sort = scope.get(name);
