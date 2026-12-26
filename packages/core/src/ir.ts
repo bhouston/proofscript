@@ -51,8 +51,13 @@ export type StringMethod =
   | 'substring'
   | 'replace'
   | 'replaceAll'
-  // args[2] is the literal index of the part that is read.
+  // args[2] is the literal index of the part that is read, or -1 for the last one.
   | 'split'
+  // The number of parts.
+  | 'split().length'
+  | 'lastIndexOf'
+  | 'at'
+  | 'repeat'
   | 'padStart'
   | 'padEnd'
   | 'trim'

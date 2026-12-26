@@ -92,17 +92,17 @@ test.each([
   expect(report.diagnostics[0]!.abstract).toBe(true);
 });
 
-const split = 'split is supported only as s.split(separator)[index]';
+const split = 'split is supported only with a string literal as the separator';
 test.each([
-  ["s.split('')[0]", split],
   ['s.split(s)[0]', split],
   ["s.split(',')[n]", split],
   ["s.split(',')[9]", split],
   ["s.split(',')[0.5]", split],
   ["s.split(',', 2)[0]", split],
   ["s.split(',')", 'TS2322'],
-  ["s.split(',').length === 1 ? s : ''", split],
+  ["s.split(',').join('')", split],
   ['s.split(/,/)[0]', split],
+  ["s.split('')[0]", "s.split('')[0] can be undefined"],
   ["s.split(',')[1]", "s.split(',')[1] can be undefined"],
   ["s.replaceAll('', '-')", 'String method replaceAll needs a nonempty string literal pattern'],
   ["s.replaceAll(s, '-')", 'String method replaceAll needs a nonempty string literal pattern'],

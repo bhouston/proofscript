@@ -309,15 +309,12 @@ test('counterexamples print escaped JS string literals', async () => {
 });
 
 test.each([
-  ['s.repeat(2)', 'String method repeat is unsupported'],
   ['s.normalize()', 'String method normalize is unsupported'],
-  ["s.lastIndexOf('a') === 0 ? s : s", 'String method lastIndexOf is unsupported'],
   ['s.codePointAt(0) === 0 ? s : s', 'String method codePointAt is unsupported'],
   ["s.localeCompare('a') === 0 ? s : s", 'String method localeCompare is unsupported'],
   ["s.replace('a', '$&')", 'String method replace needs a string literal replacement without $'],
   ['s.replace(/a/, "b")', 'Unsupported expression: RegularExpressionLiteral'],
   ['s.replace("a", s)', 'String method replace needs a string literal replacement without $'],
-  ['s.at(0) === s ? s : s', 'String method at is unsupported'],
   ['s.length.toString(2)', 'Only toString() of a number, bigint, boolean or string is supported, without a radix'],
   ['s.slice()', 'Invalid argument count for String method slice'],
   ['s?.slice(1)', 'Optional chaining on strings is unsupported'],

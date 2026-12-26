@@ -110,7 +110,8 @@ function predicate(e: Expr): string | undefined {
       if (e.method === 'String') return `globalThis.String(${receiver})`;
       if (e.method === 'length') return `${receiver}.length`;
       if (e.method === 'index') return `${receiver}[${args[0]}]`;
-      if (e.method === 'split') return `${receiver}.split(${args[0]})[${args[1]}]`;
+      if (e.method === 'split') return `${receiver}.split(${args[0]})${args[1] === '-1' ? '.pop()' : `[${args[1]}]`}`;
+      if (e.method === 'split().length') return `${receiver}.split(${args[0]}).length`;
       if (e.regex) return `${e.regex}.test(${receiver})`;
       return `${receiver}.${e.method}(${args.join(', ')})`;
     }

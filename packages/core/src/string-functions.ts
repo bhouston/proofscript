@@ -86,12 +86,35 @@ export function casedTest(test: Bool, { source, to }: Cased, pattern: string): B
 export const literalPattern = (text: string) =>
   Array.from({ length: text.length }, (_, i) => '\\u' + text.charCodeAt(i).toString(16).padStart(4, '0')).join('');
 
-/** §22.1.3.17.1 with one code unit as the filler: `count` copies of it, or none if the count is negative. */
+/** `count` copies of a constant string, or none if the count is negative. Only one string has this form and length. */
 export function padding(ctx: Context, filler: Seq, count: Arith, assume: Assume): Seq {
   // oxlint-disable-next-line unicorn/no-array-sort
   const [string, int] = [ctx.String.sort(), ctx.Int.sort()];
   const result = ctx.Function.declare('#string.padding', string, int, string).call(filler, count) as Seq;
   assume(ctx.InRe(result, ctx.Star(ctx.Re.toRe(filler) as Re)));
-  assume(result.length().eq(ctx.If(count.gt(0), count, ctx.Int.val(0))));
+  assume(result.length().eq(ctx.If(count.gt(0), count, ctx.Int.val(0)).mul(filler.length())));
   return result;
+}
+
+/** §22.1.3.23: the length of `s.split(separator)` for a nonempty constant separator. */
+export function partCount(ctx: Context, s: Seq, separator: Seq, assume: Assume): Arith {
+  // oxlint-disable-next-line unicorn/no-array-sort
+  const [string, int] = [ctx.String.sort(), ctx.Int.sort()];
+  const count = ctx.Function.declare('#string.parts', string, string, int).call(s, separator) as Arith;
+  const [n, width] = [s.length(), separator.length()];
+  // Without the matches, which do not overlap, the string is shorter by their length.
+  const rest = s.replaceAll(separator, ctx.String.val(''));
+  assume(count.sub(1).mul(width).eq(n.sub(rest.length())));
+  assume(count.ge(1));
+  assume(count.sub(1).mul(width).le(n));
+  // The solver knows little about replaceAll, so state how the first matches relate to the count.
+  let start: Arith = ctx.Int.val(0);
+  let found = ctx.Bool.val(true);
+  for (let k = 1; k <= 2; k++) {
+    const at = s.indexOf(separator, start);
+    found = found.and(at.ge(0));
+    assume(count.gt(k).eq(found));
+    start = at.add(width);
+  }
+  return count;
 }

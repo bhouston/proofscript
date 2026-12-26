@@ -2271,14 +2271,15 @@ class Execution {
             throw new Unsupported(loc, `String method ${e.method} is unsupported in a quantifier or an array callback`);
           lemma(fact);
         };
-        // The part of a split is undefined in these cases. The frontend obliges it to be there where that matters.
+        // The part of a split or the code unit is undefined in these cases. The frontend obliges it to be there where
+        // that matters.
         const missing: Bool[] = [];
         const result = stringOperation(
           this.ctx,
           e.method,
           args,
           (message, violation) => {
-            if (e.method === 'split') missing.push(violation);
+            if (e.method === 'split' || e.method === 'at') missing.push(violation);
             else this.queries.push({ loc, message, formula: path.and(violation) });
           },
           define,
@@ -2310,7 +2311,7 @@ class Execution {
           );
         // The bound on a cased string makes the solver slow, so state it only where the length is read.
         if (e.method === 'length' && this.cased.has(args[0]!.z.id())) this.concat(args[0]!.z as Seq, path);
-        const grows = /^(?:replace|pad)/.test(e.method);
+        const grows = /^(?:replace|pad|repeat)/.test(e.method);
         return result.sort === 'string' && grows ? this.concat(result.z, path) : result;
       }
       case 'sequence': {

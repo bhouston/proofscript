@@ -40,29 +40,57 @@ String parameters, locals, results and literals work in TypeScript, JSDoc and `.
 | `s.charAt(i)`                                    | The code unit at `i`, or `""` out of range.                                                                    |
 | `s.charCodeAt(i)`                                | A code unit in `0..65535`. You must prove `i` in range, since JavaScript returns `NaN` otherwise.              |
 | `s.indexOf(t)`, `s.indexOf(t, from)`             | The first match at or after `from`, clamped to `0..s.length`. `"abc".indexOf("", 10)` is `3`.                  |
+| `s.lastIndexOf(t)`, `s.lastIndexOf(t, from)`     | The last match at or before `from`, clamped to `0..s.length`. An empty `t` gives `from`, or `s.length`.        |
+| `s.at(i)`                                        | The code unit at `i`, counted from the end if `i` is negative. `undefined` outside the string.                 |
+| `s.repeat(n)`, `"text".repeat(n)`                | A literal count from 0 to 100, or any count for a string literal. You must prove `n >= 0`.                     |
 | `s.includes(t, from?)`, `s.startsWith(t, from?)` | Matches at the clamped position.                                                                               |
 | `s.endsWith(t, end?)`                            | A match ending at the clamped position.                                                                        |
 | `s.slice(start, end?)`                           | Negative positions count from the end. Positions clamp, and `start >= end` gives `""`.                         |
 | `s.substring(start, end?)`                       | Positions clamp to `0..s.length` and swap when reversed.                                                       |
 | `s.replace(pattern, "literal")`                  | Replaces the first occurrence of a string pattern. An empty pattern prepends the replacement.                  |
 | `s.replaceAll("text", "literal")`                | Replaces every occurrence, from left to right.                                                                 |
-| `s.split("text")[k]`                             | The part at a literal index `k` from 0 to 8. See [missing parts](#parts-of-a-split).                           |
+| `s.split("text")[k]`                             | The part at a literal index `k` from 0 to 8. See [reads of a split](#parts-of-a-split).                        |
 | `s.trim()`, `s.trimStart()`, `s.trimEnd()`       | Removes all JavaScript white space and line terminators, including non-ASCII ones such as U+00A0 and U+FEFF.   |
 | `s.toLowerCase()`, `s.toUpperCase()`             | Known facts for all strings, and more for ASCII. See [upper and lower case](#upper-and-lower-case).            |
 | `s.padStart(n, "c")`, `s.padEnd(n, "c")`         | Pads to `n` code units with one code unit, a space by default. A longer string is unchanged.                   |
 | `/pattern/.test(s)`                              | Membership in a regular language. See [regular expressions](#regular-expressions).                             |
 
-Numeric arguments must be safe integers. Other string methods report `String method X is unsupported`. These include `at`, `lastIndexOf`, `codePointAt`, `repeat`, `concat`, `normalize`, `localeCompare` and `match`. Regular expressions other than a literal's `test`, `replace` and `replaceAll` with a replacement that is not a literal or that contains `$`, `toString(radix)` and `x?.toString()` are rejected too. Iterate with an index `while` loop or a [counted `for` loop](rts.md#loop-with-for-and-forof). Scans bounded by `s.length` get the same [inferred bounds](rts.md#infer-bounds-and-progress-for-an-integer-scan) as arrays. `for...of` and spreading a string are unsupported.
+Numeric arguments must be safe integers. Other string methods report `String method X is unsupported`. These include `codePointAt`, `concat`, `normalize`, `localeCompare` and `match`. Regular expressions other than a literal's `test`, `replace` and `replaceAll` with a replacement that is not a literal or that contains `$`, `toString(radix)` and `x?.toString()` are rejected too. Iterate with an index `while` loop or a [counted `for` loop](rts.md#loop-with-for-and-forof). Scans bounded by `s.length` get the same [inferred bounds](rts.md#infer-bounds-and-progress-for-an-integer-scan) as arrays. `for...of` and spreading a string are unsupported.
 
 Some arguments must be literals, because the solver cannot decide the general form:
 
-- The pattern of `replaceAll` and the separator of `split` must be nonempty string literals.
-- `split` must be indexed at once, as in `line.split(',')[0]`. The array itself, its `length` and a limit argument are unsupported.
+- The pattern of `replaceAll` must be a nonempty string literal, and the separator of `split` a string literal.
 - The filler of `padStart` and `padEnd` must be a string literal of one code unit.
 
-`trim`, `trimStart`, `trimEnd`, `toLowerCase`, `toUpperCase`, `padStart` and `padEnd` cannot be used inside a quantifier or an array callback. The checker reports `String method X is unsupported in a quantifier or an array callback`.
+A top-level `const` with a string literal as its value counts as a literal.
+
+`trim`, `trimStart`, `trimEnd`, `toLowerCase`, `toUpperCase`, `padStart`, `padEnd`, the `length` of a split and `repeat` with a count that is not a literal cannot be used inside a quantifier or an array callback. The checker reports `String method X is unsupported in a quantifier or an array callback`.
 
 ### Parts of a split
+
+Code can read these from the result of a split, directly or through a `const`:
+
+```ts
+/** @ensures result === '' || line.includes('=') */
+export function value(line: string): string {
+  const parts = line.split('=');
+  return parts.length === 2 ? parts[1] : '';
+}
+
+/** @ensures !result.includes('/') && path.endsWith(result) */
+export function fileName(path: string): string {
+  return path.split('/').pop()!;
+}
+```
+
+| Read                                 | Value                                                                                        |
+| ------------------------------------ | -------------------------------------------------------------------------------------------- |
+| `parts[k]`, `parts.at(k)`            | The part at a literal index from 0 to 8, or `undefined`.                                     |
+| `parts.length`                       | The number of parts, which is at least 1 unless the separator is `''`.                       |
+| `parts.at(-1)`, `s.split('/').pop()` | The last part. Matches of the separator must not be able to overlap, as those of `'aa'` can. |
+| `s.split('/').shift()`               | The first part.                                                                              |
+
+An empty separator gives the code units, so `''.split('')` has no parts. Other uses of the array, such as a loop, `map`, `join`, destructuring, a variable index or a limit argument, are unsupported.
 
 `s.split('?')[1]` is `undefined` if `s` has no `?`, although TypeScript gives it the type `string`. Code can test for that with a condition, `!`, `===` or `??`:
 
