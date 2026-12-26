@@ -242,9 +242,12 @@ export function priceOf(items: readonly Item[], tag: string, limit: int): int {
 
 - Read a field with `items[i].price` or `items[i].min.x`. The index must be valid, as for every array.
 - An element can have a name in `const item = items[i]`, in `for (const item of items)`, in `for (const [i, item] of items.entries())` and as the parameter of a callback. A pattern works in the same places, as in `for (const { price, tag: name } of items)`, without defaults and rest elements.
-- `every`, `some`, `findIndex` and `reduce` take callbacks over records. `map` does too if the callback returns a number or a bigint.
+- `every`, `some`, `find`, `findIndex` and `reduce` take callbacks over records. `map` does too if the callback returns a number or a bigint.
+- `const cheap = items.filter((item) => item.price < 10)` and `const rest = items.slice(1)` make a new array of the same records, with all of these uses. The result needs a `const` of its own.
+- The result of `find` can be `undefined`. Test it as in `if (hit)` or `hit === undefined`, or read a scalar field with `hit?.price`. `items[i] === undefined` says whether the index is outside the array.
 - Pass the array, or an element such as `items[i]`, to another checked function. For the array, both functions must declare each field with the same type.
-- An element is only a way to its fields. Comparing two elements, comparing one with `undefined`, storing one with `let`, and returning an element or the array are rejected. So are `filter`, `find`, `includes`, `indexOf`, `slice` and spread. To return a match, return its index.
+- An element is only a way to its fields. Comparing two elements, storing one with `let`, and returning an element or the array are rejected. So are `includes`, `indexOf`, spread and changes to the result of `filter` or `slice`. To return a match, return its index.
+- An element cannot be a condition if TypeScript accepts `''` or `0` for its type, as for `{ length: number }`. Compare it with `undefined`.
 - Elements that can be `null`, class instances, reading an array in a field of an element, generic functions, functions of a package and class methods are rejected too.
 
 ## Check array callbacks

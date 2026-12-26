@@ -148,6 +148,97 @@ test('true contracts verify and false ones do not', async () => {
   );
 });
 
+/** As above. */
+test('find, filter and slice give elements of the array', async () => {
+  const xs = 'xs: readonly S[]';
+  const items = 'xs: readonly Item[]';
+  const hit = 'const hit = xs.find((x) => x.a === 3);';
+  const kept = 'const ys = xs.filter((x) => x.a > 3);';
+  const cases: [name: string, params: string, result: string, ensures: string, body: string][] = [
+    ['right0', xs, 'int', 'r === -1 || xs.some((x) => x.a === 3 && x.b === r)', `${hit} return hit ? hit.b : -1;`],
+    [
+      'right1',
+      xs,
+      'int',
+      'r === 0 || xs.some((x) => x.b === r)',
+      `${hit} if (hit === undefined) return 0; return hit.b;`,
+    ],
+    ['right2', xs, 'int', 'r === 7 || xs.some((x) => x.b === r)', 'return xs.find((x) => x.a === 3)?.b ?? 7;'],
+    ['right3', xs, 'boolean', 'r === xs.some((x) => x.a === 3)', `${hit} return hit != null;`],
+    ['right4', xs, 'boolean', 'r', `${hit} return hit !== null && !(hit === null);`],
+    ['right5', xs, 'boolean', 'r === xs.length > 0', 'return xs[0] !== undefined;'],
+    ['right6', xs, 'boolean', 'r === xs.every((x) => x.a !== 3)', 'return !xs.find(({ a }) => a === 3);'],
+    ['right7', xs, 'boolean', '(xs.find((x) => x.a === 3) === undefined) === !r', 'return xs.some((x) => x.a === 3);'],
+    ['right8', items, 'int | undefined', 'r === undefined || r > 3', 'return xs.find((x) => x.pos.x > 3)?.pos.x;'],
+    ['right9', xs, 'boolean', 'r', `${kept} return ys.every((y) => y.a > 3) && ys.length <= xs.length;`],
+    ['right10', xs, 'boolean', 'r === xs.some((x) => x.a > 3)', `${kept} return ys.length > 0;`],
+    [
+      'right11',
+      items,
+      'string',
+      'r === "" || xs.some((x) => x.name === r && x.on)',
+      'const ys = xs.filter((x) => x.on); for (const { name } of ys) return name; return "";',
+    ],
+    [
+      'right12',
+      items,
+      'string | undefined',
+      'xs.length === 0 || r === xs[xs.length - 1].note',
+      'const ys = xs.slice(-1); return ys.length > 0 ? ys[0].note : undefined;',
+    ],
+    // The position in a callback is the one in the array that it runs on.
+    [
+      'right13',
+      xs,
+      'boolean',
+      'r',
+      'const ys = xs.slice(1); const zs = ys.filter((y, i) => i === 0); return zs.length === 0 || zs[0].a === xs[1].a;',
+    ],
+    [
+      'right14',
+      xs,
+      'int',
+      'xs.length < 2 || r === xs[1].a',
+      'const ys = xs.slice(1); return ys.length > 0 ? first(ys) : 0;',
+    ],
+    [
+      'right15',
+      xs,
+      'boolean',
+      'r',
+      'const ys = xs.slice(0, 2); { const xs = ys.slice(1); return xs.length <= 1 && ys.length <= 2; }',
+    ],
+    // [], [{ a: 3, b: 4 }], [{ a: 1, b: 0 }, { a: 3, b: 0 }] or [{ a: 4, b: 0 }] break these.
+    ['wrong0', xs, 'int', 'true', `${hit} return hit!.b;`],
+    ['wrong1', xs, 'int', 'true', `const { b } = xs.find((x) => x.a === 3)!; return b;`],
+    ['wrong2', xs, 'boolean', 'r', `${hit} return hit !== undefined;`],
+    ['wrong3', xs, 'int', 'r === 7 || r === 3', 'return xs.find((x) => x.a === 3)?.b ?? 7;'],
+    ['wrong4', xs, 'boolean', 'r', `${hit} return hit === undefined || xs[0].a === 3;`],
+    ['wrong5', xs, 'boolean', 'r', `${kept} return ys.length === xs.length;`],
+    ['wrong6', xs, 'boolean', 'r', `${kept} return ys.every((y) => y.b > 3);`],
+    ['wrong7', xs, 'int', 'true', `${kept} return ys[0].a;`],
+    ['wrong8', xs, 'boolean', 'r', 'const ys = xs.slice(1); return ys.length === xs.length - 1;'],
+    ['wrong9', xs, 'boolean', 'r', 'const ys = xs.slice(1); return ys.length === 0 || ys[0].a === xs[0].a;'],
+    // The variable in the callback has the value of the call.
+    [
+      'wrong10',
+      xs,
+      'boolean',
+      'r',
+      'let n = 3; const p = xs.find((x) => x.a === n); n = 4; return p === undefined || p.a === n;',
+    ],
+    ['wrong11', items, 'boolean', 'r', 'return xs.find((x) => x.on)?.note !== undefined || !xs.find((x) => x.on);'],
+  ];
+  const source = cases.map(
+    ([name, params, result, after, body]) =>
+      `export function ${name}(${params}): ${result} { ensures((r: ${result}) => ${after}); ${body} }`,
+  );
+  const report = await check(source.join('\n'));
+  expect(report.verified.filter((name) => /^(right|wrong)/.test(name))).toEqual(
+    cases.map(([name]) => name).filter((name) => name.startsWith('right')),
+  );
+}, 60_000);
+
 test('a counterexample shows the array with the fields of its elements', async () => {
   const report = await check(`export function f(xs: readonly Item[]): string {
   requires(xs.length === 1 && xs[0].price === 7 && xs[0].name === 'b' && xs[0].on && xs[0].w === 0.5);
@@ -171,18 +262,22 @@ test('a counterexample shows the array with the fields of its elements', async (
 const identity = 'Objects in an array are compared by identity';
 test.each([
   ['return xs[0] === xs[1] ? 1 : 2;', identity],
-  ['return xs[0] === undefined ? 1 : 2;', identity],
   ['const p = xs[0]; const q = xs[1]; return p === q ? 1 : 2;', identity],
   ['const ys = xs; return ys[0].a;', identity],
   ['let p = xs[0]; p = xs[1]; return p.a;', 'A name for an object in an array must be const'],
   ['return same(xs[0]).a;', 'Unsupported expression'],
   ['return xs.filter((x) => x.a > 0).length;', 'Array method filter is unsupported on an array of objects'],
-  ['return xs.find((x) => x.a > 0)!.a;', 'Array method find is unsupported on an array of objects'],
-  ['const p = xs.find((x) => x.a > 0); return p!.a;', 'Array method find is unsupported on an array of objects'],
   ['return xs.indexOf(xs[0]);', 'Array method indexOf is unsupported on an array of objects'],
-  ['const ys = xs.slice(1); return ys.length;', 'Array method slice is unsupported on an array of objects'],
   ['return [...xs].length;', 'Unsupported expression'],
-  ['return xs[0]?.a ?? 1;', 'Read record fields by name'],
+  ['let p = xs.find((x) => x.a > 0); return p ? 1 : 2;', 'A name for an object in an array must be const'],
+  ['let ys = xs.slice(1); return ys.length;', 'Array locals must be const'],
+  ['const ys = xs.slice(1); ys.push(xs[0]); return ys.length;', 'push is supported only on a local array'],
+  ['const ys = xs.slice(1); ys.pop(); return ys.length;', 'Array method pop is unsupported on an array of objects'],
+  ['const ys = xs.slice(1); ys[0] = xs[0]; return ys.length;', 'is changed here'],
+  ['const ys = xs.slice(1); ys.length = 0; return ys.length;', 'is changed here'],
+  ['const ys = xs.filter(Boolean); return ys.length;', 'with one inline arrow and no thisArg'],
+  ['const p = xs.find((x) => x.a > 0); return p === xs[0] ? 1 : 2;', identity],
+  ['return xs.every((x) => xs.find((y) => y.b === x.a) !== undefined) ? 1 : 2;', 'Impure array callback'],
   ['const { a, ...rest } = xs[0]; return a;', 'Name each field in this pattern, without rest elements'],
   // The callee may rely on the range of uint8, and on reading no hidden field.
   ['return other(xs);', 'Precondition failed calling other'],
@@ -212,10 +307,9 @@ test.each([
     'const ys: S[] = []; ys.push(xs[0]); return 1;',
     'A local array that changes needs elements of a numeric',
   ],
-  ['xs: S[]', 'return xs[0] ? 1 : 2;', identity],
-  ['xs: S[]', 'if (!xs[0]) return 1; return 2;', identity],
-  ['xs: S[]', 'for (const x of xs) if (x) return 1; return 2;', identity],
-  ['xs: S[]', 'return xs.some((x) => x) ? 1 : 2;', identity],
+  ['xs: { length: int }[]', 'return xs[0] ? 1 : 2;', "TypeScript accepts '' or 0 for the type of this object"],
+  ['xs: Item[]', 'return xs[0]?.pos === undefined ? 1 : 2;', 'Only a scalar field can be read with ?.'],
+  ['xs: Item[]', 'return (xs[0]?.pos)!.x;', 'Only a scalar field can be read with ?.'],
   ['xs: readonly S[]', 'return xs === xs ? 1 : 2;', identity],
   ['xs: (S | Item)[]', 'return xs.length;', 'A union of object types is supported only'],
   ['xs: S[][]', 'return xs.length;', elements],
@@ -265,6 +359,7 @@ test('checked exports check every element and field', async () => {
   const source = `${prelude}
 export function has(xs: readonly { readonly a: int; readonly n?: string; readonly p: { readonly x: number } }[], k: int): boolean {
   requires(xs.every(({ a }, i) => a > 0 || xs[i].p.x > 3));
+  requires(xs.find((x) => x.a === 9) === undefined && (xs.find((x) => x.a === 8)?.p.x ?? 0) < 5);
   ensures((r: boolean) => r === xs.some((x) => x.a === k));
   for (const { a } of xs) if (a === k) return true;
   return false;
@@ -299,7 +394,13 @@ export function has(xs: readonly { readonly a: int; readonly n?: string; readonl
     [{ a: 1, n: null, p: { x: 0 } }],
   ])
     expect(() => has(bad, 1)).toThrow(/invalid argument xs/);
-  expect(() => has([{ a: 0, p: { x: 3 } }], 1)).toThrow(/precondition failed/);
+  expect(has([{ a: 8, p: { x: 4 } }], 8)).toBe(true);
+  for (const bad of [
+    { a: 0, p: { x: 3 } },
+    { a: 9, p: { x: 3 } },
+    { a: 8, p: { x: 5 } },
+  ])
+    expect(() => has([bad], 1)).toThrow(/precondition failed/);
 });
 
 test('a guard cannot use a callback parameter that hides the array', async () => {
