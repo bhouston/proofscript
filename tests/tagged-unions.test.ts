@@ -231,30 +231,31 @@ f(k: 'a' | 'b'): number { ${body} } }`;
   });
 });
 
-test('keeps what a call in the branch that runs changes', async () => {
-  const value = "k === 'keep' ? 1 : k === 'add' ? this.inc() : no(k)";
-  const f = (post: string, body: string, given = 'this.n < 1000') =>
-    check(`${helper}export class Counter { n = 0;
+const marked = "k === 'keep' ? true : k === 'add' ? this.mark() : no(k)";
+const inc = "return k === 'keep' ? 1 : k === 'add' ? this.inc() : no(k);";
+const stays = 'this.n === old(this.n)';
+test.each([
+  [inc, 'true', `${stays} + (k === 'add' ? 1 : 0)`, []],
+  [inc, 'true', stays, ['Postcondition failed']],
+  [`if (${marked}) return 1; return 2;`, 'true', "this.n === (k === 'add' ? 1 : 0)", []],
+  [`if (${marked}) return 1; return 2;`, 'true', stays, ['Postcondition failed']],
+  [`const r = ${marked}; return xs[this.n]!;`, 'xs.length === 2', 'true', []],
+  [`const r = ${marked}; return xs[this.n]!;`, 'xs.length === 1', 'true', ['Array index out of bounds']],
+  [`const r = ${marked}; return this.mark() ? 1 : 2;`, "k === 'keep'", 'this.n === 1', []],
+  [`const r = ${marked}; return this.mark() ? 1 : 2;`, 'true', 'true', ['Precondition failed calling Counter.mark']],
+])('keeps what a call in the branch that runs changes: { %s } with %s has %s', async (body, given, post, messages) => {
+  expect(
+    await check(`${helper}export class Counter { n = 0;
 /** @requires this.n < 1000
  * @ensures result === this.n && this.n === old(this.n) + 1 */
 inc(): number { this.n = this.n + 1; return this.n; }
-/** @requires ${given}
+/** @requires this.n === 0
+ * @ensures this.n === 1 */
+mark(): boolean { this.n = 1; return true; }
+/** @requires this.n === 0 && ${given}
  * @ensures ${post} */
-f(k: 'keep' | 'add', xs: readonly number[]): number { ${body} } }`);
-  const others = ['Counter.inc'];
-  const same = 'this.n === old(this.n)';
-  const changed = "this.n === old(this.n) + (k === 'add' ? 1 : 0)";
-  for (const body of [`return ${value};`, `if ((${value}) > 5) return 1; return 2;`]) {
-    expect(await f(changed, body)).toEqual({ verified: [...others, 'Counter.f'], messages: [] });
-    expect(await f(same, body)).toEqual({ verified: others, messages: ['Postcondition failed'] });
-  }
-  const read = `const r = ${value}; return xs[this.n]!;`;
-  const start = 'this.n === 0 && xs.length ===';
-  expect(await f('true', read, `${start} 2`)).toEqual({ verified: [...others, 'Counter.f'], messages: [] });
-  expect(await f('true', read, `${start} 1`)).toEqual({ verified: others, messages: ['Array index out of bounds'] });
-  const twice = `const r = ${value}; return this.inc();`;
-  expect(await f('true', twice, 'this.n < 999')).toEqual({ verified: [...others, 'Counter.f'], messages: [] });
-  expect((await f('true', twice, 'this.n === 999')).verified).toEqual(others);
+f(k: 'keep' | 'add', xs: readonly number[]): number { ${body} } }`),
+  ).toEqual({ verified: ['Counter.inc', 'Counter.mark', ...(messages.length ? [] : ['Counter.f'])], messages });
 });
 
 test('a function with a parameter of type never is counted as not checked', async () => {
