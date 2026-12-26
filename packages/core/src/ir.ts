@@ -51,8 +51,13 @@ export type StringMethod =
   | 'substring'
   | 'replace'
   | 'replaceAll'
-  // args[2] is the literal index of the part that is read.
+  // args[2] is the literal index of the part that is read, or -1 for the last one.
   | 'split'
+  // The number of parts.
+  | 'split().length'
+  | 'lastIndexOf'
+  | 'at'
+  | 'repeat'
   | 'padStart'
   | 'padEnd'
   | 'trim'
@@ -197,7 +202,8 @@ export type Expr = { loc: Location } & (
   | { kind: 'quantifier'; op: 'forall' | 'exists'; name: string; lower: Expr; upper: Expr; body: Expr }
   | { kind: 'increase'; operand: Expr }
   // A string operation. args[0] is the receiver; numeric arguments are safe integers.
-  // `regex` is the literal of a RegExp test, whose only argument is the subject.
+  // `regex` is the literal of a RegExp test, whose only argument is the subject. For `replace` and `split` it stands
+  // for args[1], which has its text.
   | { kind: 'string'; method: StringMethod; args: Expr[]; regex?: string }
   | {
       kind: 'call';
