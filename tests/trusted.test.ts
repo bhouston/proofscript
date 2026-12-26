@@ -54,6 +54,40 @@ test('assumes the contract of a trusted function and does not read its body', as
   expect((await check(toDate.replace('@trusted', '') + use('5'))).verified).toEqual([]);
 });
 
+test('a caller can read a Date that a trusted function returns, but not change it', async () => {
+  // It returns its argument, so a change of the result would be one of the argument.
+  const same = `/** @trusted
+ * @ensures typeof x !== 'number' || !Number.isInteger(x) || Math.abs(x) > 8.64e15 || result.getTime() === x */
+export function toDate(x: Date | number | string): Date { return x instanceof Date ? x : new Date(x); }
+/** @trusted
+ * @ensures result === null || result.getTime() === 1 */
+export function find(x: number): Date | null { return x > 0 ? new Date(1) : null; }
+/** @trusted
+ * @ensures !Number.isNaN(result.getTime()) */
+export function first(): Date { return new Date(1); }
+`;
+  const own = 'Date.setTime is supported only for a Date that the function makes itself, as in const d = new Date(x)';
+  const leaves = expect.stringMatching(/^11 The Date d that this function makes can be used only through its methods/);
+  const cases: [string, string, unknown[]][] = [
+    ['Number.isNaN(result) || (result >= 0 && result <= 6)', 'return toDate(x).getDay();', []],
+    // An invalid date has no day.
+    ['result >= 0 && result <= 6', 'return toDate(x).getDay();', ['10 Postcondition failed']],
+    ['result === 5', 'return +toDate(5);', []],
+    ['result === 6', 'return +toDate(5);', ['10 Postcondition failed']],
+    ['result === 1', 'const d = toDate(x); return Object.is(d.getTime(), +d) ? 1 : 2;', []],
+    ['result === 1', 'const d = find(3); return d === null ? 1 : d.getTime();', []],
+    ['result === 1', 'const d = find(3); return d === null ? 2 : d.getTime();', ['10 Postcondition failed']],
+    ['true', 'const d = toDate(x); d.setTime(7); return 1;', ['11 ' + own]],
+    ['true', 'return toDate(x).setTime(7);', ['11 ' + own]],
+    ['result === 7', 'const d = new Date(first()); d.setTime(7); return d.getTime();', []],
+    ['true', 'const d = new Date(5); const e = toDate(d); d.setTime(7); return +e;', [leaves]],
+  ];
+  for (const [ensures, body, problems] of cases) {
+    const use = `/** @ensures ${ensures} */\nexport function use(x: Date): number { ${body} }\n`;
+    expect((await check(same + use)).problems, body).toEqual(problems);
+  }
+});
+
 test('a caller proves the requirements', async () => {
   const call = (n: number) => `/** @ensures result > 0 */\nexport function f(): number { return next(${n}); }\n`;
   expect(await check(next + call(0))).toEqual({ verified: ['f'], trusted: ['next'], problems: [] });

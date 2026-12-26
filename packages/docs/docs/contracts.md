@@ -178,7 +178,7 @@ RattleScript still proves each `@requires` at every call, and reports a call for
 The function has to be a top-level function declaration with a body, or a `const` with an arrow function, in a TypeScript or JavaScript file. These are the rules:
 
 - It needs at least one `@requires` or `@ensures`, and a declared result type. In JavaScript, that is `@returns`.
-- Its parameters and result need [types that a package function can have](#what-is-supported). A parameter can also be a `Date` or have [any type](supported.md#values-of-any-type), and the result can be a `Date`.
+- Its parameters and result need [types that a package function can have](#what-is-supported). A parameter can also be a `Date` or have [any type](supported.md#values-of-any-type), and the result can be a `Date`. The caller can read that `Date` and cannot change it, because other code can hold the same object. To use a setter, copy it, as in `const day = new Date(toDate(date))`. Without a guarantee, the date can be invalid, so `getTime()` can be `NaN`.
 - The body can contain any code, also with `@ts-ignore`. TypeScript still reports the errors that no comment hides. With `--isolated`, nothing reads the body.
 - `@decreases` on the function and `@assert` or `@invariant` in its body are errors, because nothing would check them.
 - A method cannot have the tag, and a method cannot call a trusted function.
