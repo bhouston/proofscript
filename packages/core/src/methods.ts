@@ -781,6 +781,11 @@ export class Methods {
     return cls ? classInvariants(cls) : [];
   }
 
+  /** Why code that is not checked can break the invariants of a class. */
+  brokenInvariant(cls: ts.ClassDeclaration) {
+    return this.checked?.wrongStore?.(cls);
+  }
+
   private tokens = new Map<ts.ClassDeclaration, Set<string>>();
   stringFields(type: ClassRef): Set<string> | undefined {
     const cls = this.classDeclaration(type);

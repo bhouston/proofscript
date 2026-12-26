@@ -17,7 +17,7 @@ import ts from 'typescript';
 import { tableOf, tableProblem } from './constant-tables.js';
 import { viewClause } from './lower-views.js';
 import { Methods, reserved, stable, isStaticMember } from './methods.js';
-import { contractCalls, moduleWrites } from './module-writes.js';
+import { contractCalls, moduleWrites, wrapper } from './module-writes.js';
 import { bodyClause, bodyComments, bodyTags, strayTag, hasContractTag } from './contract-expression.js';
 import type { Diagnostic, ProofDiagnostic } from './ir.js';
 import { constArrow, type CheckedFunction } from './module-scope.js';
@@ -228,6 +228,30 @@ export function commonJs(node: ts.Node): ts.Node | undefined {
   )
     return node;
   return ts.forEachChild(node, commonJs);
+}
+
+/**
+ * Code in a file with `import` or `export` that names the exports of CommonJS. Compiled to CommonJS, it can replace an
+ * export. TypeScript does not report it there, and it can be in a function that no check reads.
+ */
+export function replacedExports(node: ts.Node, checker: ts.TypeChecker): ts.Node | undefined {
+  if (ts.isIdentifier(node) && (node.text === 'exports' || node.text === 'module')) {
+    const { parent } = node;
+    const property =
+      (ts.isPropertyAccessExpression(parent) && parent.name === node) ||
+      (ts.isBindingElement(parent) && parent.propertyName === node);
+    let use = parent;
+    while (wrapper(use)) use = use.parent;
+    // Such as module.hot of a bundler.
+    const other = node.text === 'module' && ts.isPropertyAccessExpression(use) && use.name.text !== 'exports';
+    const local = checker
+      .getSymbolAtLocation(node)
+      ?.declarations?.some(
+        (d) => !d.getSourceFile().isDeclarationFile && !(ts.getCombinedModifierFlags(d) & ts.ModifierFlags.Ambient),
+      );
+    if (!property && !other && !local) return node;
+  }
+  return ts.forEachChild(node, (child) => replacedExports(child, checker));
 }
 
 // A declaration whose body a method can run.
