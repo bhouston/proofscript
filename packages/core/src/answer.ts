@@ -6,14 +6,14 @@ import * as fp from './float64.js';
 import type { IntegerTerm } from './float64.js';
 import { showGeneric } from './generics.js';
 import type { Heap } from './heap.js';
-import { arrayName, elementName, isCollection, sourceNames } from './ir.js';
+import { arrayName, elementName, identities, isCollection, sourceNames } from './ir.js';
 import type { Diagnostic, Expr, FailureKind, Fn, Location, ProofDiagnostic, Sort, Stmt } from './ir.js';
 import { support, type Assumption, type Support } from './premises.js';
 import { simplestModel, type Special } from './simplest-model.js';
 import { defaultTimeoutMs, limitSolver, resourceCount, resourceLimits, simplerTimeoutMs } from './solver-limits.js';
 import { showString } from './strings.js';
 import { shows } from './tagged-unions.js';
-import { bool, tags, type AnyTerm, type Term } from './terms.js';
+import { bool, isDate, tags, timeOf, type AnyTerm, type Term } from './terms.js';
 import { queryDuration, sampleClock } from './verified-clock.js';
 import type { Settings } from './settings.js';
 import type { QueryTiming } from './verify.js';
@@ -90,6 +90,8 @@ function display(ctx: Context, model: Model, term: AnyTerm | Coll): string {
     if (tag === 'undefined' || tag === 'null') return tag;
     const view = term.views[tag];
     if (view) return display(ctx, model, view) + (tag === 'bigint' ? 'n' : '');
+    if (tag === 'object' && ctx.isTrue(model.eval(isDate(term), true)))
+      return `new Date(${fp.displayFloat(ctx, model, fp.dateTime(timeOf(term)).z)})`;
     return `${tag} ${term.identity ? evaluated(term.identity) : ''}`.trim();
   }
   if (term.sort === 'nullable') {
@@ -491,8 +493,25 @@ export class Answering {
             // A field that the object does not have.
             for (const { name, when } of fn.params)
               if (when && !shows(when, counterexample[when.tag]!)) delete counterexample[name];
+            for (const { name, nil } of fn.records ?? [])
+              if (nil && /^(?:true|false)$/.test(counterexample[name]!)) counterexample[name] = '{…}';
             const records = new Map<string, Fields[]>();
+            const objects: { at: string; same: string }[] = [];
             for (const [array, name] of problem.inputs) {
+              if (name === identities(arrayName(name))) {
+                // Elements are different objects unless a line says otherwise.
+                const fields = [...problem.inputs].filter(([, other]) => other.startsWith(arrayName(name) + '[].'));
+                for (const { array: read, index, path } of problem.reads) {
+                  if (read !== array || !this.ctx.isTrue(model.eval(path, true))) continue;
+                  const shown = (from: ArrayValue) => display(this.ctx, model, from.read(index));
+                  const at = elementName(name, display(this.ctx, model, { sort: 'number', z: index }));
+                  const same = [shown(array), ...fields.map(([from, own]) => own.split('[]')[1] + shown(from))].join();
+                  const other = objects.find((o) => o.same === same && o.at !== at);
+                  if (other && !objects.some((o) => o.at === at)) counterexample[`${other.at} === ${at}`] = 'true';
+                  objects.push({ at, same });
+                }
+                continue;
+              }
               const length = Number(display(this.ctx, model, { sort: 'number', z: array.length }));
               const cell = (k: number) => display(this.ctx, model, array.read(this.ctx.Int.val(k)));
               if (length <= CELLS) {

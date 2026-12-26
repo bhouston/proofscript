@@ -4167,7 +4167,7 @@ test.each([
   ['a class field', `class Other { rate: Rate = ${literalRate}; }`],
   ['a variable', `const r: Rate = ${literalRate};`],
   ['a union with null', `const r: Rate | null = ${literalRate};`],
-  ['an optional parameter', `function f(r?: Rate) {}\nf(${literalRate});`],
+  ['an optional parameter', `const f = function (r?: Rate) {};\nf(${literalRate});`],
   ['a subclass', `const r: Fast = ${literalRate};`],
   ['an array element', `const r: Rate[] = [${literalRate}];`],
   ['a map', `const m = new Map<string, Rate>([['a', ${literalRate}]]);`],
@@ -4182,6 +4182,11 @@ test.each([
   const { verified, messages } = await withRate(code);
   expect(verified).toEqual([]);
   expect(messages).toContainEqual(expect.stringMatching(/^(Rate|Fast) is a class, .* not an object literal$/));
+});
+test('a function that takes the class is checked beside such a literal', async () => {
+  const { verified, messages } = await withRate(`function f(r?: Rate) {}\nf(${literalRate});`);
+  expect(verified).toEqual(['f']);
+  expect(messages).toContainEqual(expect.stringMatching(/^Rate is a class, .* not an object literal$/));
 });
 
 test.each([

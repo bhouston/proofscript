@@ -239,6 +239,288 @@ test('find, filter and slice give elements of the array', async () => {
   );
 }, 60_000);
 
+/** As above. */
+test('a function returns an element or an array of elements', async () => {
+  const xs = 'xs: readonly S[]';
+  const found = 'S | undefined';
+  const all = 'readonly S[]';
+  const item = 'Item | undefined';
+  // A caller knows the contract of `hit` and `big`, and the body of `last`.
+  const helpers = `
+function hit(${xs}, a: int): ${found} { ensures((r: ${found}) => r === undefined ? xs.every((x) => x.a !== a) : r.a === a); return xs.find((x) => x.a === a); }
+function big(${xs}): ${all} { ensures((r: ${all}) => r.length <= xs.length && r.every((x) => x.a > 3)); return xs.filter((x) => x.a > 3); }
+function last(${xs}): ${found} { return xs.length > 0 ? xs[xs.length - 1] : undefined; }
+function head(${xs}): S { requires(xs.length > 0); ensures((r: S) => r.a === xs[0].a); return xs[0]; }
+function bytes(xs: readonly { readonly a: uint8 }[]): { readonly a: uint8 }[] { ensures((r: { readonly a: uint8 }[]) => r.length === xs.length); return xs.slice(); }
+`;
+  const cases: [name: string, params: string, result: string, ensures: string, body: string][] = [
+    ['right0', xs, found, 'r === undefined || r.a === 3', 'const p = hit(xs, 3); return p;'],
+    ['right1', xs, found, 'r === undefined || r.a === 3', 'return hit(xs, 3);'],
+    ['right2', xs, found, 'r === undefined || r.a > 3', 'for (const x of xs) if (x.a > 3) return x; return undefined;'],
+    ['right3', xs, found, 'r === undefined || r.a > 3', 'for (const x of xs) { if (x.a > 3) return x; }'],
+    ['right4', xs, found, '(r === undefined) === (xs.length === 0)', 'return xs[0];'],
+    [
+      'right5',
+      'xs: readonly Item[]',
+      item,
+      'r === undefined || (r.pos.x === xs[0].pos.x && r.note === xs[0].note && r.alt === xs[0].alt)',
+      'return xs.length > 0 ? xs[0] : undefined;',
+    ],
+    ['right6', xs, 'S[]', 'r.length === 0 || r[0].b === xs[1].b', 'const ys = xs.slice(1); return ys;'],
+    [
+      'right7',
+      `${xs}, all: boolean`,
+      all,
+      'all ? r.length === xs.length : r.every((x) => x.a > 3)',
+      'if (all) return xs; return big(xs);',
+    ],
+    ['right8', xs, 'int', 'xs.length === 0 || r === xs[xs.length - 1].a', 'const p = last(xs); return p?.a ?? 0;'],
+    ['right9', xs, 'boolean', 'r', 'const ys = big(xs); return ys.every((y) => y.a > 2);'],
+    ['right10', xs, 'boolean', 'r', 'const p = hit(xs, 3); return p !== undefined || xs.every((x) => x.a !== 3);'],
+    [
+      'right11',
+      xs,
+      'int',
+      'xs.length === 0 || r === xs[0].a',
+      'if (xs.length === 0) return 0; const { a } = head(xs); return a;',
+    ],
+    ['right12', xs, 'S', 'r.a === 3', 'requires(xs.some((x) => x.a === 3)); return xs.find((x) => x.a === 3)!;'],
+    [
+      'right13',
+      'xs: readonly { readonly a: uint8 }[]',
+      'boolean',
+      'r',
+      'const ys = bytes(xs); return ys.every((y) => y.a < 256);',
+    ],
+    ['right14', xs, 'boolean', 'r', 'const p = hit(xs, 3); const q = hit(xs, 4); return !p || !q || p.a + 1 === q.a;'],
+    // [], [{ a: 3, b: 4 }], [{ a: 1, b: 0 }, { a: 3, b: 0 }] or [{ a: 4, b: 0 }] break these.
+    ['wrong0', xs, 'S', 'true', 'return xs[0];'],
+    ['wrong1', xs, 'S', 'true', 'return xs.find((x) => x.a === 3)!;'],
+    ['wrong2', xs, 'S', 'true', 'return hit(xs, 3)!;'],
+    ['wrong3', xs, found, 'r !== undefined', 'return hit(xs, 3);'],
+    ['wrong4', xs, found, 'r!.a === 3', 'return hit(xs, 3);'],
+    ['wrong5', xs, found, 'r === undefined || r.a === xs[0].a', 'return last(xs);'],
+    ['wrong6', xs, found, 'r === undefined || r.b === 3', 'return xs.find((x) => x.a === 3);'],
+    ['wrong7', `${xs}, all: boolean`, all, 'r.every((x) => x.a > 3)', 'if (all) return xs; return big(xs);'],
+    ['wrong8', xs, all, 'r.length === xs.length', 'return big(xs);'],
+    ['wrong9', xs, 'int', 'true', 'const p = hit(xs, 3); return p!.a;'],
+    ['wrong10', xs, 'boolean', 'r', 'const p = last(xs); return !p || p.a === xs[0].a;'],
+    // The contract of `hit` does not say which element it is.
+    ['wrong11', xs, 'int', 'r === (xs.find((x) => x.a === 3)?.b ?? 0)', 'const p = hit(xs, 3); return p?.b ?? 0;'],
+    ['wrong12', 'xs: readonly { readonly a: int }[]', '{ readonly a: uint8 }[]', 'true', 'return xs.slice();'],
+    ['wrong13', xs, 'S', 'true', 'const p = last(xs); return p!;'],
+  ];
+  const source = cases.map(([name, params, result, after, body]) => {
+    // The requirements come first.
+    const [, before = '', rest] = /^(requires\(.*?\); )?(.*)$/.exec(body)!;
+    return `export function ${name}(${params}): ${result} { ${before}ensures((r: ${result}) => ${after}); ${rest} }`;
+  });
+  const report = await check(helpers + source.join('\n'));
+  expect(report.verified.filter((name) => /^(right|wrong)/.test(name))).toEqual(
+    cases.map(([name]) => name).filter((name) => name.startsWith('right')),
+  );
+}, 60_000);
+
+/** As above. */
+test('elements are compared by identity', async () => {
+  const xs = 'xs: readonly S[]';
+  const two = `${xs}, ys: readonly S[]`;
+  const items = 'xs: readonly Item[]';
+  const helpers = `
+function hit(${xs}, a: int): S | undefined { ensures((r: S | undefined) => r === xs.find((x) => x.a === a)); return xs.find((x) => x.a === a); }
+function apart(${two}): boolean { requires(xs[0] !== ys[0]); ensures((r: boolean) => r === (xs[0] !== ys[0])); return true; }
+`;
+  const same = 'xs[0].a === xs[1].a && xs[0].b === xs[1].b';
+  const cases: [name: string, params: string, result: string, requires: string, ensures: string, body: string][] = [
+    ['right0', xs, 'S | undefined', 'true', 'r === xs[0]', 'return xs[0];'],
+    ['right1', xs, 'S | undefined', 'true', 'r === undefined || xs.some((x) => x === r)', 'return hit(xs, 3);'],
+    ['right2', xs, 'boolean', 'xs.length > 1', `!r || (${same})`, 'return xs[0] === xs[1];'],
+    [
+      'right3',
+      items,
+      'boolean',
+      'xs.length > 1',
+      '!r || (Object.is(xs[0].w, xs[1].w) && xs[0].note === xs[1].note)',
+      'return xs[0] === xs[1];',
+    ],
+    ['right4', `${xs}, i: int`, 'boolean', 'true', 'r', 'return xs[i] === xs[i];'],
+    ['right5', xs, 'boolean', 'true', 'r', 'const ys = xs.slice(1); return ys[0] === xs[1];'],
+    [
+      'right6',
+      xs,
+      'boolean',
+      'true',
+      'r',
+      'const ys = xs.filter((x) => x.a > 3); return ys.every((y) => xs.some((x) => x === y));',
+    ],
+    // Both are undefined.
+    ['right7', xs, 'boolean', 'true', 'r', 'return xs[-1] === xs[xs.length];'],
+    [
+      'right8',
+      two,
+      'boolean',
+      'true',
+      'r === xs.some((x) => x === ys[0])',
+      'if (ys.length === 0) return false; const y = ys[0]; for (const x of xs) if (x === y) return true; return false;',
+    ],
+    ['right9', xs, 'boolean', 'xs.length > 1 && xs[0].a !== xs[1].a', 'r', 'return xs[0] != xs[1];'],
+    [
+      'right10',
+      xs,
+      'boolean',
+      'true',
+      'r',
+      'const p = hit(xs, 3); const q = xs.find((x) => x.a === 3); return p === q;',
+    ],
+    [
+      'right11',
+      'xs: readonly S[], ys: readonly { readonly a: number }[]',
+      'boolean',
+      'xs.length > 0 && xs[0] === ys[0]',
+      'r',
+      'return xs[0].a === ys[0].a;',
+    ],
+    ['right12', two, 'boolean', 'xs.length > 0 && ys.length > 0 && xs[0].a > ys[0].a', 'r', 'return apart(xs, ys);'],
+    // Two objects with equal fields, one object that is in the array twice, or [] break these.
+    ['wrong0', xs, 'boolean', `xs.length > 1 && ${same}`, 'r', 'return xs[0] === xs[1];'],
+    ['wrong1', xs, 'boolean', 'xs.length > 1', 'r', 'return xs[0] !== xs[1];'],
+    ['wrong2', two, 'boolean', 'xs.length > 0 && ys.length > 0', 'r', 'return xs[0] !== ys[0];'],
+    ['wrong3', xs, 'boolean', 'true', 'r', 'return xs[0] !== xs[1];'],
+    ['wrong4', xs, 'S | undefined', 'true', 'r === undefined || r === xs[0]', 'return hit(xs, 3);'],
+    ['wrong5', xs, 'S', 'xs.length > 1', 'r === xs[0]', 'return xs[1];'],
+    ['wrong6', xs, 'boolean', 'true', 'r', 'return xs.every((x, i) => xs.every((y, j) => x !== y || i === j));'],
+    ['wrong7', two, 'boolean', 'true', 'true', 'return apart(xs, ys);'],
+    ['wrong8', xs, 'boolean', 'true', 'r', 'const ys = xs.slice(1); return ys[0] === xs[0];'],
+  ];
+  const source = cases.map(
+    ([name, params, result, before, after, body]) =>
+      `export function ${name}(${params}): ${result} { requires(${before}); ensures((r: ${result}) => ${after}); ${body} }`,
+  );
+  const report = await check(helpers + source.join('\n'));
+  expect(report.verified.filter((name) => /^(right|wrong)/.test(name))).toEqual(
+    cases.map(([name]) => name).filter((name) => name.startsWith('right')),
+  );
+}, 60_000);
+
+test('a counterexample says which elements are one object', async () => {
+  const report = await check(`export function f(xs: readonly S[], ys: readonly S[]): boolean {
+  requires(xs.length === 1 && ys.length === 1 && xs[0].a === 1 && xs[0].b === 2);
+  ensures((r: boolean) => r);
+  return xs[0] !== ys[0];
+}`);
+  expect(report.diagnostics).toMatchObject([
+    {
+      message: 'Postcondition failed',
+      counterexample: { xs: '[{ a: 1, b: 2 }]', ys: '[{ a: 1, b: 2 }]', 'xs[0] === ys[0]': 'true', $result: 'false' },
+    },
+  ]);
+  expect(JSON.stringify(report.diagnostics)).not.toContain('#id');
+});
+
+test('a checked export compares elements at run time', async () => {
+  const source = `${prelude}
+export function twice(xs: readonly S[]): boolean {
+  requires(xs.length > 1 && xs[0] === xs[1]);
+  return true;
+}`;
+  const result = await compile([save(source)], { checkedExports: true });
+  expect(result.diagnostics).toEqual([]);
+  const { twice } = await load(
+    result.outputs[0].javascript.replace(/^import .*$/m, 'const requires = () => {}, ensures = requires;'),
+  );
+  const one = { a: NaN, b: 2 };
+  expect(() => twice([one, one])).toThrow('invalid argument xs');
+  const good = { a: -0, b: 2 };
+  expect(twice([good, good])).toBe(true);
+  expect(() => twice([good, { ...good }])).toThrow('precondition failed');
+});
+
+test('the length of a filter or slice needs no name', async () => {
+  const cases: [name: string, params: string, ensures: string, body: string][] = [
+    [
+      'right0',
+      'xs: readonly S[]',
+      'r === xs.filter((y) => y.a > 1).length && r <= xs.length',
+      'return xs.filter(({ a }) => a > 1).length;',
+    ],
+    [
+      'right1',
+      'xs: readonly S[]',
+      'r === xs.filter((x) => x.a > 1).length',
+      'const ys = xs.filter((x) => x.a > 1); return ys.length;',
+    ],
+    [
+      'right2',
+      'xs: readonly S[]',
+      '(r === 0) === xs.every((x) => x.a <= 1)',
+      'return (xs.filter((x) => x.a > 1)).length;',
+    ],
+    ['right3', 'xs: readonly S[]', 'r === (xs.length > 0 ? 1 : 0)', 'return xs.slice(-1).length;'],
+    ['right4', 'xs: readonly int[]', 'r === xs.filter((x) => x > 1).length', 'return xs.filter((x) => x > 1).length;'],
+    [
+      'right5',
+      'xs: readonly int[]',
+      'r === 1',
+      'const ys = [1, 2]; ys.push(3); return ys.filter((y) => y > 2).length + xs.slice(xs.length).length;',
+    ],
+    // [{ a: 2, b: 0 }], [2] or [] break these.
+    [
+      'wrong0',
+      'xs: readonly S[]',
+      'r === xs.filter((x) => x.a > 2).length',
+      'return xs.filter((x) => x.a > 1).length;',
+    ],
+    [
+      'wrong1',
+      'xs: readonly S[]',
+      'r === xs.filter((x) => x.b > 1).length',
+      'return xs.filter((x) => x.a > 1).length;',
+    ],
+    [
+      'wrong2',
+      'xs: readonly S[], ys: readonly S[]',
+      'r === ys.filter((x) => x.a > 1).length',
+      'if (xs.length !== ys.length) return ys.filter((x) => x.a > 1).length; return xs.filter((x) => x.a > 1).length;',
+    ],
+    ['wrong3', 'xs: readonly S[]', 'r === xs.length - 1', 'return xs.slice(1).length;'],
+    ['wrong4', 'xs: readonly int[]', 'r === xs.length', 'return xs.filter((x) => x > 1).length;'],
+    // The variable in the callback has the value of the call.
+    [
+      'wrong5',
+      'xs: readonly S[]',
+      'r === 0',
+      'let n: int = 1; const a = xs.filter((x) => x.a > n).length; n = 2; return a - xs.filter((x) => x.a > n).length;',
+    ],
+  ];
+  const source = cases.map(
+    ([name, params, after, body]) =>
+      `export function ${name}(${params}): int { ensures((r: int) => ${after}); ${body} }`,
+  );
+  const report = await check(source.join('\n'));
+  expect(report.verified.filter((name) => /^(right|wrong)/.test(name))).toEqual(
+    cases.map(([name]) => name).filter((name) => name.startsWith('right')),
+  );
+  const guarded = await compile(
+    [
+      save(
+        `${prelude}\nexport function f(xs: readonly S[]): int { requires(xs.filter((x) => x.a > 1).length === 1); return 1; }`,
+      ),
+    ],
+    { checkedExports: true },
+  );
+  expect(guarded.diagnostics).toEqual([]);
+  const { f } = await load(
+    guarded.outputs[0].javascript.replace(/^import .*$/m, 'const requires = () => {}, ensures = requires;'),
+  );
+  expect(
+    f([
+      { a: 2, b: 0 },
+      { a: 1, b: 0 },
+    ]),
+  ).toBe(1);
+  expect(() => f([{ a: 1, b: 0 }])).toThrow('precondition failed');
+}, 60_000);
+
 test('a counterexample shows the array with the fields of its elements', async () => {
   const report = await check(`export function f(xs: readonly Item[]): string {
   requires(xs.length === 1 && xs[0].price === 7 && xs[0].name === 'b' && xs[0].on && xs[0].w === 0.5);
@@ -261,12 +543,11 @@ test('a counterexample shows the array with the fields of its elements', async (
 
 const identity = 'Objects in an array are compared by identity';
 test.each([
-  ['return xs[0] === xs[1] ? 1 : 2;', identity],
-  ['const p = xs[0]; const q = xs[1]; return p === q ? 1 : 2;', identity],
+  ['return (xs[0] as unknown) === xs ? 1 : 2;', identity],
   ['const ys = xs; return ys[0].a;', identity],
   ['let p = xs[0]; p = xs[1]; return p.a;', 'A name for an object in an array must be const'],
   ['return same(xs[0]).a;', 'Unsupported expression'],
-  ['return xs.filter((x) => x.a > 0).length;', 'Array method filter is unsupported on an array of objects'],
+  ['return xs.filter((x) => x.a > 0)[0].a;', 'Array method filter is unsupported on an array of objects'],
   ['return xs.indexOf(xs[0]);', 'Array method indexOf is unsupported on an array of objects'],
   ['return [...xs].length;', 'Unsupported expression'],
   ['let p = xs.find((x) => x.a > 0); return p ? 1 : 2;', 'A name for an object in an array must be const'],
@@ -276,7 +557,6 @@ test.each([
   ['const ys = xs.slice(1); ys[0] = xs[0]; return ys.length;', 'is changed here'],
   ['const ys = xs.slice(1); ys.length = 0; return ys.length;', 'is changed here'],
   ['const ys = xs.filter(Boolean); return ys.length;', 'with one inline arrow and no thisArg'],
-  ['const p = xs.find((x) => x.a > 0); return p === xs[0] ? 1 : 2;', identity],
   ['return xs.every((x) => xs.find((y) => y.b === x.a) !== undefined) ? 1 : 2;', 'Impure array callback'],
   ['const { a, ...rest } = xs[0]; return a;', 'Name each field in this pattern, without rest elements'],
   // The callee may rely on the range of uint8, and on reading no hidden field.
@@ -296,7 +576,7 @@ test.each([
   ['xs: { a: int }[]', 'const x = xs[0]; x.a++; return 1;', changed],
   ['xs: { a: int }[]', 'xs[0] = xs[1]; return 1;', changed],
   ['xs: { a: int }[]', 'xs.reverse(); return 1;', changed],
-  ['xs: Date[]', 'return xs.length;', 'Date is unsupported'],
+  ['xs: Date[]', 'return xs.length;', 'Date is supported only in parameters of top-level functions'],
   ['xs: (S | null)[]', 'return xs.length;', 'Elements that are objects cannot be null or undefined'],
   ['xs: (S | undefined)[]', 'return xs.length;', 'Elements that are objects cannot be null or undefined'],
   ['xs: (S & Item)[]', 'return xs.length;', 'S & Item is unsupported for the elements of an array'],
@@ -321,6 +601,37 @@ test.each([
   expect(report.diagnostics.map((d) => d.message).join('\n')).toContain(message);
 });
 
+const element = 'Expected an element of an array of objects. To return a new object';
+const array = 'Expected an array of objects by name, filter or slice on one, or a call that returns one';
+test.each([
+  ['S', 'return { a: 1, b: 2 };', element],
+  ['S', 'return p;', element],
+  ['S | undefined', 'return xs.find((x) => x.a === 1) ?? undefined;', element],
+  ['{ readonly x: int }', 'return items[0].pos;', 'Return a fresh object literal'],
+  ['Pos', 'return items[0].pos;', element],
+  ['readonly S[]', 'return [xs[0]];', array],
+  ['readonly S[]', 'return [...xs];', array],
+  ['readonly S[]', 'return xs.map((x) => x);', array],
+  ['S | null', 'return xs.length > 0 ? xs[0] : null;', 'Expected bigint, number, boolean or string beside null'],
+  ['readonly (S | undefined)[]', 'return xs;', 'Array elements that can be null or undefined need the type directly'],
+  ['Wide | undefined', 'return xs[0];', 'does not declare extra as a plain field'],
+  ['{ readonly a: number }[]', 'return xs.slice();', 'The returned objects need a field a of type float64'],
+  ['Pos | undefined', 'return getters[0];', 'does not declare x as a plain field'],
+  ['int', 'return last(xs)!.a;', 'Bind a call that returns objects of an array directly to a const'],
+  ['int', 'return last(xs) ? 1 : 2;', 'Bind a call that returns objects of an array directly to a const'],
+  ['int', 'let q = last(xs); return q ? 1 : 2;', 'A name for an object in an array must be const'],
+  ['boolean', 'const q = last(xs); return q === p;', identity],
+  ['boolean', 'return items[0].pos === items[1].pos;', identity],
+])('a function that returns %s with %s is rejected', async (result, body, message) => {
+  const report = await check(`interface Pos { readonly x: int }
+interface Wide { readonly a: int; readonly extra?: int }
+interface G { get x(): int; readonly y: int }
+function last(xs: readonly S[]): S | undefined { return xs.length > 0 ? xs[xs.length - 1] : undefined; }
+export function f(xs: readonly S[], items: readonly Item[], getters: readonly G[], p: S): ${result} { ${body} }`);
+  expect(report.verified).not.toContain('f');
+  expect(report.diagnostics.map((d) => d.message).join('\n')).toContain(message);
+});
+
 test('JSDoc contracts work in both modes, and class methods reject the type', async () => {
   const js = `/** @typedef {{ readonly a: int }} S */
 /**
@@ -339,6 +650,20 @@ export function first(xs) { return xs[0].a; }
 export function second(xs) { return xs[xs.length - 1].a; }`;
   for (const options of [{}, { isolated: true }])
     expect((await verify([save(js, 'js')], options)).verified).toEqual(['first']);
+  const returning = `/** @typedef {{ readonly a: int }} S */
+/**
+ * @param {readonly S[]} xs
+ * @returns {S | undefined}
+ * @ensures result === undefined || result.a === 3
+ */
+export function hit(xs) { return xs.find((x) => x.a === 3); }
+/**
+ * @param {S[]} xs
+ * @returns {S[]}
+ * @ensures result.length === xs.length
+ */
+export function kept(xs) { return xs.filter((x) => x.a === 3); }`;
+  expect((await verify([save(returning, 'js')])).verified).toEqual(['hit']);
   const method = `/** @typedef {{ readonly a: int }} S */
 export class C {
   /**

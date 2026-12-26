@@ -1,4 +1,4 @@
-import { Z3_decl_kind as Op, type Arith, type Bool, type Context, type Expr, type Seq } from 'z3-solver';
+import { Z3_decl_kind as Op, type Arith, type Bool, type Context, type Expr, type FP, type Seq } from 'z3-solver';
 import type { FloatTerm, IntegerTerm } from './float64.js';
 import type { GenericTerm } from './generics.js';
 import { isValue } from './generics.js';
@@ -49,6 +49,25 @@ export interface UnknownTerm {
 }
 export const hasTag = ({ tag }: UnknownTerm, ...names: string[]): Bool =>
   tag.ctx.Or(...names.map((name) => tag.eq(tags.indexOf(name))));
+
+/**
+ * `x instanceof Of` or `Array.isArray(x)`. Nothing is known of the answer, except that one object always gets the same
+ * one.
+ */
+export function classTest(value: UnknownTerm, test: string, of: string): Bool {
+  const { ctx } = value.tag;
+  if (!value.identity) return ctx.Bool.val(false);
+  const answers = ctx.Array.const(`#${test} ${of}`, ctx.Int.sort(), ctx.Bool.sort());
+  // The Proxy of an array has the type 'object' too.
+  const kinds = test === 'isArray' ? ['object'] : ['object', 'function'];
+  return hasTag(value, ...kinds).and(answers.select(value.identity) as Bool);
+}
+export const isDate = (value: UnknownTerm) => classTest(value, 'instanceof', 'Date');
+/** What `dateTime` makes the time value of an object from. Nothing changes a Date, so each object has one. */
+export function timeOf({ tag: { ctx }, identity }: UnknownTerm): FP {
+  const times = ctx.Array.const('#time', ctx.Int.sort(), ctx.Float.sort64());
+  return times.select(identity ?? ctx.Int.val(0)) as FP;
+}
 
 export type AnyTerm = Term | NullableTerm | UnknownTerm;
 

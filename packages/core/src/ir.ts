@@ -88,9 +88,11 @@ export function elementSort(sort: ArraySort): Exclude<Sort, 'object' | 'unknown'
  * named by the path of the field, such as `xs[].price`.
  */
 export const arrayName = (name: string) => name.split('[]')[0]!;
+/** The array that has a number for each object in an array of records. No field has this name. */
+export const identities = (name: string) => name + '[]#id';
 /** How the source reads an element: `xs[i]`, or `xs[i].price` in an array of records. */
 export const elementName = (name: string, index: string) =>
-  name.includes('[]') ? name.replace('[]', () => `[${index}]`) : `${name}[${index}]`;
+  name.includes('[]') ? name.replace(/\[\](#id$)?/, () => `[${index}]`) : `${name}[${index}]`;
 
 // A JS Map or Set with scalar keys compared by SameValueZero. A value is a scalar or null or undefined. Parameters are
 // readonly; locals are created empty and never escape.
@@ -136,7 +138,10 @@ export interface ProofDiagnostic extends Diagnostic {
   /** Present on every failure from the solver, and absent on code that never reached it. */
   kind?: FailureKind;
 }
-/** A field that only some members of a tagged union have: the values of the tag in those, as in `"square"|"circle"`. */
+/**
+ * A field that only some members of a tagged union have: the values of the tag in those, as in `"square"|"circle"`. Or
+ * a field of an object that can be null or undefined. The tag is then the input that says whether there is one.
+ */
 export interface When {
   tag: string;
   sort: Sort;
@@ -162,6 +167,8 @@ export interface ExternalCall {
   /** Can be shorter than the parameters, if the others are optional. */
   args: Expr[];
   guard?: Guard;
+  /** The time value of the receiver, if it is a Date. The result is NaN exactly if this is. */
+  date?: Expr;
 }
 /**
  * Boolean inputs that must be true before a value can be read: the `ok` of a record result, or a
@@ -183,6 +190,8 @@ export type Expr = { loc: Location } & (
   // A test of the type of an unknown value. `of` is the text that typeof gives, or the name of a global class. `defined`
   // asks whether that global exists, and has no operand.
   | { kind: 'test'; test: 'typeof' | 'instanceof' | 'isArray' | 'defined'; of: string; operand?: Expr }
+  // The time value of a Date, or of `new Date(x)` for a number, a string or a Date. Oblige the operand to be one.
+  | { kind: 'date'; of: 'time' | 'new'; operand: Expr }
   | { kind: 'var'; name: string; guard?: Guard }
   // `==`, `!=` and `??` have an operand that can be null or undefined. Other operands compare with `===` and `!==`.
   | { kind: 'binary'; op: string; left: Expr; right: Expr }
@@ -250,6 +259,8 @@ export type Expr = { loc: Location } & (
   | { kind: 'join'; arrays: Expr[]; sort: ArraySort }
   // `name.slice(from, to)`. The positions are safe integers and can be negative.
   | { kind: 'slice'; name: string; from?: Expr; to?: Expr }
+  // The length of a `slice` or a `filter` that has no name.
+  | { kind: 'count'; array: Expr }
   // The elements of `name` at the positions in the array `at`, which are all inside.
   | { kind: 'pick'; name: string; at: string }
   // An unaliased local array that the function may mutate. `fresh` creates it
@@ -295,6 +306,7 @@ export function mapChildren(e: Expr, f: (child: Expr) => Expr): Expr {
     case 'new':
       return e;
     case 'external':
+      return { ...e, args: e.args.map((x) => f(x)), ...(e.date && { date: f(e.date) }) };
     case 'math':
     case 'string':
     case 'sequence':
@@ -306,9 +318,12 @@ export function mapChildren(e: Expr, f: (child: Expr) => Expr): Expr {
       return { ...e, values: e.values.map((x) => f(x)) };
     case 'join':
       return { ...e, arrays: e.arrays.map((x) => f(x)) };
+    case 'count':
+      return { ...e, array: f(e.array) };
     case 'slice':
       return { ...e, ...(e.from && { from: f(e.from) }), ...(e.to && { to: f(e.to) }) };
     case 'convert':
+    case 'date':
     case 'unary':
     case 'increase':
       return { ...e, operand: f(e.operand) };
@@ -484,6 +499,8 @@ export type Shape = {
   sort: Sort | Shape;
   refinement?: string;
   optional?: true;
+  /** A key of an index signature. TypeScript leaves the undefined of an absent one out of its type. */
+  indexed?: true;
   tag?: true;
   when?: When;
   cases?: { refinement: string; when: When }[];
@@ -503,8 +520,9 @@ export const sourceNames = (text: string) => text.replaceAll(/#\d+/g, '');
 
 export interface Fn {
   effectKey?: string;
-  // Record parameters and arrays of records by source name, in declaration order.
-  records?: (Shape[number] & { array?: true })[];
+  // Record parameters and arrays of records by source name, in declaration order. One that can be null or undefined has
+  // an input of the sort `nil` under its own name, which is a boolean if there is an object.
+  records?: (Shape[number] & { array?: true; nil?: Nullable })[];
   /** The property chains of parameters that the body copies into fields which the called function cannot read. */
   copied?: { name: string; optional?: boolean }[][];
   // Record returns carry ordered projections alongside a boolean completion
@@ -515,6 +533,10 @@ export interface Fn {
   callbackContext?: string;
   // The result is a fresh readonly array. `sort` is then 'number' and stands for its length.
   arrayResult?: ArraySort;
+  // The result is an element of an array of records, which can be missing if it is `optional`, or an array of them. Each
+  // leaf field is an array of its own. `sort` is then 'number' and stands for their length, which is at most 1 for an
+  // element.
+  recordResult?: { sort: Shape; array?: true; optional?: boolean };
   // A concrete callback owes this proof even if it has no declared postcondition.
   growthObligation?: Location;
   spec?: boolean;

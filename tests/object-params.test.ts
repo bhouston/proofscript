@@ -110,7 +110,7 @@ test.each([
   ['an array field', 'return s.xs.length === 1 ? 1n : 2n;', 'Record fields must be'],
   ['an array field by index', 'return s.xs[0] === 1 ? 1n : 2n;', 'Record fields must be'],
   ['an optional nested object', 'return s.o === undefined ? 1n : 2n;', 'A nested record cannot be optional'],
-  ['an undeclared field by key', "return s['v'];", 'Read record fields by name'],
+  ['a field by a calculated key', "return s[s.v > 0n ? 'v' : 'v'];", 'Read record fields by name'],
   ['identity', 'return s === t ? 1n : 2n;', 'Pass a record directly'],
 ])('rejects %s', async (_, body, message) => {
   const report = await verify([
@@ -337,7 +337,7 @@ test.each([
   ['an array pattern', '[x]: bigint[]', 'Only object patterns'],
   ['a nested array pattern', '{ xs: [x] }: S', 'Array patterns are unsupported'],
   ['an array', '{ length }: bigint[]', 'needs an inline object type'],
-  ['a generic type', '{ a }: Record<"a", bigint>', 'needs an inline object type'],
+  ['a generic type', '{ size }: Map<"a", bigint>', 'needs an inline object type'],
   ['a default that calls', '{ a = k() }: { a?: bigint }', 'must be constant'],
   ['a default that reads another name', '{ a, o = a }: S', 'must be constant'],
   ['a default of a nested pattern', '{ n: { a } = { a: 1n } }: { n?: { a: bigint } }', 'nested pattern cannot have'],
@@ -452,7 +452,7 @@ export function f(${param}): bigint { ${call} }`;
 
 test.each([
   ['{ s = undefined }: { s?: bigint }', 's ?? 0n', 'must be constant'],
-  ['p?: { t: bigint }', 'p === undefined ? 0n : p.t', 'can be optional'],
+  ['p?: bigint[]', 'p === undefined ? 0n : 1n', 'can be optional'],
 ])('rejects %s with a value that can be missing', async (param, value, message) => {
   const report = await verify([save(`/** @ensures true */\nexport function f(${param}): bigint { return ${value}; }`)]);
   expect(report.verified).toEqual([]);
@@ -557,7 +557,7 @@ test.each([
   ['o.names.size', 'Record fields must be'],
   ['o.tags[0]', 'Record fields must be'],
   ['o.maybe?.tags', 'Record fields must be'],
-  ['o.index.a', 'Index signatures are unsupported'],
+  ['o.index[o.total.toString()]', 'Read record fields by name'],
   ['total', "Unknown or unsupported variable 'total'"],
   ['new Map()', 'Unsupported expression'],
   ['(o.tags = [])', 'Unsupported binary operator ='],
@@ -719,7 +719,7 @@ export function u(o) { return g(${argument}); }`;
 test.each([
   ['{ a, big }: H', 'Expected a data field'],
   ['{ a, s: { big } }: N', 'Expected a data field'],
-  ['{ a, big }: { a: bigint; [key: string]: unknown }', 'Expected a field that the type'],
+  ['{ a, big }: { a: bigint; get big(): string[]; [key: string]: unknown }', 'Expected a data field'],
 ])('the pattern %s cannot read what is no field', async (param, message) => {
   const report = await verify([
     save(`${getters}/** @ensures true */\nexport function u(${param}): bigint { return 0n; }`),

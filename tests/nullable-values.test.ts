@@ -510,7 +510,7 @@ export function several(x: int): int
 
 test.each([
   ['x: readonly (number | null)[] | null', 'return 0;', 'string beside null, found an array'],
-  ['x: { readonly a: number } | null', 'return 0;', 'Expected bigint, number, boolean or string beside null'],
+  ['x: { readonly a: number } | null | string', 'return 0;', 'Expected bigint, number, boolean or string beside null'],
   ['x: { readonly a?: { readonly b: number } }', 'return 0;', 'A nested record cannot be optional, null or undefined'],
   ['x: { readonly a: { readonly b: number } | null }', 'return 0;', 'A nested record cannot be optional'],
   ['x: { readonly a?: readonly number[] }', 'return 0;', 'Record fields must be'],
