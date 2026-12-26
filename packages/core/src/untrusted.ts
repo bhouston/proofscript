@@ -376,11 +376,42 @@ function usesOverload(
   });
 }
 
+/** Each type that a statement gives to other code, as text: of its names, of the members of a class and of `typeof x`. */
+function givenTypes(statement: ts.Node, checker: ts.TypeChecker): [node: ts.Node, type: string][] {
+  const found: [ts.Node, string][] = [];
+  const add = (node: ts.Node, type: ts.Type) =>
+    found.push([node, checker.typeToString(type, node, ts.TypeFormatFlags.NoTruncation)]);
+  visitAll(statement, (node) => {
+    if (ts.isTypeQueryNode(node)) add(node, checker.getTypeFromTypeNode(node));
+    else if (ts.isExportAssignment(node)) add(node, checker.getTypeAtLocation(node.expression));
+    else if (ts.isClassLike(node)) {
+      const symbol = checker.getTypeAtLocation(node).getSymbol();
+      if (!symbol) return;
+      for (const type of [checker.getTypeAtLocation(node), checker.getTypeOfSymbol(symbol)])
+        for (const property of checker.getPropertiesOfType(type))
+          add(property.valueDeclaration ?? node, checker.getTypeOfSymbol(property));
+    } else if (
+      (ts.isVariableDeclaration(node) || ts.isBindingElement(node) || ts.isFunctionDeclaration(node)) &&
+      node.name &&
+      ts.isIdentifier(node.name) &&
+      !ts.findAncestor(node.parent, ts.isFunctionLike)
+    )
+      add(node, checker.getTypeAtLocation(node.name));
+  });
+  return found;
+}
+
 /**
  * Every top-level statement that no proof may rely on, because it can contain a hidden type error, uses one
  * of the overloads that the project adds to built-in methods, or uses such a statement through any name.
+ * With `noUncheckedIndexedAccess` in the project, `indexed` has the types of the project. A contract could not read
+ * `xs[0].x` with them, so the proofs use the types without the option, except where an inferred type differs.
  */
-export function untrustedStatements(program: ts.Program, overloads: ReadonlySet<ts.Declaration>): Untrusted {
+export function untrustedStatements(
+  program: ts.Program,
+  overloads: ReadonlySet<ts.Declaration>,
+  indexed?: ts.TypeChecker,
+): Untrusted {
   const checker = program.getTypeChecker();
   // What can be wrong: the statement itself, the types that it declares, or anything that its names lead to.
   // An error in a body with a declared result makes the function or class wrong, but not the types.
@@ -437,6 +468,20 @@ export function untrustedStatements(program: ts.Program, overloads: ReadonlySet<
           if (ts.isFunctionDeclaration(d)) add(topLevel(d), usedBy(source, pos), usedBy(source, pos));
       });
   }
+  for (const statement of indexed ? files.flatMap((file) => [...file.statements]) : []) {
+    const types = givenTypes(statement, checker);
+    const wrong = givenTypes(statement, indexed!).flatMap(([node, type], k) => (type === types[k]?.[1] ? [] : [node]));
+    if (!wrong.length) continue;
+    const distrust: Distrust = (name) => ({
+      ...location(wrong[0]!),
+      message: `${name} depends on a type that TypeScript infers here from a read by index, which can be undefined with noUncheckedIndexedAccess. Declare the type`,
+    });
+    // The code still does what it says. Only a proof that starts from the type is wrong.
+    if (wrong.some(ts.isTypeQueryNode) || (ts.isClassDeclaration(statement) && hasContractTag(statement)))
+      add(statement, distrust, distrust);
+    const { types: declared, reach } = partsOf(statement);
+    for (const part of [declared, reach]) mark(part, distrust, distrust);
+  }
   const names = new Set([...overloads].map((d) => (d as ts.MethodSignature).name.getText()));
   for (const source of overloads.size ? files : [])
     for (const statement of [...source.statements, source.endOfFileToken])
@@ -471,7 +516,9 @@ export function untrustedStatements(program: ts.Program, overloads: ReadonlySet<
           const edge = (from: Part, to: Part) => users.set(from, (users.get(from) ?? new Set()).add(to));
           edge(reach, own.reach);
           edge(follows ? reach : onlyType ? types : statement, user);
-          if (inTypes) edge(onlyType ? types : statement, own.types);
+          if (!inTypes) return;
+          edge(types, own.types);
+          if (!onlyType) edge(statement, own.types);
         };
         // The type comes from a statement of this file that can have an error, or call code that has one.
         if (narrowed(node, user, checker))
