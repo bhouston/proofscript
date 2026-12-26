@@ -137,7 +137,7 @@ test.each([
   ['(xs: readonly Shape[]): number { return xs.length; }', whole],
   ['(p: { s: Shape }): bigint { return 0n; }', whole],
   ["(): Shape { return { kind: 'none' }; }", whole],
-  ["(c: Clash): bigint { return c.kind === 'a' ? c.v : 0n; }", same],
+  ["(c: { kind: 'a'; v: uint8 } | { kind: 'b'; v: string }): number { return c.kind === 'a' ? c.v : 0; }", same],
   ["(s: { kind: 'a'; v: { x: bigint } } | { kind: 'b' }): bigint { return s.kind === 'a' ? s.v.x : 0n; }", same],
   ['(c: Coded): number { return c.code === 2 ? c.list.length : 0; }', 'Record fields must be'],
   ["(s: Shape): bigint { return 'side' in s ? s.side : 0n; }", 'The operator in is supported only for a lookup table'],

@@ -1,5 +1,5 @@
 import { checkArrayReads } from './array-reads.js';
-import { numericRefinement } from './numeric-refinement.js';
+import { numericRefinement, predicate } from './numeric-refinement.js';
 import { boundNames, lostType, numericAnnotationName } from './jsdoc-numeric.js';
 import {
   elementShape,
@@ -30,7 +30,16 @@ import {
   mayDerive,
   overrides,
 } from './patches.js';
-import { common, opaque, parameterName as typeParameterName, scalar, numeric, untested, type Typed } from './scalar.js';
+import {
+  either,
+  opaque,
+  textOnly,
+  parameterName as typeParameterName,
+  scalar,
+  numeric,
+  untested,
+  type Typed,
+} from './scalar.js';
 import type { Scope } from './loop-inference.js';
 import {
   assertion,
@@ -104,6 +113,7 @@ import {
   checkClaims,
   knownSort,
   nilOf,
+  scalarUnion,
   numericDefaults,
   parameterSort,
   scalarAlias,
@@ -210,6 +220,14 @@ function narrowTo(value: Typed, sort: Sort, message?: string): Typed {
   };
 }
 
+/** A value of type unknown, which the engine has to prove to be one of a type such as `number|string`. */
+function oneOf(lowering: Lowering, value: Expr, type: string, message: string): Typed {
+  const { loc } = value;
+  const body: Expr = { kind: 'var', name: lowering.freshCallbackBinding(), loc };
+  const check = { expr: predicate(type, body, 'unknown')!, message };
+  return { sort: 'unknown', expr: { kind: 'binding', name: body.name, value, check, body, loc } };
+}
+
 /** The value of a name, a field or an element where TypeScript has excluded null or undefined. */
 function narrowed(lowering: Lowering, node: ts.Expression, value: Typed, message?: string): Typed {
   if (value.sort === 'unknown') return known(lowering, node, value);
@@ -270,7 +288,7 @@ function takesUndefined(lowering: Lowering, node: ts.Expression): boolean {
 /** `left ?? right` for a left operand that can be null or undefined. */
 function coalesce(node: ts.BinaryExpression, left: Typed, right: Typed): Typed {
   const { base, ...nil } = sortParts(left.sort);
-  const sort = base ? common(base, right.sort, node, fail) : right.sort;
+  const sort = base ? either(base, right.sort, node, fail) : right.sort;
   const from = convert(left, nullable(sortParts(sort).base, nil), node.left);
   const expr: Expr = {
     kind: 'binary',
@@ -358,7 +376,10 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
     if (isUndefined(lowering, node, scope)) return nothing(undefined, loc);
     if (ts.isNonNullExpression(node)) {
       const value = lowering.expression(node.expression, scope, mode);
-      if (value.sort === 'unknown') fail(node, untested('!'));
+      if (value.sort === 'unknown') {
+        const kinds = scalarUnion(checker.getTypeAtLocation(node)) ?? fail(node, untested('!'));
+        return oneOf(lowering, value.expr, kinds, `${node.expression.getText()} can be null or undefined`);
+      }
       return narrowTo(value, sortParts(value.sort).base ?? fail(node, 'Expected a value before !'));
     }
   }
@@ -627,8 +648,8 @@ function thrown(lowering: Lowering, node: ts.ThrowStatement, scope: Scope): Stmt
     const { sort, expr } = expression(lowering, part, scope, executable, {});
     // Its toString method can throw or do anything else.
     if (isGeneric(sortParts(sort).base)) fail(part, opaque('Conversion to string', sort));
-    if (sort === 'unknown') fail(part, untested('Conversion to string'));
-    return [expr];
+    if (sort !== 'unknown') return [expr];
+    return [oneOf(lowering, expr, 'string|number|bigint|boolean|null|undefined', textOnly).expr];
   };
   return { loc: location(node), kind: 'throw', values: message ? parts(message) : [] };
 }
@@ -1393,13 +1414,18 @@ export function lower(
               (annotated === 'float64' || annotated === 'float32') &&
               numericAnnotationName(type, checker) !== 'NormalizedFloat';
             const sort = integer ? 'number' : annotated;
-            if (sort === 'unknown' && (param.initializer || external))
+            // The requirement of a union without undefined makes each call pass a value.
+            const union = scalarUnion(given);
+            const passed = !!union && !!type && !omitted && !nilOf(checker.getTypeFromTypeNode(type)).undefined;
+            if (sort === 'unknown' && (param.initializer || external) && !passed) {
+              const what = union ? 'A union of scalar types with undefined' : 'A parameter of type unknown or any';
               fail(
                 param,
                 external
-                  ? 'A parameter of type unknown or any is unsupported in a function of a package'
-                  : 'A parameter of type unknown or any cannot have a default. Write x ?? value or compare it with undefined in the body',
+                  ? what + ' is unsupported in a function of a package'
+                  : what + ' cannot have a default. Write x ?? value or compare it with undefined in the body',
               );
+            }
             // A call would have to replace each undefined that the type parameter stands for.
             if (param.initializer && !isArray(sort) && !isCollection(sort) && isGeneric(sortParts(sort).base))
               fail(param, 'A parameter whose type is a type parameter cannot have a default');

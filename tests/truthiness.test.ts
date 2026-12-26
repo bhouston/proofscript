@@ -293,17 +293,9 @@ test('an array guard in a class method', async () => {
   ]);
 });
 
-const operands = '|| gives one of its operands, which are';
 test.each([
-  ['s: string, n: number', 'return (s || n) === n;', `${operands} string and float64 here`],
-  [
-    's: string, b: boolean',
-    'return (b && s) === s;',
-    '&& gives one of its operands, which are boolean and string here',
-  ],
   ['x: { readonly a: int }', 'return !x;', 'Pass a record directly'],
   ['x: { readonly a: int }', 'return x == null;', 'Pass a record directly'],
-  ['x: any', 'return Array.isArray(x) && x ? true : false;', 'A condition is unsupported on a value of type unknown'],
   ['x?: readonly int[]', 'return x == null;', 'parameter can be optional'],
   ['x: readonly int[] | null', 'return x == null;', 'beside null, found an array'],
   ['x: readonly int[]', 'return x.slice(1) == null;', 'Bind a slice result'],

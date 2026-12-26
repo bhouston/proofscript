@@ -4,7 +4,7 @@ import { nullable, type Expr, type Sort, type StringMethod } from './ir.js';
 import type { Scope } from './loop-inference.js';
 import type { Lowering, Mode } from './lowering.js';
 import { parseRegex } from './regex.js';
-import { toText, type Typed } from './scalar.js';
+import { toText, untested, type Typed } from './scalar.js';
 import { fail, location } from './unsupported.js';
 
 // Supported String.prototype methods and the sorts of their arguments. The
@@ -150,7 +150,9 @@ export function text(lowering: Lowering, node: ts.Expression, scope: Scope, mode
     if (!builtInText(call, checker))
       fail(node, 'Only toString() of a number, bigint, boolean or string is supported, without a radix');
     const { expression: receiver } = access;
-    return { sort: 'string', expr: toText(lowering.expression(receiver, scope, mode), receiver, fail) };
+    const value = lowering.expression(receiver, scope, mode);
+    if (value.sort === 'unknown') fail(node, untested('toString()'));
+    return { sort: 'string', expr: toText(value, receiver, fail) };
   }
   if (!stringType(checker.getTypeAtLocation(access.expression))) {
     // Report the unsupported method in `s.split(',')[0]`, not the outer access.

@@ -139,6 +139,8 @@ export interface Param {
   refinement?: string;
   /** The value means something, and has the refinement, only then. */
   when?: When;
+  /** The refinements of a field that has another type in some members of a tagged union. */
+  cases?: { refinement: string; when: When }[];
   range?: Range;
   name: string;
   sort: Sort | ArraySort | CollectionSort;
@@ -473,6 +475,7 @@ export type Shape = {
   optional?: true;
   tag?: true;
   when?: When;
+  cases?: { refinement: string; when: When }[];
 }[];
 /** The identifier of a function whose name also gives its file, as in `clamp (volume.ts)`. */
 export const declaredName = (name: string) => name.split(' ')[0]!;

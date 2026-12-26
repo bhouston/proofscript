@@ -5,6 +5,8 @@ import {
   generic,
   isAny,
   literalValues,
+  nilOf,
+  scalarUnion,
   primitive,
   refuseFalsy,
   reliedOn,
@@ -375,12 +377,14 @@ export class Lowering {
   // Assume the numeric type of each input.
   refine(inputs: Param[]) {
     for (const input of inputs) {
-      if (!input.refinement || input.range) continue;
-      const { refinement: type, name, sort, when } = input;
-      const requirement = isArray(sort)
-        ? numericRefinement(type.slice(0, -2), name, this.fn.loc, true, elementSort(sort))
-        : numericRefinement(type, name, this.fn.loc, false, sort as Sort);
-      if (requirement) this.fn.requires.push(when ? ifPresent(when, requirement) : requirement);
+      if (input.range) continue;
+      const { refinement, name, sort, when: own } = input;
+      for (const { refinement: type, when } of input.cases ?? (refinement ? [{ refinement, when: own }] : [])) {
+        const requirement = isArray(sort)
+          ? numericRefinement(type.slice(0, -2), name, this.fn.loc, true, elementSort(sort))
+          : numericRefinement(type, name, this.fn.loc, false, sort as Sort);
+        if (requirement) this.fn.requires.push(when ? ifPresent(when, requirement) : requirement);
+      }
     }
   }
 
@@ -418,14 +422,20 @@ export class Lowering {
     return name ? this.signatures.get(name) : undefined;
   }
 
-  /** The values that a type, or the type of the elements, lists. A specification is defined for each value of the sort. */
+  /** The values that a type, or the type of the elements, lists, or the kinds of a union of scalars. A specification is defined for each value of the sort. */
   listed(type: ts.TypeNode | undefined, array: boolean) {
     if (!type || this.fn.spec) return;
     const given = this.checker.getTypeFromTypeNode(type);
     const value = array ? this.checker.getIndexTypeOfType(given, ts.IndexKind.Number) : given;
     // A type parameter such as T extends 0 | 1 has at most the values of its constraint.
     const known = value && (this.checker.getBaseConstraintOfType(value) ?? value);
-    return known && literalValues(this.checker.getNonNullableType(known));
+    if (!known) return;
+    // The annotation of an optional parameter leaves undefined out.
+    const parameter = this.declaration.parameters.find((p) => (p.type ?? ts.getJSDocType(p)) === type);
+    const omitted = !!parameter && !parameter.initializer && this.checker.isOptionalParameter(parameter);
+    const nil = nilOf(known);
+    const kinds = scalarUnion(known, { ...nil, undefined: nil.undefined || omitted });
+    return kinds ?? literalValues(this.checker.getNonNullableType(known));
   }
 
   /** Whether a value is an argument or the result of a checked function whose type lists the values it can have. */

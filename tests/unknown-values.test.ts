@@ -242,7 +242,7 @@ export function f(x: unknown): boolean
 });
 
 const untested = (op: string) =>
-  `${op} is unsupported on a value of type unknown or any. Test its type first, as in typeof x === 'number'`;
+  `${op} is unsupported on a value of type unknown or any, or of a union such as string | number. Test its type first, as in typeof x === 'number'`;
 const again = 'A local that keeps typeof cannot be assigned again';
 test.each([
   ["let type = typeof x; type = 'number'; return type === 'number';", again],
@@ -303,22 +303,20 @@ test.each([
 });
 
 const expected = (sort: string) =>
-  `Expected ${sort}, got a value of any type. Test its type first, as in typeof x === 'number'`;
+  `Expected ${sort}, got a value that can have another type. Test its type first, as in typeof x === 'number'`;
+const textOnly = 'Conversion to string requires a string, number, bigint, boolean, null or undefined';
 const typeofOnly = 'typeof is supported only in a comparison with one of its results';
 test.each([
   ['number', 'return x + 1;', untested('+')],
   ['number', 'return 1 - x;', untested('-')],
   ['number', 'return +x;', untested('+')],
-  ['boolean', 'return !x;', untested('A condition')],
   ['boolean', 'return x < 1;', untested('<')],
   ['boolean', 'return x == 1;', untested('==')],
   ['boolean', 'return x == y;', untested('==')],
-  ['string', 'return `${x}`;', untested('Conversion to string')],
-  ['string', "return 'a' + x;", untested('+')],
+  ['string', 'return `${x}`;', textOnly],
+  ['string', "return 'a' + x;", textOnly],
   ['string', 'return x.toString();', 'Only toString() of a number, bigint, boolean or string is supported'],
-  ['number', 'return x ? 1 : 0;', untested('A condition')],
-  ['number', 'return x && 1;', untested('&&')],
-  ['number', 'if (x) return 1; return 0;', untested('A condition')],
+  ['number', 'return x && 1;', expected('float64')],
   ['number', 'return x.length;', untested('A property or method')],
   ['number', 'return x[0];', untested('A property or method')],
   ['number', 'return x();', 'Only direct calls to verified functions are supported'],
@@ -361,7 +359,6 @@ test.each([
   ['x: unknown = 1', 'x === 1', 'A parameter of type unknown or any cannot have a default. Write x ?? value'],
   ['x: Date', 'x instanceof Date', 'Whole library objects cannot be used as values'],
   ['x: object', 'x === null', 'Expected bigint, number, boolean or string'],
-  ['x: string | number', "typeof x === 'string'", 'Expected bigint, number, boolean or string'],
 ])('rejects a parameter %s', async (parameter, body, message) => {
   const { verified, messages } = await check(`export function f(${parameter}): boolean { return ${body}; }`);
   expect(verified).toEqual([]);

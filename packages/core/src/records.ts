@@ -8,11 +8,13 @@ import {
   nilOf,
   primitive,
   refuseObjects,
+  refuseRestricted,
   scalarAnnotation,
+  scalarUnion,
   type Policy,
 } from './declared-sorts.js';
 import { isNullable, nullable, sortParts } from './ir.js';
-import type { Expr, Field, Location, Nullable, Param, Shape, Sort } from './ir.js';
+import type { Expr, Field, Location, Nullable, Param, Shape, Sort, When } from './ir.js';
 import { numericAnnotationName } from './jsdoc-numeric.js';
 import { platformFile } from './library.js';
 import { dateHint, fail as unsupported, location, Unsupported } from './unsupported.js';
@@ -140,6 +142,7 @@ function missing(sort: Nullable, loc: Location): Expr {
 /** A value for a field that nothing can read. Zero lies in every refined numeric type. */
 export function padding(sort: Sort, loc: Location): Expr {
   if (isNullable(sort)) return missing(sort, loc);
+  if (sort === 'unknown') return { kind: 'convert', target: sort, operand: padding('boolean', loc), loc };
   const value = sort === 'bigint' ? 0n : sort === 'boolean' ? false : sort === 'string' ? '' : 0;
   return { kind: 'literal', loc, value, floating: sort === 'float64' || sort === 'float32' };
 }
@@ -346,6 +349,11 @@ function recordField(
     unsupported(prop, 'A nested record cannot be optional, null or undefined. Only a field with a scalar can');
   if (nested) return { name, sort: nested };
   const type = checker.getNonNullableType(checker.getTypeFromTypeNode(prop.type));
+  const union = scalarUnion(type, sortParts(admit('boolean')));
+  if (union) {
+    refuseRestricted(value, checker, policy);
+    return { name, sort: 'unknown', refinement: union, ...mark };
+  }
   refuseObjects(type, prop.type);
   let base: Sort;
   try {
@@ -530,6 +538,8 @@ export function patternInputs(
   });
 }
 
+export const mixedElement =
+  'A field with different scalar types, such as string | number, is unsupported in an array of objects';
 /** The object type of the elements of an array parameter. The function only reads them, like a record. */
 export function elementShape(
   type: ts.TypeNode | undefined,
@@ -541,7 +551,18 @@ export function elementShape(
   let element = array && arrayElement(array, checker);
   while (element && ts.isParenthesizedTypeNode(element)) element = element.type;
   const shape = recordShape(element, checker, policy);
-  if (shape || !element) return shape;
+  if (!element) return;
+  if (shape) {
+    // An array has no input for the elements of such a field. See `recordPath`.
+    const known = (fields: Shape): Shape =>
+      fields.flatMap((field) => {
+        if (typeof field.sort === 'string') return field.sort === 'unknown' ? [] : [field];
+        const sort = known(field.sort);
+        return sort.length ? [{ ...field, sort }] : [];
+      });
+    const left = known(shape);
+    return left.length ? left : unsupported(element, mixedElement);
+  }
   const given = checker.getTypeFromTypeNode(element);
   const isObject = (t: ts.Type): boolean =>
     t.isUnionOrIntersection()
@@ -560,14 +581,16 @@ export function elementShape(
 }
 
 export function leaves(prefix: string, shape: Shape): (Param & { sort: Sort })[] {
-  return shape.flatMap(({ name, sort, refinement, when }) =>
+  const at = (when: When): When => ({ ...when, tag: prefix + '.' + when.tag });
+  return shape.flatMap(({ name, sort, refinement, when, cases }) =>
     typeof sort === 'string'
       ? [
           {
             name: prefix + '.' + name,
             sort,
             ...(refinement && { refinement }),
-            ...(when && { when: { ...when, tag: prefix + '.' + when.tag } }),
+            ...(when && { when: at(when) }),
+            ...(cases && { cases: cases.map((one) => ({ ...one, when: at(one.when) })) }),
           },
         ]
       : leaves(prefix + '.' + name, sort),

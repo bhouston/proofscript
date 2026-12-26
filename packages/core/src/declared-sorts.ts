@@ -5,6 +5,7 @@ import type { ArraySort, CollectionSort, Nullable, Param, Scalar, Sort } from '.
 import { generatedType, knownNumericType, numericAnnotationName } from './jsdoc-numeric.js';
 import { resolveSymbol, type CheckedFunction } from './module-scope.js';
 import { numericSort } from './numeric-refinement.js';
+import { refinement } from './syntax.js';
 import { dateHint, fail } from './unsupported.js';
 
 const written = (node: ts.Node) =>
@@ -113,6 +114,38 @@ export function refuseObjects(type: ts.Type, node: ts.Node) {
     );
 }
 
+const scalarKinds = ['number', 'string', 'bigint', 'boolean'];
+/**
+ * The kinds and values of a union of different scalar types as a refinement, as in `number|"auto"|null`. A value of it
+ * has the sort 'unknown'. There is none for a type with one kind of scalar or with anything else than scalars.
+ */
+export function scalarUnion(type: ts.Type, nil = nilOf(type)): string | undefined {
+  const { Null, Undefined, Void, BigIntLike, NumberLike, BooleanLike, StringLike } = ts.TypeFlags;
+  const { Number, String, BigInt } = ts.TypeFlags;
+  const found = new Set<string>();
+  const kinds = new Set<number>();
+  for (const t of type.isUnion() ? type.types : [type]) {
+    if (t.flags & (Null | Undefined | Void)) continue;
+    const kind = [NumberLike, StringLike, BigIntLike, BooleanLike].find((flags) => t.flags & flags);
+    const whole = [Number, String, BigInt].findIndex((flag) => t.flags & flag);
+    const text = whole < 0 ? literalText(t) : scalarKinds[whole];
+    if (!kind || !text) return;
+    kinds.add(kind);
+    found.add(text);
+  }
+  if (kinds.size < 2) return;
+  if (found.has('true') && found.has('false')) for (const value of ['true', 'false']) found.delete(value);
+  // TypeScript has no type for all booleans, only the union of both values.
+  if (kinds.has(BooleanLike) && !found.has('true') && !found.has('false')) found.add('boolean');
+  const values = [...found].filter((text) => !scalarKinds.includes(text)).toSorted();
+  return [
+    ...scalarKinds.filter((kind) => found.has(kind)),
+    ...values,
+    ...(nil.null ? ['null'] : []),
+    ...(nil.undefined ? ['undefined'] : []),
+  ].join('|');
+}
+
 /** The sort of a scalar type. `nil` names the null or undefined beside it, which the caller has removed. */
 export function primitive(type: ts.Type, node: ts.Node, nil?: string): Sort {
   refuseEnum(type, node);
@@ -131,6 +164,10 @@ export function primitive(type: ts.Type, node: ts.Node, nil?: string): Sort {
       );
     const sorts = new Set(type.types.map((t) => primitive(t, node, nil)));
     if (sorts.size === 1) return [...sorts][0]!;
+    fail(
+      written(node),
+      'A union of different scalar types, such as string | number, is unsupported here. Only the parameters, results and locals of top-level functions and the fields of record parameters can have one',
+    );
   }
   if (type.flags & ts.TypeFlags.BigIntLike) return 'bigint';
   if (type.flags & ts.TypeFlags.NumberLike) return 'number';
@@ -156,8 +193,9 @@ export function primitive(type: ts.Type, node: ts.Node, nil?: string): Sort {
 /** Whether a declaration is an alias of a scalar type, such as `type Kind = 'a' | 'b'`. It runs no code. */
 export function scalarAlias(node: ts.Node, checker: ts.TypeChecker): boolean {
   if (!ts.isTypeAliasDeclaration(node)) return false;
+  const type = checker.getTypeAtLocation(node);
   try {
-    return !!primitive(checker.getNonNullableType(checker.getTypeAtLocation(node)), node);
+    return !!scalarUnion(type) || !!primitive(checker.getNonNullableType(type), node);
   } catch {
     return false;
   }
@@ -174,21 +212,24 @@ export function plain(type: ts.Type, opaque = false) {
   return booleans.length !== 1 && types.every((t) => t.flags & allowed || booleans.includes(t));
 }
 
+/** The one value of a literal type as JavaScript writes it. */
+function literalText(t: ts.Type): string | undefined {
+  if (t.flags & ts.TypeFlags.EnumLiteral) return;
+  if (t.flags & ts.TypeFlags.BooleanLiteral) return (t as { intrinsicName?: string }).intrinsicName;
+  if (t.isStringLiteral()) return JSON.stringify(t.value);
+  if (t.isNumberLiteral()) return Number.isFinite(t.value) ? String(t.value) : undefined;
+  if (!(t.flags & ts.TypeFlags.BigIntLiteral)) return;
+  const { negative, base10Value } = (t as ts.BigIntLiteralType).value;
+  return `${negative ? '-' : ''}${base10Value}n`;
+}
+
 /**
  * A type that lists its values, such as 'a' | 'b' or 0 | 1, as a refinement: the values as JavaScript writes them, as in
  * `"a"|"b"`. The caller has removed null and undefined. There is none for a type that admits other values.
  */
 export function literalValues(type: ts.Type): string | undefined {
   if (plain(type)) return;
-  const values = (type.isUnion() ? type.types : [type]).map((t) => {
-    if (t.flags & ts.TypeFlags.EnumLiteral) return;
-    if (t.flags & ts.TypeFlags.BooleanLiteral) return (t as { intrinsicName?: string }).intrinsicName;
-    if (t.isStringLiteral()) return JSON.stringify(t.value);
-    if (t.isNumberLiteral()) return Number.isFinite(t.value) ? String(t.value) : undefined;
-    if (!(t.flags & ts.TypeFlags.BigIntLiteral)) return;
-    const { negative, base10Value } = (t as ts.BigIntLiteralType).value;
-    return `${negative ? '-' : ''}${base10Value}n`;
-  });
+  const values = (type.isUnion() ? type.types : [type]).map(literalText);
   if (values.every((value) => value !== undefined)) return [...new Set(values)].toSorted().join('|');
 }
 
@@ -429,6 +470,22 @@ function parameterizedSort(
   return nullable(`<${name}>`, nil);
 }
 
+/** Reject a name such as uint8 or a refinement in a union of scalar types, which has only the kinds and values. */
+export function refuseRestricted(annotation: ts.TypeNode | undefined, checker: ts.TypeChecker, policy: Policy) {
+  declared('number', annotation, checker, policy);
+  const visit = (node: ts.Node): void => {
+    if (ts.isTypeReferenceNode(node))
+      for (const alias of resolveSymbol(node.typeName, checker)?.declarations ?? [])
+        if (ts.isTypeAliasDeclaration(alias)) {
+          if (refinement(alias.getSourceFile(), alias.name.text))
+            fail(node, 'Use a refinement directly on a parameter, return or local');
+          visit(alias.type);
+        }
+    ts.forEachChild(node, visit);
+  };
+  if (annotation) visit(annotation);
+}
+
 /** The sort of a scalar type or a type parameter that can also admit null or undefined. */
 export function scalarSort(
   type: ts.Type,
@@ -440,6 +497,10 @@ export function scalarSort(
   if (anything(type)) return 'unknown';
   const parameterized = parameterizedSort(type, node, annotation, checker, policy);
   if (parameterized) return parameterized;
+  if (scalarUnion(type)) {
+    refuseRestricted(annotation, checker, policy);
+    return 'unknown';
+  }
   const value = checker.getNonNullableType(type);
   if (value === type) return declared(primitive(type, node), annotation, checker, policy);
   const nil = nilOf(type);

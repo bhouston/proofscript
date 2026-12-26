@@ -120,6 +120,7 @@ Other code in the file follows the rules of the mode. Imports such as `import Re
 | Changing an object parameter | Unsupported | `Object parameter p.x is changed here, but a checked function can only read it`. [Class methods](classes.md) can change fields.                                                                                                                                                                                                                                                                                                                                                  |
 | Unions of object types       | Partial     | [Parameters with a tag](rts.md#pass-a-tagged-union) such as `kind`, of functions. Results, elements of arrays and fields with such a type are rejected.                                                                                                                                                                                                                                                                                                                          |
 | Literal unions               | Partial     | [Parameters and results](#literal-types) of functions, fields of record parameters and elements of array parameters have one of the listed values.                                                                                                                                                                                                                                                                                                                               |
+| `string \| number`           | Partial     | [Parameters, results, locals and record fields](#unions-of-scalar-types) of functions, also with literals, `null` and `undefined`. Arrays, `Map`, `Set` and class members cannot have one.                                                                                                                                                                                                                                                                                       |
 | Generic functions            | Partial     | A function can pass on, return and compare values of a type parameter `T`. [The rules](#type-parameters) say what else it can do.                                                                                                                                                                                                                                                                                                                                                |
 | `unknown` and `any`          | Partial     | [Parameters, results and locals](#values-of-any-type) of functions. Test the value first, as in `typeof x === 'number'`.                                                                                                                                                                                                                                                                                                                                                         |
 | `as` casts                   | Partial     | On a value of type `unknown` or `any`, as in `x as number`. The checker must prove it. On a literal, `as const`.                                                                                                                                                                                                                                                                                                                                                                 |
@@ -202,13 +203,50 @@ export function toCount(value: any): number {
 - Compare with `===`, `!==`, `Object.is`, `== null` or `??`. `Number.isNaN`, `isInteger`, `isFinite` and `isSafeInteger` are `false` for a value that is not a number.
 - `Array.isArray(x)` and `x instanceof Date` work for the classes that the platform declares. The proof knows only that the value is then an object or, for `instanceof`, a function, and that the same question gets the same answer. It does not know that a `Date` is not a `Map`. `instanceof` with a class of your own is unsupported.
 - After a test, the value has the type that TypeScript gives it. The check proves this where the value is used, and reports `x can be something other than number` otherwise. So a caller can rely on a type predicate such as `isNumber` only through its contract, as above. `x as number` and `/** @type {number} */ (x)` are checked in the same way.
-- Every other use needs a test first. Arithmetic, conditions, templates, `==` with other values, properties and calls report `... is unsupported on a value of type unknown or any`. This includes `if (x)`, `!x` and `+x`. Passing the value as a `number` reports `Expected float64, got a value of any type`.
+- `if (x)`, `!x`, `Boolean(x)`, `x && y` and `x || y` work without a test. An object, a function and a symbol are true. The text of a value, as in `` `${x}` ``, `String(x)` and `'a' + x`, is an obligation: the value must be a scalar, `null` or `undefined`, and a number must be a [safe integer](strings.md#convert-integers-to-strings).
+- Every other use needs a test first. Arithmetic, `==` with other values, properties and calls report `... is unsupported on a value of type unknown or any`. This includes `+x`. Passing the value as a `number` reports `Expected float64, got a value that can have another type`.
 - TypeScript accepts a value of type `any` for every other type, such as the parameter `x: 0 | 1` of a package function. RattleScript does not, also where it knows that the value is a number, as with an `any` result of a callback. A cast to a type such as `0 | 1` or `'up' | 'down'` needs a value that TypeScript already knows to be one of them. Declare the value as `unknown` and test it, as in `if (x === 0 || x === 1)`.
 - A wrong type predicate can make TypeScript conclude that a value is impossible and give it the type `never`. Such a value is accepted in calculations, conditions and the message of a `throw`, and where only a type such as `number`, `string` or `boolean` is wanted. Elsewhere it is an error. After a test of every case, end with a `throw`.
 - Fields of an object with an unknown type, and objects of a type such as `Date` as a result, are unsupported. So are `unknown` and `any` in records, arrays, `Map`, `Set` and class members, as an argument for a type parameter, in functions of packages, and with a default value. Use a scalar type there, such as `number | null`.
 - The claim of a predicate about an object, such as `x is Date`, is not checked, and no proof uses it.
 
 The proof assumes that no code changes prototypes or `Symbol.hasInstance` of the platform classes, and it leaves out two rare values: `document.all`, whose `typeof` is `'undefined'`, and a revoked `Proxy`, for which `Array.isArray` and `instanceof` throw.
+
+### Unions of scalar types
+
+A parameter, result, local or record field can have one of several scalar types, as in `string | number`. Literals, `null` and `undefined` can be part of the union:
+
+```ts
+type Gap = 'auto' | number;
+interface Props {
+  readonly gap?: string | number;
+  readonly size: number;
+}
+
+/** @ensures typeof props.gap === 'number' || Object.is(result, props.size) */
+export function gapOf(props: Props): number {
+  return typeof props.gap === 'number' ? props.gap : props.size;
+}
+
+/** @ensures gap !== 'auto' || result === 0 */
+export function pixels(gap: Gap): number {
+  return gap === 'auto' ? 0 : gap;
+}
+
+/** @ensures typeof value !== 'string' || result === value + 'px' */
+export function css(value: string | bigint): string {
+  return `${value}px`;
+}
+```
+
+- The type is a precondition, like a [literal type](#literal-types): the body relies on it, and a caller proves that the argument has one of the listed types or values. A result, a declared local, each assignment to one and an argument for a record field are proved too.
+- The value can be used like one [of any type](#values-of-any-type). `typeof`, `===`, `??`, conditions and text need no test. For arithmetic, `<`, properties and methods, test the type first. `x!` proves that `x` is neither `null` nor `undefined`.
+- `c ? 'auto' : 1`, `s || n` and `x ?? 'none'` can have operands of different types. The result is such a union.
+- `result === x` is false for `NaN`. Write `Object.is(result, x)` to say that a function returns the same value.
+- A default value works if the union has no `undefined`, as in `gap: string | number = 4`. The parameters of package functions cannot be `undefined` either.
+- A `spec` function is defined for every value, so test each type that it uses, as in `typeof x === 'number' && x > 0`.
+- Unsupported members are objects, `Date`, `symbol`, enums, template literal types, type parameters, [refinements](rts.md#give-a-scalar-type-an-invariant) and names such as `int` and `uint8`. The elements of arrays, the keys and values of a `Map` or `Set`, class members and the fields of a record result cannot have such a union. A field with one cannot be read in an array of records.
+- With [`--checked-exports`](jsdoc.md#check-calls-at-run-time), an exported function tests the type of the value.
 
 ### Type parameters
 
@@ -389,7 +427,7 @@ export function limit(n: number): number {
 }
 ```
 
-- `a && b` and `a || b` give one of the operands, as in JavaScript. The operands need one type, beside which either can be `null` or `undefined`. In a condition they can have different types: `if (s && n)` checks with a string and a number, but `const x = s && n` is rejected.
+- `a && b` and `a || b` give one of the operands, as in JavaScript. With operands of different types, such as a string and a number, the value is a [union](#unions-of-scalar-types) of both.
 - The right operand and its checks count only where it runs. `n && 10n / n` never divides by zero.
 - TypeScript gives `n && 1` with `n: number` the type `0 | 1`, although it is `NaN` for `NaN`. RattleScript accepts it in calculations and where only a `number` is wanted, as in `const y: number = n && 1`, and as an argument or a result of type [`0 | 1`](#literal-types), where the proof has to exclude `NaN`. It is an error where nothing proves the type `0 | 1`, as in a field of an object that you pass or in an assignment. The same goes for a left operand of a [type parameter](#type-parameters) or of a type such as `Uppercase<string>`, which TypeScript never takes for a false value. With `n: int` there is no `NaN`, so `n && 1` is `0` or `1`.
 - A contract clause is a boolean. Write `@requires !!s`, not `@requires s`.

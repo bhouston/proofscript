@@ -104,8 +104,8 @@ test.each([
   ['(n: number): number', 'if (isText(n)) return 0; return bit(n);', call('bit')],
   ['(n: number): 0 | 1', 'return n && 1;', 'Return type invariant failed: 0|1'],
   ['(n: number): 0 | 1 | null', 'return n > 5 ? null : n && 1;', 'Return type invariant failed: 0|1'],
-  ['(n: any): Dir', 'return n;', 'got a value of any type'],
-  ['(n: any): number', 'return step(n);', 'got a value of any type'],
+  ['(n: any): Dir', 'return n;', 'got a value that can have another type'],
+  ['(n: any): number', 'return step(n);', 'got a value that can have another type'],
   ['(s: string): Dir', 'return s as Dir;', 'cannot prove that the value has this type'],
   // The solver knows nothing about the values of a map.
   ['(m: ReadonlyMap<string, 0 | 1>): number', "return bit(m.get('a') ?? 0);", call('bit')],
