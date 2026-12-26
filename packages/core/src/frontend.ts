@@ -1602,6 +1602,14 @@ export function lower(
       if (!named) return change.name.text === cls.name?.text;
       return named === cls || (ts.isClassLike(named) && mayDerive(named, cls, checker));
     });
+  if ([...written.values()].some((writes) => 'globals' in writes && writes.globals.size))
+    for (const { fn, declaration } of signatures.values()) {
+      if (!ts.isFunctionDeclaration(declaration) || isModule(declaration.getSourceFile(), checker)) continue;
+      for (const writes of written.values()) {
+        const at = 'globals' in writes && writes.globals.get(declaration.name!.text);
+        if (at) assigned.set(fn.name, at);
+      }
+    }
   for (const { cls, user, use, members } of needed)
     attempt(() => {
       owner = '';
@@ -1656,11 +1664,13 @@ export function lower(
     attempt(() => {
       owner = fn.name;
       const assignment = assigned.get(fn.name);
-      if (assignment)
+      if (assignment) {
+        const name = ts.isFunctionDeclaration(declaration) ? declaration.name! : assignment;
         fail(
           assignment,
-          `This gives the function ${assignment.getText()} another value. Remove or rename it to check the function`,
+          `This gives the function ${name.getText()} another value. Remove or rename it to check the function`,
         );
+      }
       const use = unknown && builtinUse(declaration, checker, constants);
       if (use) fail(use, `${use.getText().split('\n')[0]} ${mayReplace(unknown!)}`);
       try {
