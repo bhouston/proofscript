@@ -1,0 +1,2515 @@
+{
+  "repository": "https://github.com/date-fns/date-fns",
+  "tag": "v4.4.0",
+  "commit": "cd53d2538cfa318404eff7ade6449b49bf34562e",
+  "tsconfig": "pkgs/core/tsconfig.json",
+  "source": "pkgs/core/src",
+  "rattlescript": "325e0dd4",
+  "functions": [
+    {
+      "file": "daysToWeeks/index.ts",
+      "name": "daysToWeeks",
+      "contract": [
+        "@numeric int",
+        "@ensures wholePart: Math.abs(result) * 7 <= Math.abs(days) && Math.abs(days) - Math.abs(result) * 7 < 7",
+        "@ensures sign: implies(days >= 0, result >= 0) && implies(days <= 0, result <= 0)"
+      ],
+      "wrong": "@ensures result * 7 <= days",
+      "changes": [
+        [
+          "Math.trunc(",
+          "Math.floor("
+        ],
+        [
+          "Math.trunc(",
+          "Math.round("
+        ],
+        [
+          "result === 0 ? 0",
+          "result === 0 ? 1"
+        ]
+      ]
+    },
+    {
+      "file": "millisecondsToHours/index.ts",
+      "name": "millisecondsToHours",
+      "contract": [
+        "@numeric int",
+        "@ensures wholePart: Math.abs(result) * 3600000 <= Math.abs(milliseconds) && Math.abs(milliseconds) - Math.abs(result) * 3600000 < 3600000",
+        "@ensures sign: implies(milliseconds >= 0, result >= 0) && implies(milliseconds <= 0, result <= 0)"
+      ],
+      "wrong": "@ensures result * 3600000 <= milliseconds",
+      "changes": [
+        [
+          "Math.trunc(",
+          "Math.floor("
+        ],
+        [
+          "Math.trunc(",
+          "Math.round("
+        ],
+        [
+          "milliseconds /",
+          "(milliseconds + 1) /"
+        ]
+      ]
+    },
+    {
+      "file": "millisecondsToMinutes/index.ts",
+      "name": "millisecondsToMinutes",
+      "contract": [
+        "@numeric int",
+        "@ensures wholePart: Math.abs(result) * 60000 <= Math.abs(milliseconds) && Math.abs(milliseconds) - Math.abs(result) * 60000 < 60000",
+        "@ensures sign: implies(milliseconds >= 0, result >= 0) && implies(milliseconds <= 0, result <= 0)"
+      ],
+      "wrong": "@ensures result * 60000 <= milliseconds",
+      "changes": [
+        [
+          "Math.trunc(",
+          "Math.floor("
+        ],
+        [
+          "Math.trunc(",
+          "Math.round("
+        ],
+        [
+          "milliseconds /",
+          "(milliseconds + 1) /"
+        ]
+      ]
+    },
+    {
+      "file": "millisecondsToSeconds/index.ts",
+      "name": "millisecondsToSeconds",
+      "contract": [
+        "@numeric int",
+        "@ensures wholePart: Math.abs(result) * 1000 <= Math.abs(milliseconds) && Math.abs(milliseconds) - Math.abs(result) * 1000 < 1000",
+        "@ensures sign: implies(milliseconds >= 0, result >= 0) && implies(milliseconds <= 0, result <= 0)"
+      ],
+      "wrong": "@ensures result * 1000 <= milliseconds",
+      "changes": [
+        [
+          "Math.trunc(",
+          "Math.floor("
+        ],
+        [
+          "Math.trunc(",
+          "Math.round("
+        ],
+        [
+          "milliseconds /",
+          "(milliseconds + 1) /"
+        ]
+      ]
+    },
+    {
+      "file": "minutesToHours/index.ts",
+      "name": "minutesToHours",
+      "contract": [
+        "@numeric int",
+        "@ensures wholePart: Math.abs(result) * 60 <= Math.abs(minutes) && Math.abs(minutes) - Math.abs(result) * 60 < 60",
+        "@ensures sign: implies(minutes >= 0, result >= 0) && implies(minutes <= 0, result <= 0)"
+      ],
+      "wrong": "@ensures result * 60 <= minutes",
+      "changes": [
+        [
+          "Math.trunc(",
+          "Math.floor("
+        ],
+        [
+          "Math.trunc(",
+          "Math.round("
+        ],
+        [
+          "minutes /",
+          "(minutes + 1) /"
+        ]
+      ]
+    },
+    {
+      "file": "monthsToQuarters/index.ts",
+      "name": "monthsToQuarters",
+      "contract": [
+        "@numeric int",
+        "@ensures wholePart: Math.abs(result) * 3 <= Math.abs(months) && Math.abs(months) - Math.abs(result) * 3 < 3",
+        "@ensures sign: implies(months >= 0, result >= 0) && implies(months <= 0, result <= 0)"
+      ],
+      "wrong": "@ensures result * 3 <= months",
+      "changes": [
+        [
+          "Math.trunc(",
+          "Math.floor("
+        ],
+        [
+          "Math.trunc(",
+          "Math.round("
+        ],
+        [
+          "months /",
+          "(months + 1) /"
+        ]
+      ]
+    },
+    {
+      "file": "monthsToYears/index.ts",
+      "name": "monthsToYears",
+      "contract": [
+        "@numeric int",
+        "@ensures wholePart: Math.abs(result) * 12 <= Math.abs(months) && Math.abs(months) - Math.abs(result) * 12 < 12",
+        "@ensures sign: implies(months >= 0, result >= 0) && implies(months <= 0, result <= 0)"
+      ],
+      "wrong": "@ensures result * 12 <= months",
+      "changes": [
+        [
+          "Math.trunc(",
+          "Math.floor("
+        ],
+        [
+          "Math.trunc(",
+          "Math.round("
+        ],
+        [
+          "months /",
+          "(months + 1) /"
+        ]
+      ]
+    },
+    {
+      "file": "quartersToYears/index.ts",
+      "name": "quartersToYears",
+      "contract": [
+        "@numeric int",
+        "@ensures wholePart: Math.abs(result) * 4 <= Math.abs(quarters) && Math.abs(quarters) - Math.abs(result) * 4 < 4",
+        "@ensures sign: implies(quarters >= 0, result >= 0) && implies(quarters <= 0, result <= 0)"
+      ],
+      "wrong": "@ensures result * 4 <= quarters",
+      "changes": [
+        [
+          "Math.trunc(",
+          "Math.floor("
+        ],
+        [
+          "Math.trunc(",
+          "Math.round("
+        ],
+        [
+          "quarters /",
+          "(quarters + 1) /"
+        ]
+      ]
+    },
+    {
+      "file": "secondsToHours/index.ts",
+      "name": "secondsToHours",
+      "contract": [
+        "@numeric int",
+        "@ensures wholePart: Math.abs(result) * 3600 <= Math.abs(seconds) && Math.abs(seconds) - Math.abs(result) * 3600 < 3600",
+        "@ensures sign: implies(seconds >= 0, result >= 0) && implies(seconds <= 0, result <= 0)"
+      ],
+      "wrong": "@ensures result * 3600 <= seconds",
+      "changes": [
+        [
+          "Math.trunc(",
+          "Math.floor("
+        ],
+        [
+          "Math.trunc(",
+          "Math.round("
+        ],
+        [
+          "seconds /",
+          "(seconds + 1) /"
+        ]
+      ]
+    },
+    {
+      "file": "secondsToMinutes/index.ts",
+      "name": "secondsToMinutes",
+      "contract": [
+        "@numeric int",
+        "@ensures wholePart: Math.abs(result) * 60 <= Math.abs(seconds) && Math.abs(seconds) - Math.abs(result) * 60 < 60",
+        "@ensures sign: implies(seconds >= 0, result >= 0) && implies(seconds <= 0, result <= 0)"
+      ],
+      "wrong": "@ensures result * 60 <= seconds",
+      "changes": [
+        [
+          "Math.trunc(",
+          "Math.floor("
+        ],
+        [
+          "Math.trunc(",
+          "Math.round("
+        ],
+        [
+          "seconds /",
+          "(seconds + 1) /"
+        ]
+      ]
+    },
+    {
+      "file": "hoursToMilliseconds/index.ts",
+      "name": "hoursToMilliseconds",
+      "contract": [
+        "@ensures nan: Number.isNaN(result) === Number.isNaN(hours)",
+        "@ensures whole: !Number.isFinite(result) || Number.isInteger(result)",
+        "@ensures sign: implies(hours >= 0, result >= 0) && implies(hours <= 0, result <= 0)"
+      ],
+      "wrong": "@ensures Number.isInteger(result)",
+      "changes": [
+        [
+          "Math.trunc(hours * millisecondsInHour)",
+          "hours * millisecondsInHour"
+        ],
+        [
+          "hours * ",
+          "hours + "
+        ],
+        [
+          "Math.trunc(",
+          "-Math.trunc("
+        ]
+      ]
+    },
+    {
+      "file": "hoursToMinutes/index.ts",
+      "name": "hoursToMinutes",
+      "contract": [
+        "@ensures nan: Number.isNaN(result) === Number.isNaN(hours)",
+        "@ensures whole: !Number.isFinite(result) || Number.isInteger(result)",
+        "@ensures sign: implies(hours >= 0, result >= 0) && implies(hours <= 0, result <= 0)",
+        "@ensures exact: implies(Number.isInteger(hours) && Math.abs(hours) <= 150119987579016, result === hours * 60)"
+      ],
+      "wrong": "@ensures Number.isInteger(result)",
+      "changes": [
+        [
+          "Math.trunc(hours * minutesInHour)",
+          "hours * minutesInHour"
+        ],
+        [
+          "hours * ",
+          "hours + "
+        ],
+        [
+          "hours *",
+          "(hours + 1) *"
+        ]
+      ]
+    },
+    {
+      "file": "hoursToSeconds/index.ts",
+      "name": "hoursToSeconds",
+      "contract": [
+        "@ensures nan: Number.isNaN(result) === Number.isNaN(hours)",
+        "@ensures whole: !Number.isFinite(result) || Number.isInteger(result)",
+        "@ensures sign: implies(hours >= 0, result >= 0) && implies(hours <= 0, result <= 0)",
+        "@ensures exact: implies(Number.isInteger(hours) && Math.abs(hours) <= 2501999792983, result === hours * 3600)"
+      ],
+      "wrong": "@ensures Number.isInteger(result)",
+      "changes": [
+        [
+          "Math.trunc(hours * secondsInHour)",
+          "hours * secondsInHour"
+        ],
+        [
+          "hours * ",
+          "hours + "
+        ],
+        [
+          "hours *",
+          "(hours + 1) *"
+        ]
+      ]
+    },
+    {
+      "file": "minutesToMilliseconds/index.ts",
+      "name": "minutesToMilliseconds",
+      "contract": [
+        "@ensures nan: Number.isNaN(result) === Number.isNaN(minutes)",
+        "@ensures whole: !Number.isFinite(result) || Number.isInteger(result)",
+        "@ensures sign: implies(minutes >= 0, result >= 0) && implies(minutes <= 0, result <= 0)"
+      ],
+      "wrong": "@ensures Number.isInteger(result)",
+      "changes": [
+        [
+          "Math.trunc(minutes * millisecondsInMinute)",
+          "minutes * millisecondsInMinute"
+        ],
+        [
+          "minutes * ",
+          "minutes + "
+        ],
+        [
+          "Math.trunc(",
+          "-Math.trunc("
+        ]
+      ]
+    },
+    {
+      "file": "minutesToSeconds/index.ts",
+      "name": "minutesToSeconds",
+      "contract": [
+        "@ensures nan: Number.isNaN(result) === Number.isNaN(minutes)",
+        "@ensures whole: !Number.isFinite(result) || Number.isInteger(result)",
+        "@ensures sign: implies(minutes >= 0, result >= 0) && implies(minutes <= 0, result <= 0)",
+        "@ensures exact: implies(Number.isInteger(minutes) && Math.abs(minutes) <= 150119987579016, result === minutes * 60)"
+      ],
+      "wrong": "@ensures Number.isInteger(result)",
+      "changes": [
+        [
+          "Math.trunc(minutes * secondsInMinute)",
+          "minutes * secondsInMinute"
+        ],
+        [
+          "minutes * ",
+          "minutes + "
+        ],
+        [
+          "minutes *",
+          "(minutes + 1) *"
+        ]
+      ]
+    },
+    {
+      "file": "quartersToMonths/index.ts",
+      "name": "quartersToMonths",
+      "contract": [
+        "@ensures nan: Number.isNaN(result) === Number.isNaN(quarters)",
+        "@ensures whole: !Number.isFinite(result) || Number.isInteger(result)",
+        "@ensures sign: implies(quarters >= 0, result >= 0) && implies(quarters <= 0, result <= 0)",
+        "@ensures exact: implies(Number.isInteger(quarters) && Math.abs(quarters) <= 3002399751580330, result === quarters * 3)"
+      ],
+      "wrong": "@ensures Number.isInteger(result)",
+      "changes": [
+        [
+          "Math.trunc(quarters * monthsInQuarter)",
+          "quarters * monthsInQuarter"
+        ],
+        [
+          "quarters * ",
+          "quarters + "
+        ],
+        [
+          "quarters *",
+          "(quarters + 1) *"
+        ]
+      ]
+    },
+    {
+      "file": "weeksToDays/index.ts",
+      "name": "weeksToDays",
+      "contract": [
+        "@ensures nan: Number.isNaN(result) === Number.isNaN(weeks)",
+        "@ensures whole: !Number.isFinite(result) || Number.isInteger(result)",
+        "@ensures sign: implies(weeks >= 0, result >= 0) && implies(weeks <= 0, result <= 0)",
+        "@ensures exact: implies(Number.isInteger(weeks) && Math.abs(weeks) <= 1286742750677284, result === weeks * 7)"
+      ],
+      "wrong": "@ensures Number.isInteger(result)",
+      "changes": [
+        [
+          "Math.trunc(weeks * daysInWeek)",
+          "weeks * daysInWeek"
+        ],
+        [
+          "weeks * ",
+          "weeks + "
+        ],
+        [
+          "weeks *",
+          "(weeks + 1) *"
+        ]
+      ]
+    },
+    {
+      "file": "yearsToMonths/index.ts",
+      "name": "yearsToMonths",
+      "contract": [
+        "@ensures nan: Number.isNaN(result) === Number.isNaN(years)",
+        "@ensures whole: !Number.isFinite(result) || Number.isInteger(result)",
+        "@ensures sign: implies(years >= 0, result >= 0) && implies(years <= 0, result <= 0)",
+        "@ensures exact: implies(Number.isInteger(years) && Math.abs(years) <= 750599937895082, result === years * 12)"
+      ],
+      "wrong": "@ensures Number.isInteger(result)",
+      "changes": [
+        [
+          "Math.trunc(years * monthsInYear)",
+          "years * monthsInYear"
+        ],
+        [
+          "years * ",
+          "years + "
+        ],
+        [
+          "years *",
+          "(years + 1) *"
+        ]
+      ]
+    },
+    {
+      "file": "yearsToQuarters/index.ts",
+      "name": "yearsToQuarters",
+      "contract": [
+        "@ensures nan: Number.isNaN(result) === Number.isNaN(years)",
+        "@ensures whole: !Number.isFinite(result) || Number.isInteger(result)",
+        "@ensures sign: implies(years >= 0, result >= 0) && implies(years <= 0, result <= 0)",
+        "@ensures exact: implies(Number.isInteger(years) && Math.abs(years) <= 2251799813685247, result === years * 4)"
+      ],
+      "wrong": "@ensures Number.isInteger(result)",
+      "changes": [
+        [
+          "Math.trunc(years * quartersInYear)",
+          "years * quartersInYear"
+        ],
+        [
+          "years * ",
+          "years + "
+        ],
+        [
+          "years *",
+          "(years + 1) *"
+        ]
+      ]
+    },
+    {
+      "file": "yearsToDays/index.ts",
+      "name": "yearsToDays",
+      "contract": [
+        "@ensures nan: Number.isNaN(result) === Number.isNaN(years)",
+        "@ensures whole: !Number.isFinite(result) || Number.isInteger(result)",
+        "@ensures sign: implies(years >= 0, result >= 0) && implies(years <= 0, result <= 0)"
+      ],
+      "wrong": "@ensures Number.isInteger(result)",
+      "changes": [
+        [
+          "Math.trunc(years * daysInYear)",
+          "years * daysInYear"
+        ],
+        [
+          "years * ",
+          "years + "
+        ],
+        [
+          "Math.trunc(",
+          "-Math.trunc("
+        ]
+      ]
+    },
+    {
+      "file": "secondsToMilliseconds/index.ts",
+      "name": "secondsToMilliseconds",
+      "contract": [
+        "@ensures nan: Number.isNaN(result) === Number.isNaN(seconds)",
+        "@ensures sign: implies(seconds >= 0, result >= 0) && implies(seconds <= 0, result <= 0)",
+        "@ensures notSmaller: Number.isNaN(seconds) || Math.abs(result) >= Math.abs(seconds)",
+        "@ensures exact: implies(Number.isInteger(seconds) && Math.abs(seconds) <= 9007199254740, result === seconds * 1000)"
+      ],
+      "wrong": "@ensures Number.isNaN(seconds) || seconds === 0 || Math.abs(result) > Math.abs(seconds)",
+      "changes": [
+        [
+          "seconds *",
+          "seconds +"
+        ],
+        [
+          "seconds *",
+          "Math.trunc(seconds) *"
+        ]
+      ]
+    },
+    {
+      "file": "parse/_lib/utils.ts",
+      "name": "dayPeriodEnumToHours",
+      "contract": [
+        "@ensures inDay: Number.isInteger(result) && 0 <= result && result < 24",
+        "@ensures half: implies(dayPeriod === 'am', result === 0) && implies(dayPeriod === 'pm' || dayPeriod === 'noon', result === 12)",
+        "@ensures order: implies(dayPeriod === 'morning', 0 < result && result < 12) && implies(dayPeriod === 'evening', result > 12)"
+      ],
+      "wrong": "@ensures implies(result === 0, dayPeriod === 'am' || dayPeriod === 'midnight')",
+      "changes": [
+        [
+          "return 4",
+          "return 12"
+        ],
+        [
+          "return 17",
+          "return 24"
+        ],
+        [
+          "case \"noon\":\n",
+          ""
+        ]
+      ],
+      "inputs": "['morning','evening','pm','noon','afternoon','am','midnight','night'].map(x=>[x])"
+    },
+    {
+      "file": "parse/_lib/utils.ts",
+      "name": "isLeapYearIndex",
+      "contract": [
+        "@numeric int",
+        "@ensures leap: result === (year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0))"
+      ],
+      "wrong": "@ensures result === (year % 4 === 0)",
+      "changes": [
+        [
+          "year % 400 === 0 ||",
+          ""
+        ],
+        [
+          "year % 100 !== 0",
+          "year % 200 !== 0"
+        ],
+        [
+          "&&",
+          "||"
+        ]
+      ]
+    },
+    {
+      "file": "_lib/addLeadingZeros/index.ts",
+      "name": "addLeadingZeros",
+      "contract": [
+        "@numeric int",
+        "@requires targetLength <= 100",
+        "@ensures longEnough: result.length >= targetLength",
+        "@ensures sign: implies(number < 0, result.startsWith('-'))"
+      ],
+      "wrong": "@ensures result.length === targetLength",
+      "changes": [
+        [
+          "number < 0",
+          "number < -1"
+        ],
+        [
+          ".padStart(targetLength, \"0\")",
+          ""
+        ],
+        [
+          "sign + output",
+          "output"
+        ]
+      ]
+    }
+  ],
+  "blocked": [
+    {
+      "file": "_lib/defaultOptions/index.ts",
+      "name": "getDefaultOptions",
+      "cause": "Expected bigint, number, boolean or string, found DefaultOptions",
+      "then": "Expected bigint, number, boolean or string, found DefaultOptions"
+    },
+    {
+      "file": "_lib/defaultOptions/index.ts",
+      "name": "setDefaultOptions",
+      "cause": "Expected bigint, number, boolean or string, found DefaultOptions",
+      "then": "Expected bigint, number, boolean or string, found DefaultOptions"
+    },
+    {
+      "file": "_lib/getRoundingMethod/index.ts",
+      "name": "getRoundingMethod",
+      "cause": "Expected bigint, number, boolean or string",
+      "then": "Expected bigint, number, boolean or string"
+    },
+    {
+      "file": "_lib/getTimezoneOffsetInMilliseconds/index.ts",
+      "name": "getTimezoneOffsetInMilliseconds",
+      "cause": "Only direct calls to verified functions are supported",
+      "then": "Unsupported library method DateConstructor.UTC"
+    },
+    {
+      "file": "_lib/normalizeDates/index.ts",
+      "name": "normalizeDates",
+      "cause": "rest parameter of a generic type and a closure from bind"
+    },
+    {
+      "file": "_lib/normalizeInterval/index.ts",
+      "name": "normalizeInterval",
+      "cause": "Expected bigint, number, boolean or string beside undefined, found ContextFn",
+      "then": "Expected bigint, number, boolean or string beside undefined, found ContextFn"
+    },
+    {
+      "file": "_lib/protectedTokens/index.ts",
+      "name": "isProtectedDayOfYearToken",
+      "cause": "dayOfYearTokenRE is a module constant whose value is unknown here. Initialize it with literals, operators, earlier constants of its file and Math or Number memb",
+      "then": "dayOfYearTokenRE is a module constant whose value is unknown here. Initialize it with literals, operators, earlier constants of its file and Math or Number memb"
+    },
+    {
+      "file": "_lib/protectedTokens/index.ts",
+      "name": "isProtectedWeekYearToken",
+      "cause": "weekYearTokenRE is a module constant whose value is unknown here. Initialize it with literals, operators, earlier constants of its file and Math or Number membe",
+      "then": "weekYearTokenRE is a module constant whose value is unknown here. Initialize it with literals, operators, earlier constants of its file and Math or Number membe"
+    },
+    {
+      "file": "_lib/protectedTokens/index.ts",
+      "name": "warnOrThrowProtectedError",
+      "cause": "Unsupported statement: ExpressionStatement",
+      "then": "Unsupported statement: ExpressionStatement"
+    },
+    {
+      "file": "_lib/tp/index.ts",
+      "name": "toTpInstant",
+      "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "then": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own"
+    },
+    {
+      "file": "_lib/tp/index.ts",
+      "name": "fromTp",
+      "cause": "ZonedDateTime is a built-in object. Pass the values that the function needs instead",
+      "then": "ZonedDateTime is a built-in object. Pass the values that the function needs instead"
+    },
+    {
+      "file": "add/index.tp.ts",
+      "name": "tpyAdd",
+      "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "then": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own"
+    },
+    {
+      "file": "add/index.ts",
+      "name": "add",
+      "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "then": "Name each field in this pattern, without rest elements, defaults or computed keys"
+    },
+    {
+      "file": "addBusinessDays/index.tp.ts",
+      "name": "tpyAddBusinessDays",
+      "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "then": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own"
+    },
+    {
+      "file": "addBusinessDays/index.ts",
+      "name": "addBusinessDays",
+      "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "then": "Unsupported float64 remainder. Only the literal 1 can divide a floating-point number, as in x % 1"
+    },
+    {
+      "file": "addDays/index.tp.ts",
+      "name": "tpyAddDays",
+      "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "then": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own"
+    },
+    {
+      "file": "addDays/index.ts",
+      "name": "addDays",
+      "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "verifiesWith": "+ global isNaN"
+    },
+    {
+      "file": "addHours/index.ts",
+      "name": "addHours",
+      "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "verifiesWith": "+ Date arguments and results, generics over Date"
+    },
+    {
+      "file": "addISOWeekYears/index.ts",
+      "name": "addISOWeekYears",
+      "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "then": "Unverified callee setISOWeekYear"
+    },
+    {
+      "file": "addMilliseconds/index.ts",
+      "name": "addMilliseconds",
+      "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "verifiesWith": "+ Date arguments and results, generics over Date"
+    },
+    {
+      "file": "addMinutes/index.ts",
+      "name": "addMinutes",
+      "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "verifiesWith": "+ Date arguments and results, generics over Date"
+    },
+    {
+      "file": "addMonths/index.ts",
+      "name": "addMonths",
+      "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "verifiesWith": "+ global isNaN"
+    },
+    {
+      "file": "addQuarters/index.ts",
+      "name": "addQuarters",
+      "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "verifiesWith": "+ global isNaN"
+    },
+    {
+      "file": "addSeconds/index.ts",
+      "name": "addSeconds",
+      "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "verifiesWith": "+ Date arguments and results, generics over Date"
+    },
+    {
+      "file": "addWeeks/index.ts",
+      "name": "addWeeks",
+      "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "verifiesWith": "+ global isNaN"
+    },
+    {
+      "file": "addYears/index.ts",
+      "name": "addYears",
+      "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "verifiesWith": "+ global isNaN"
+    },
+    {
+      "file": "areIntervalsOverlapping/index.ts",
+      "name": "areIntervalsOverlapping",
+      "cause": "Expected local with initializer",
+      "then": "Record fields must be number, int, float64, float32, bigint, boolean, string or a nested record"
+    },
+    {
+      "file": "clamp/index.ts",
+      "name": "clamp",
+      "cause": "Expected bigint, number, boolean or string, found ClampResult",
+      "then": "Expected bigint, number, boolean or string, found ClampResult"
+    },
+    {
+      "file": "closestIndexTo/index.ts",
+      "name": "closestIndexTo",
+      "cause": "Expected bigint, number, boolean or string, found an array. Array parameters need elements that are scalars, or objects of an interface or object type, in a typ",
+      "then": "Expected bigint, number, boolean or string, found an array. Array parameters need elements that are scalars, or objects of an interface or object type, in a typ"
+    },
+    {
+      "file": "closestTo/index.ts",
+      "name": "closestTo",
+      "cause": "Expected bigint, number, boolean or string beside undefined, found ClosestToResult",
+      "then": "not asked"
+    },
+    {
+      "file": "compareAsc/index.ts",
+      "name": "compareAsc",
+      "cause": "Only direct calls to verified functions are supported",
+      "verifiesWith": "toDate trusted"
+    },
+    {
+      "file": "compareDesc/index.ts",
+      "name": "compareDesc",
+      "cause": "Only direct calls to verified functions are supported",
+      "verifiesWith": "toDate trusted"
+    },
+    {
+      "file": "constructFrom/index.ts",
+      "name": "constructFrom",
+      "cause": "type parameter joined with other types"
+    },
+    {
+      "file": "constructNow/index.ts",
+      "name": "constructNow",
+      "cause": "type parameter joined with other types"
+    },
+    {
+      "file": "differenceInBusinessDays/index.ts",
+      "name": "differenceInBusinessDays",
+      "cause": "Expected local with initializer",
+      "then": "The Date laterDate_ that this function makes can be used only through its methods, +laterDate_, a comparison such as laterDate_ < other, and new Date(laterDate_"
+    },
+    {
+      "file": "differenceInCalendarDays/index.ts",
+      "name": "differenceInCalendarDays",
+      "cause": "Expected local with initializer",
+      "then": "Unverified callee getTimezoneOffsetInMilliseconds"
+    },
+    {
+      "file": "differenceInCalendarISOWeekYears/index.ts",
+      "name": "differenceInCalendarISOWeekYears",
+      "cause": "Expected local with initializer",
+      "verifiesWith": "+ object spread"
+    },
+    {
+      "file": "differenceInCalendarISOWeeks/index.ts",
+      "name": "differenceInCalendarISOWeeks",
+      "cause": "Expected local with initializer",
+      "then": "Unverified callee getTimezoneOffsetInMilliseconds"
+    },
+    {
+      "file": "differenceInCalendarMonths/index.ts",
+      "name": "differenceInCalendarMonths",
+      "cause": "Expected local with initializer",
+      "verifiesWith": "+ normalizeDates trusted"
+    },
+    {
+      "file": "differenceInCalendarQuarters/index.ts",
+      "name": "differenceInCalendarQuarters",
+      "cause": "Expected local with initializer",
+      "verifiesWith": "+ Date arguments and results, generics over Date"
+    },
+    {
+      "file": "differenceInCalendarWeeks/index.ts",
+      "name": "differenceInCalendarWeeks",
+      "cause": "Expected local with initializer",
+      "then": "Unverified callee getTimezoneOffsetInMilliseconds"
+    },
+    {
+      "file": "differenceInCalendarYears/index.ts",
+      "name": "differenceInCalendarYears",
+      "cause": "Expected local with initializer",
+      "verifiesWith": "+ normalizeDates trusted"
+    },
+    {
+      "file": "differenceInDays/index.ts",
+      "name": "differenceInDays",
+      "cause": "Expected local with initializer",
+      "then": "The Date laterDate_ that this function makes can be used only through its methods, +laterDate_, a comparison such as laterDate_ < other, and new Date(laterDate_"
+    },
+    {
+      "file": "differenceInHours/index.ts",
+      "name": "differenceInHours",
+      "cause": "Expected local with initializer",
+      "verifiesWith": "+ rounding closure"
+    },
+    {
+      "file": "differenceInISOWeekYears/index.ts",
+      "name": "differenceInISOWeekYears",
+      "cause": "Expected local with initializer",
+      "then": "Number(boolean) is unsupported. Write x ? 1 : 0"
+    },
+    {
+      "file": "differenceInMilliseconds/index.ts",
+      "name": "differenceInMilliseconds",
+      "cause": "Only direct calls to verified functions are supported",
+      "verifiesWith": "toDate trusted"
+    },
+    {
+      "file": "differenceInMinutes/index.ts",
+      "name": "differenceInMinutes",
+      "cause": "Unsupported expression: CallExpression",
+      "verifiesWith": "+ rounding closure"
+    },
+    {
+      "file": "differenceInMonths/index.ts",
+      "name": "differenceInMonths",
+      "cause": "Expected local with initializer",
+      "then": "Unsupported unary operation"
+    },
+    {
+      "file": "differenceInQuarters/index.ts",
+      "name": "differenceInQuarters",
+      "cause": "Unsupported expression: CallExpression",
+      "then": "Unverified callee differenceInMonths"
+    },
+    {
+      "file": "differenceInSeconds/index.ts",
+      "name": "differenceInSeconds",
+      "cause": "Unsupported expression: CallExpression",
+      "verifiesWith": "+ rounding closure"
+    },
+    {
+      "file": "differenceInWeeks/index.ts",
+      "name": "differenceInWeeks",
+      "cause": "Unsupported expression: CallExpression",
+      "then": "Unverified callee differenceInDays"
+    },
+    {
+      "file": "differenceInYears/index.ts",
+      "name": "differenceInYears",
+      "cause": "Expected local with initializer",
+      "then": "Unsupported unary operation"
+    },
+    {
+      "file": "eachDayOfInterval/index.ts",
+      "name": "eachDayOfInterval",
+      "cause": "Expected bigint, number, boolean or string, found EachDayOfIntervalResult, which is an array. An alias with type parameters is unsupported here. Write the array",
+      "then": "not asked"
+    },
+    {
+      "file": "eachHourOfInterval/index.ts",
+      "name": "eachHourOfInterval",
+      "cause": "Expected bigint, number, boolean or string, found EachHourOfIntervalResult, which is an array. An alias with type parameters is unsupported here. Write the arra",
+      "then": "not asked"
+    },
+    {
+      "file": "eachMinuteOfInterval/index.ts",
+      "name": "eachMinuteOfInterval",
+      "cause": "Expected bigint, number, boolean or string, found EachMinuteOfIntervalResult, which is an array. An alias with type parameters is unsupported here. Write the ar",
+      "then": "not asked"
+    },
+    {
+      "file": "eachMonthOfInterval/index.ts",
+      "name": "eachMonthOfInterval",
+      "cause": "Expected bigint, number, boolean or string, found EachMonthOfIntervalResult, which is an array. An alias with type parameters is unsupported here. Write the arr",
+      "then": "not asked"
+    },
+    {
+      "file": "eachQuarterOfInterval/index.ts",
+      "name": "eachQuarterOfInterval",
+      "cause": "Expected bigint, number, boolean or string, found EachQuarterOfIntervalResult, which is an array. An alias with type parameters is unsupported here. Write the a",
+      "then": "not asked"
+    },
+    {
+      "file": "eachWeekOfInterval/index.ts",
+      "name": "eachWeekOfInterval",
+      "cause": "Expected bigint, number, boolean or string, found EachWeekOfIntervalResult, which is an array. An alias with type parameters is unsupported here. Write the arra",
+      "then": "not asked"
+    },
+    {
+      "file": "eachWeekendOfInterval/index.ts",
+      "name": "eachWeekendOfInterval",
+      "cause": "Expected bigint, number, boolean or string, found EachWeekendOfIntervalResult, which is an array. An alias with type parameters is unsupported here. Write the a",
+      "then": "not asked"
+    },
+    {
+      "file": "eachWeekendOfMonth/index.ts",
+      "name": "eachWeekendOfMonth",
+      "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "then": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own"
+    },
+    {
+      "file": "eachWeekendOfYear/index.ts",
+      "name": "eachWeekendOfYear",
+      "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "then": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own"
+    },
+    {
+      "file": "eachYearOfInterval/index.ts",
+      "name": "eachYearOfInterval",
+      "cause": "Expected bigint, number, boolean or string, found EachYearOfIntervalResult, which is an array. An alias with type parameters is unsupported here. Write the arra",
+      "then": "not asked"
+    },
+    {
+      "file": "endOfDay/index.ts",
+      "name": "endOfDay",
+      "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "verifiesWith": "+ Date arguments and results, generics over Date"
+    },
+    {
+      "file": "endOfDecade/index.ts",
+      "name": "endOfDecade",
+      "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "verifiesWith": "+ Date arguments and results, generics over Date"
+    },
+    {
+      "file": "endOfHour/index.ts",
+      "name": "endOfHour",
+      "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "verifiesWith": "+ Date arguments and results, generics over Date"
+    },
+    {
+      "file": "endOfISOWeek/index.ts",
+      "name": "endOfISOWeek",
+      "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "verifiesWith": "+ object spread"
+    },
+    {
+      "file": "endOfISOWeekYear/index.ts",
+      "name": "endOfISOWeekYear",
+      "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "verifiesWith": "+ object spread"
+    },
+    {
+      "file": "endOfMinute/index.ts",
+      "name": "endOfMinute",
+      "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "verifiesWith": "+ Date arguments and results, generics over Date"
+    },
+    {
+      "file": "endOfMonth/index.ts",
+      "name": "endOfMonth",
+      "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "verifiesWith": "+ Date arguments and results, generics over Date"
+    },
+    {
+      "file": "endOfQuarter/index.ts",
+      "name": "endOfQuarter",
+      "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "then": "Unsupported float64 remainder. Only the literal 1 can divide a floating-point number, as in x % 1"
+    },
+    {
+      "file": "endOfSecond/index.ts",
+      "name": "endOfSecond",
+      "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "verifiesWith": "+ Date arguments and results, generics over Date"
+    },
+    {
+      "file": "endOfToday/index.ts",
+      "name": "endOfToday",
+      "cause": "Only direct calls to verified functions are supported",
+      "verifiesWith": "+ Date.now"
+    },
+    {
+      "file": "endOfTomorrow/index.ts",
+      "name": "endOfTomorrow",
+      "cause": "Only direct calls to verified functions are supported",
+      "then": "The Date date that this function makes can be used only through its methods, +date, a comparison such as date < other, and new Date(date), and not in a nested f"
+    },
+    {
+      "file": "endOfWeek/index.ts",
+      "name": "endOfWeek",
+      "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "verifiesWith": "+ default options"
+    },
+    {
+      "file": "endOfYear/index.ts",
+      "name": "endOfYear",
+      "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "verifiesWith": "+ Date arguments and results, generics over Date"
+    },
+    {
+      "file": "endOfYesterday/index.ts",
+      "name": "endOfYesterday",
+      "cause": "Only direct calls to verified functions are supported",
+      "verifiesWith": "+ Date arguments and results, generics over Date"
+    },
+    {
+      "file": "format/index.ts",
+      "name": "format",
+      "cause": "446: escapedStringRegExp is a module constant whose value is unknown here. Initialize it with literals, operators, earlier constants of its file and Math or Num",
+      "then": "not asked"
+    },
+    {
+      "file": "formatDistance/index.ts",
+      "name": "formatDistance",
+      "cause": "no message",
+      "then": "not asked"
+    },
+    {
+      "file": "formatDistanceStrict/index.ts",
+      "name": "formatDistanceStrict",
+      "cause": "no message",
+      "then": "not asked"
+    },
+    {
+      "file": "formatDistanceToNow/index.ts",
+      "name": "formatDistanceToNow",
+      "cause": "no message",
+      "then": "Only direct calls to verified functions are supported"
+    },
+    {
+      "file": "formatDistanceToNowStrict/index.ts",
+      "name": "formatDistanceToNowStrict",
+      "cause": "no message",
+      "then": "Only direct calls to verified functions are supported"
+    },
+    {
+      "file": "formatDuration/index.ts",
+      "name": "formatDuration",
+      "cause": "no message",
+      "then": "not asked"
+    },
+    {
+      "file": "formatISO/index.ts",
+      "name": "formatISO",
+      "cause": "Only direct calls to verified functions are supported",
+      "then": "Unsupported float64 remainder. Only the literal 1 can divide a floating-point number, as in x % 1"
+    },
+    {
+      "file": "formatISO9075/index.ts",
+      "name": "formatISO9075",
+      "cause": "Only direct calls to verified functions are supported",
+      "then": "The Date date_ that this function makes can be used only through its methods, +date_, a comparison such as date_ < other, and new Date(date_), and not in a nest"
+    },
+    {
+      "file": "formatISODuration/index.ts",
+      "name": "formatISODuration",
+      "cause": "object pattern with default values"
+    },
+    {
+      "file": "formatRFC3339/index.ts",
+      "name": "formatRFC3339",
+      "cause": "Only direct calls to verified functions are supported",
+      "then": "The Date date_ that this function makes can be used only through its methods, +date_, a comparison such as date_ < other, and new Date(date_), and not in a nest"
+    },
+    {
+      "file": "formatRFC7231/index.ts",
+      "name": "formatRFC7231",
+      "cause": "Only direct calls to verified functions are supported",
+      "then": "The Date _date that this function makes can be used only through its methods, +_date, a comparison such as _date < other, and new Date(_date), and not in a nest"
+    },
+    {
+      "file": "formatRelative/index.ts",
+      "name": "formatRelative",
+      "cause": "no message",
+      "then": "not asked"
+    },
+    {
+      "file": "fromUnixTime/index.ts",
+      "name": "fromUnixTime",
+      "cause": "Only direct calls to verified functions are supported",
+      "verifiesWith": "+ Date arguments and results, generics over Date"
+    },
+    {
+      "file": "getDate/index.ts",
+      "name": "getDate",
+      "cause": "Only direct calls to verified functions are supported",
+      "verifiesWith": "toDate trusted"
+    },
+    {
+      "file": "getDay/index.ts",
+      "name": "getDay",
+      "cause": "Only direct calls to verified functions are supported",
+      "verifiesWith": "toDate trusted"
+    },
+    {
+      "file": "getDayOfYear/index.ts",
+      "name": "getDayOfYear",
+      "cause": "Only direct calls to verified functions are supported",
+      "then": "Unverified callee differenceInCalendarDays"
+    },
+    {
+      "file": "getDaysInMonth/index.ts",
+      "name": "getDaysInMonth",
+      "cause": "Only direct calls to verified functions are supported",
+      "verifiesWith": "+ constructFrom, constructNow trusted"
+    },
+    {
+      "file": "getDaysInYear/index.ts",
+      "name": "getDaysInYear",
+      "cause": "Only direct calls to verified functions are supported",
+      "then": "Unverified callee isLeapYear"
+    },
+    {
+      "file": "getDecade/index.ts",
+      "name": "getDecade",
+      "cause": "Only direct calls to verified functions are supported",
+      "verifiesWith": "toDate trusted"
+    },
+    {
+      "file": "getDefaultOptions/index.ts",
+      "name": "getDefaultOptions",
+      "cause": "Expected bigint, number, boolean or string, found DefaultOptions",
+      "then": "Expected bigint, number, boolean or string, found DefaultOptions"
+    },
+    {
+      "file": "getHours/index.ts",
+      "name": "getHours",
+      "cause": "Only direct calls to verified functions are supported",
+      "verifiesWith": "toDate trusted"
+    },
+    {
+      "file": "getISODay/index.ts",
+      "name": "getISODay",
+      "cause": "Only direct calls to verified functions are supported",
+      "verifiesWith": "toDate trusted"
+    },
+    {
+      "file": "getISOWeek/index.ts",
+      "name": "getISOWeek",
+      "cause": "Only direct calls to verified functions are supported",
+      "verifiesWith": "+ object spread"
+    },
+    {
+      "file": "getISOWeekYear/index.ts",
+      "name": "getISOWeekYear",
+      "cause": "Only direct calls to verified functions are supported",
+      "verifiesWith": "+ object spread"
+    },
+    {
+      "file": "getISOWeeksInYear/index.ts",
+      "name": "getISOWeeksInYear",
+      "cause": "Only direct calls to verified functions are supported",
+      "verifiesWith": "+ object spread"
+    },
+    {
+      "file": "getMilliseconds/index.ts",
+      "name": "getMilliseconds",
+      "cause": "Only direct calls to verified functions are supported",
+      "verifiesWith": "toDate trusted"
+    },
+    {
+      "file": "getMinutes/index.ts",
+      "name": "getMinutes",
+      "cause": "Only direct calls to verified functions are supported",
+      "verifiesWith": "toDate trusted"
+    },
+    {
+      "file": "getMonth/index.ts",
+      "name": "getMonth",
+      "cause": "Only direct calls to verified functions are supported",
+      "verifiesWith": "toDate trusted"
+    },
+    {
+      "file": "getOverlappingDaysInIntervals/index.ts",
+      "name": "getOverlappingDaysInIntervals",
+      "cause": "Expected local with initializer",
+      "then": "not asked"
+    },
+    {
+      "file": "getQuarter/index.ts",
+      "name": "getQuarter",
+      "cause": "Only direct calls to verified functions are supported",
+      "verifiesWith": "toDate trusted"
+    },
+    {
+      "file": "getSeconds/index.ts",
+      "name": "getSeconds",
+      "cause": "Only direct calls to verified functions are supported",
+      "verifiesWith": "toDate trusted"
+    },
+    {
+      "file": "getTime/index.ts",
+      "name": "getTime",
+      "cause": "Only direct calls to verified functions are supported",
+      "verifiesWith": "toDate trusted"
+    },
+    {
+      "file": "getUnixTime/index.ts",
+      "name": "getUnixTime",
+      "cause": "Only direct calls to verified functions are supported",
+      "verifiesWith": "toDate trusted"
+    },
+    {
+      "file": "getWeek/index.ts",
+      "name": "getWeek",
+      "cause": "Only direct calls to verified functions are supported",
+      "verifiesWith": "+ default options"
+    },
+    {
+      "file": "getWeekOfMonth/index.ts",
+      "name": "getWeekOfMonth",
+      "cause": "Only direct calls to verified functions are supported",
+      "verifiesWith": "+ default options"
+    },
+    {
+      "file": "getWeekYear/index.ts",
+      "name": "getWeekYear",
+      "cause": "Only direct calls to verified functions are supported",
+      "verifiesWith": "+ default options"
+    },
+    {
+      "file": "getWeeksInMonth/index.ts",
+      "name": "getWeeksInMonth",
+      "cause": "Only direct calls to verified functions are supported",
+      "then": "Unverified callee differenceInCalendarWeeks"
+    },
+    {
+      "file": "getYear/index.ts",
+      "name": "getYear",
+      "cause": "Only direct calls to verified functions are supported",
+      "verifiesWith": "toDate trusted"
+    },
+    {
+      "file": "interval/index.ts",
+      "name": "interval",
+      "cause": "no message",
+      "then": "not asked"
+    },
+    {
+      "file": "intervalToDuration/index.ts",
+      "name": "intervalToDuration",
+      "cause": "Expected local with initializer",
+      "then": "Expected local with initializer"
+    },
+    {
+      "file": "intlFormat/index.ts",
+      "name": "intlFormat",
+      "cause": "15: DateTimeFormatOptions is a built-in object. Pass the values that the function needs instead",
+      "then": "15: DateTimeFormatOptions is a built-in object. Pass the values that the function needs instead"
+    },
+    {
+      "file": "intlFormatDistance/index.ts",
+      "name": "intlFormatDistance",
+      "cause": "Expected local with initializer",
+      "then": "Expected local with initializer"
+    },
+    {
+      "file": "isAfter/index.ts",
+      "name": "isAfter",
+      "cause": "Only direct calls to verified functions are supported",
+      "verifiesWith": "toDate trusted"
+    },
+    {
+      "file": "isBefore/index.ts",
+      "name": "isBefore",
+      "cause": "Only direct calls to verified functions are supported",
+      "verifiesWith": "toDate trusted"
+    },
+    {
+      "file": "isDate/index.ts",
+      "name": "isDate",
+      "cause": "Unsupported expression: CallExpression",
+      "then": "Unsupported expression: CallExpression"
+    },
+    {
+      "file": "isEqual/index.ts",
+      "name": "isEqual",
+      "cause": "Only direct calls to verified functions are supported",
+      "verifiesWith": "toDate trusted"
+    },
+    {
+      "file": "isExists/index.ts",
+      "name": "isExists",
+      "cause": "new Date(year, month, day)"
+    },
+    {
+      "file": "isFirstDayOfMonth/index.ts",
+      "name": "isFirstDayOfMonth",
+      "cause": "Only direct calls to verified functions are supported",
+      "verifiesWith": "toDate trusted"
+    },
+    {
+      "file": "isFriday/index.ts",
+      "name": "isFriday",
+      "cause": "Only direct calls to verified functions are supported",
+      "verifiesWith": "toDate trusted"
+    },
+    {
+      "file": "isFuture/index.ts",
+      "name": "isFuture",
+      "cause": "Only direct calls to verified functions are supported",
+      "verifiesWith": "+ Date.now"
+    },
+    {
+      "file": "isLastDayOfMonth/index.ts",
+      "name": "isLastDayOfMonth",
+      "cause": "Only direct calls to verified functions are supported",
+      "verifiesWith": "+ Date arguments and results, generics over Date"
+    },
+    {
+      "file": "isLeapYear/index.ts",
+      "name": "isLeapYear",
+      "cause": "Only direct calls to verified functions are supported",
+      "then": "Unsupported float64 remainder. Only the literal 1 can divide a floating-point number, as in x % 1"
+    },
+    {
+      "file": "isMatch/index.ts",
+      "name": "isMatch",
+      "cause": "no message",
+      "then": "new Date(x) is supported only as the value of a const, or where its time value is used at once, as in +new Date(x), new Date(x).getTime() and new Date(x) < new "
+    },
+    {
+      "file": "isMonday/index.ts",
+      "name": "isMonday",
+      "cause": "Only direct calls to verified functions are supported",
+      "verifiesWith": "toDate trusted"
+    },
+    {
+      "file": "isPast/index.ts",
+      "name": "isPast",
+      "cause": "Only direct calls to verified functions are supported",
+      "verifiesWith": "+ Date.now"
+    },
+    {
+      "file": "isSameDay/index.ts",
+      "name": "isSameDay",
+      "cause": "Expected local with initializer",
+      "verifiesWith": "+ Date arguments and results, generics over Date"
+    },
+    {
+      "file": "isSameHour/index.ts",
+      "name": "isSameHour",
+      "cause": "Expected local with initializer",
+      "verifiesWith": "+ Date arguments and results, generics over Date"
+    },
+    {
+      "file": "isSameISOWeek/index.ts",
+      "name": "isSameISOWeek",
+      "cause": "Expected a named data field",
+      "verifiesWith": "+ object spread"
+    },
+    {
+      "file": "isSameISOWeekYear/index.ts",
+      "name": "isSameISOWeekYear",
+      "cause": "Expected local with initializer",
+      "verifiesWith": "+ object spread"
+    },
+    {
+      "file": "isSameMinute/index.ts",
+      "name": "isSameMinute",
+      "cause": "Only direct calls to verified functions are supported",
+      "verifiesWith": "+ Date arguments and results, generics over Date"
+    },
+    {
+      "file": "isSameMonth/index.ts",
+      "name": "isSameMonth",
+      "cause": "Expected local with initializer",
+      "verifiesWith": "+ normalizeDates trusted"
+    },
+    {
+      "file": "isSameQuarter/index.ts",
+      "name": "isSameQuarter",
+      "cause": "Expected local with initializer",
+      "then": "Unverified callee startOfQuarter"
+    },
+    {
+      "file": "isSameSecond/index.ts",
+      "name": "isSameSecond",
+      "cause": "Only direct calls to verified functions are supported",
+      "verifiesWith": "+ Date arguments and results, generics over Date"
+    },
+    {
+      "file": "isSameWeek/index.ts",
+      "name": "isSameWeek",
+      "cause": "Expected local with initializer",
+      "verifiesWith": "+ default options"
+    },
+    {
+      "file": "isSameYear/index.ts",
+      "name": "isSameYear",
+      "cause": "Expected local with initializer",
+      "verifiesWith": "+ normalizeDates trusted"
+    },
+    {
+      "file": "isSaturday/index.ts",
+      "name": "isSaturday",
+      "cause": "Only direct calls to verified functions are supported",
+      "verifiesWith": "toDate trusted"
+    },
+    {
+      "file": "isSunday/index.ts",
+      "name": "isSunday",
+      "cause": "Only direct calls to verified functions are supported",
+      "verifiesWith": "toDate trusted"
+    },
+    {
+      "file": "isThisHour/index.ts",
+      "name": "isThisHour",
+      "cause": "Only direct calls to verified functions are supported",
+      "verifiesWith": "+ Date arguments and results, generics over Date"
+    },
+    {
+      "file": "isThisISOWeek/index.ts",
+      "name": "isThisISOWeek",
+      "cause": "Only direct calls to verified functions are supported",
+      "verifiesWith": "+ object spread"
+    },
+    {
+      "file": "isThisMinute/index.ts",
+      "name": "isThisMinute",
+      "cause": "Only direct calls to verified functions are supported",
+      "verifiesWith": "+ Date arguments and results, generics over Date"
+    },
+    {
+      "file": "isThisMonth/index.ts",
+      "name": "isThisMonth",
+      "cause": "Only direct calls to verified functions are supported",
+      "verifiesWith": "+ Date arguments and results, generics over Date"
+    },
+    {
+      "file": "isThisQuarter/index.ts",
+      "name": "isThisQuarter",
+      "cause": "Only direct calls to verified functions are supported",
+      "then": "Unverified callee isSameQuarter"
+    },
+    {
+      "file": "isThisSecond/index.ts",
+      "name": "isThisSecond",
+      "cause": "Only direct calls to verified functions are supported",
+      "verifiesWith": "+ Date arguments and results, generics over Date"
+    },
+    {
+      "file": "isThisWeek/index.ts",
+      "name": "isThisWeek",
+      "cause": "Only direct calls to verified functions are supported",
+      "verifiesWith": "+ default options"
+    },
+    {
+      "file": "isThisYear/index.ts",
+      "name": "isThisYear",
+      "cause": "Only direct calls to verified functions are supported",
+      "verifiesWith": "+ Date arguments and results, generics over Date"
+    },
+    {
+      "file": "isThursday/index.ts",
+      "name": "isThursday",
+      "cause": "Only direct calls to verified functions are supported",
+      "verifiesWith": "toDate trusted"
+    },
+    {
+      "file": "isToday/index.ts",
+      "name": "isToday",
+      "cause": "Only direct calls to verified functions are supported",
+      "verifiesWith": "+ Date arguments and results, generics over Date"
+    },
+    {
+      "file": "isTomorrow/index.ts",
+      "name": "isTomorrow",
+      "cause": "Only direct calls to verified functions are supported",
+      "verifiesWith": "+ global isNaN"
+    },
+    {
+      "file": "isTuesday/index.ts",
+      "name": "isTuesday",
+      "cause": "Only direct calls to verified functions are supported",
+      "verifiesWith": "toDate trusted"
+    },
+    {
+      "file": "isValid/index.ts",
+      "name": "isValid",
+      "cause": "Only direct calls to verified functions are supported",
+      "then": "Unverified callee isDate"
+    },
+    {
+      "file": "isWednesday/index.ts",
+      "name": "isWednesday",
+      "cause": "Only direct calls to verified functions are supported",
+      "verifiesWith": "toDate trusted"
+    },
+    {
+      "file": "isWeekend/index.ts",
+      "name": "isWeekend",
+      "cause": "Only direct calls to verified functions are supported",
+      "verifiesWith": "toDate trusted"
+    },
+    {
+      "file": "isWithinInterval/index.ts",
+      "name": "isWithinInterval",
+      "cause": "Only direct calls to verified functions are supported",
+      "then": "Record fields must be number, int, float64, float32, bigint, boolean, string or a nested record"
+    },
+    {
+      "file": "isYesterday/index.ts",
+      "name": "isYesterday",
+      "cause": "Only direct calls to verified functions are supported",
+      "verifiesWith": "+ global isNaN"
+    },
+    {
+      "file": "lastDayOfDecade/index.ts",
+      "name": "lastDayOfDecade",
+      "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "verifiesWith": "+ Date arguments and results, generics over Date"
+    },
+    {
+      "file": "lastDayOfISOWeek/index.ts",
+      "name": "lastDayOfISOWeek",
+      "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "verifiesWith": "+ object spread"
+    },
+    {
+      "file": "lastDayOfISOWeekYear/index.ts",
+      "name": "lastDayOfISOWeekYear",
+      "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "verifiesWith": "+ object spread"
+    },
+    {
+      "file": "lastDayOfMonth/index.ts",
+      "name": "lastDayOfMonth",
+      "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "then": "new Date(x) is supported only as the value of a const, or where its time value is used at once, as in +new Date(x), new Date(x).getTime() and new Date(x) < new "
+    },
+    {
+      "file": "lastDayOfQuarter/index.ts",
+      "name": "lastDayOfQuarter",
+      "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "then": "Unsupported float64 remainder. Only the literal 1 can divide a floating-point number, as in x % 1"
+    },
+    {
+      "file": "lastDayOfWeek/index.ts",
+      "name": "lastDayOfWeek",
+      "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "verifiesWith": "+ default options"
+    },
+    {
+      "file": "lastDayOfYear/index.ts",
+      "name": "lastDayOfYear",
+      "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "verifiesWith": "+ Date arguments and results, generics over Date"
+    },
+    {
+      "file": "lightFormat/index.ts",
+      "name": "lightFormat",
+      "cause": "formattingTokensRegExp is a module constant whose value is unknown here. Initialize it with literals, operators, earlier constants of its file and Math or Numbe",
+      "then": "formattingTokensRegExp is a module constant whose value is unknown here. Initialize it with literals, operators, earlier constants of its file and Math or Numbe"
+    },
+    {
+      "file": "max/index.ts",
+      "name": "max",
+      "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "then": "Expected bigint, number, boolean or string, found an array. Array parameters need elements that are scalars, or objects of an interface or object type, in a typ"
+    },
+    {
+      "file": "milliseconds/index.ts",
+      "name": "milliseconds",
+      "cause": "Conversion to int requires a safe integer. totalDays was inferred as an integer because it starts at 0. To let it hold any number, write let totalDays: number =",
+      "then": "Conversion to int requires a safe integer. totalDays was inferred as an integer because it starts at 0. To let it hold any number, write let totalDays: number ="
+    },
+    {
+      "file": "min/index.ts",
+      "name": "min",
+      "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "then": "Expected bigint, number, boolean or string, found an array. Array parameters need elements that are scalars, or objects of an interface or object type, in a typ"
+    },
+    {
+      "file": "nextDay/index.ts",
+      "name": "nextDay",
+      "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "verifiesWith": "+ global isNaN"
+    },
+    {
+      "file": "nextFriday/index.ts",
+      "name": "nextFriday",
+      "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "verifiesWith": "+ global isNaN"
+    },
+    {
+      "file": "nextMonday/index.ts",
+      "name": "nextMonday",
+      "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "verifiesWith": "+ global isNaN"
+    },
+    {
+      "file": "nextSaturday/index.ts",
+      "name": "nextSaturday",
+      "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "verifiesWith": "+ global isNaN"
+    },
+    {
+      "file": "nextSunday/index.ts",
+      "name": "nextSunday",
+      "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "verifiesWith": "+ global isNaN"
+    },
+    {
+      "file": "nextThursday/index.ts",
+      "name": "nextThursday",
+      "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "verifiesWith": "+ global isNaN"
+    },
+    {
+      "file": "nextTuesday/index.ts",
+      "name": "nextTuesday",
+      "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "verifiesWith": "+ global isNaN"
+    },
+    {
+      "file": "nextWednesday/index.ts",
+      "name": "nextWednesday",
+      "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "verifiesWith": "+ global isNaN"
+    },
+    {
+      "file": "parse/_lib/Parser.ts",
+      "name": "Parser.run",
+      "cause": "class with extends, type parameters or optional members"
+    },
+    {
+      "file": "parse/_lib/Parser.ts",
+      "name": "Parser.validate",
+      "cause": "class with extends, type parameters or optional members"
+    },
+    {
+      "file": "parse/_lib/Setter.ts",
+      "name": "Setter.validate",
+      "cause": "class with extends, type parameters or optional members"
+    },
+    {
+      "file": "parse/_lib/Setter.ts",
+      "name": "ValueSetter.validate",
+      "cause": "class with extends, type parameters or optional members"
+    },
+    {
+      "file": "parse/_lib/Setter.ts",
+      "name": "ValueSetter.set",
+      "cause": "class with extends, type parameters or optional members"
+    },
+    {
+      "file": "parse/_lib/Setter.ts",
+      "name": "DateTimezoneSetter.set",
+      "cause": "class with extends, type parameters or optional members"
+    },
+    {
+      "file": "parse/_lib/parsers/AMPMMidnightParser.ts",
+      "name": "AMPMMidnightParser.parse",
+      "cause": "class with extends, type parameters or optional members"
+    },
+    {
+      "file": "parse/_lib/parsers/AMPMMidnightParser.ts",
+      "name": "AMPMMidnightParser.set",
+      "cause": "class with extends, type parameters or optional members"
+    },
+    {
+      "file": "parse/_lib/parsers/AMPMParser.ts",
+      "name": "AMPMParser.parse",
+      "cause": "class with extends, type parameters or optional members"
+    },
+    {
+      "file": "parse/_lib/parsers/AMPMParser.ts",
+      "name": "AMPMParser.set",
+      "cause": "class with extends, type parameters or optional members"
+    },
+    {
+      "file": "parse/_lib/parsers/DateParser.ts",
+      "name": "DateParser.parse",
+      "cause": "class with extends, type parameters or optional members"
+    },
+    {
+      "file": "parse/_lib/parsers/DateParser.ts",
+      "name": "DateParser.validate",
+      "cause": "class with extends, type parameters or optional members"
+    },
+    {
+      "file": "parse/_lib/parsers/DateParser.ts",
+      "name": "DateParser.set",
+      "cause": "class with extends, type parameters or optional members"
+    },
+    {
+      "file": "parse/_lib/parsers/DayOfYearParser.ts",
+      "name": "DayOfYearParser.parse",
+      "cause": "class with extends, type parameters or optional members"
+    },
+    {
+      "file": "parse/_lib/parsers/DayOfYearParser.ts",
+      "name": "DayOfYearParser.validate",
+      "cause": "class with extends, type parameters or optional members"
+    },
+    {
+      "file": "parse/_lib/parsers/DayOfYearParser.ts",
+      "name": "DayOfYearParser.set",
+      "cause": "class with extends, type parameters or optional members"
+    },
+    {
+      "file": "parse/_lib/parsers/DayParser.ts",
+      "name": "DayParser.parse",
+      "cause": "class with extends, type parameters or optional members"
+    },
+    {
+      "file": "parse/_lib/parsers/DayParser.ts",
+      "name": "DayParser.validate",
+      "cause": "class with extends, type parameters or optional members"
+    },
+    {
+      "file": "parse/_lib/parsers/DayParser.ts",
+      "name": "DayParser.set",
+      "cause": "class with extends, type parameters or optional members"
+    },
+    {
+      "file": "parse/_lib/parsers/DayPeriodParser.ts",
+      "name": "DayPeriodParser.parse",
+      "cause": "class with extends, type parameters or optional members"
+    },
+    {
+      "file": "parse/_lib/parsers/DayPeriodParser.ts",
+      "name": "DayPeriodParser.set",
+      "cause": "class with extends, type parameters or optional members"
+    },
+    {
+      "file": "parse/_lib/parsers/EraParser.ts",
+      "name": "EraParser.parse",
+      "cause": "class with extends, type parameters or optional members"
+    },
+    {
+      "file": "parse/_lib/parsers/EraParser.ts",
+      "name": "EraParser.set",
+      "cause": "class with extends, type parameters or optional members"
+    },
+    {
+      "file": "parse/_lib/parsers/ExtendedYearParser.ts",
+      "name": "ExtendedYearParser.parse",
+      "cause": "class with extends, type parameters or optional members"
+    },
+    {
+      "file": "parse/_lib/parsers/ExtendedYearParser.ts",
+      "name": "ExtendedYearParser.set",
+      "cause": "class with extends, type parameters or optional members"
+    },
+    {
+      "file": "parse/_lib/parsers/FractionOfSecondParser.ts",
+      "name": "FractionOfSecondParser.parse",
+      "cause": "class with extends, type parameters or optional members"
+    },
+    {
+      "file": "parse/_lib/parsers/FractionOfSecondParser.ts",
+      "name": "FractionOfSecondParser.set",
+      "cause": "class with extends, type parameters or optional members"
+    },
+    {
+      "file": "parse/_lib/parsers/Hour0To11Parser.ts",
+      "name": "Hour0To11Parser.parse",
+      "cause": "class with extends, type parameters or optional members"
+    },
+    {
+      "file": "parse/_lib/parsers/Hour0To11Parser.ts",
+      "name": "Hour0To11Parser.validate",
+      "cause": "class with extends, type parameters or optional members"
+    },
+    {
+      "file": "parse/_lib/parsers/Hour0To11Parser.ts",
+      "name": "Hour0To11Parser.set",
+      "cause": "class with extends, type parameters or optional members"
+    },
+    {
+      "file": "parse/_lib/parsers/Hour0to23Parser.ts",
+      "name": "Hour0to23Parser.parse",
+      "cause": "class with extends, type parameters or optional members"
+    },
+    {
+      "file": "parse/_lib/parsers/Hour0to23Parser.ts",
+      "name": "Hour0to23Parser.validate",
+      "cause": "class with extends, type parameters or optional members"
+    },
+    {
+      "file": "parse/_lib/parsers/Hour0to23Parser.ts",
+      "name": "Hour0to23Parser.set",
+      "cause": "class with extends, type parameters or optional members"
+    },
+    {
+      "file": "parse/_lib/parsers/Hour1To24Parser.ts",
+      "name": "Hour1To24Parser.parse",
+      "cause": "class with extends, type parameters or optional members"
+    },
+    {
+      "file": "parse/_lib/parsers/Hour1To24Parser.ts",
+      "name": "Hour1To24Parser.validate",
+      "cause": "class with extends, type parameters or optional members"
+    },
+    {
+      "file": "parse/_lib/parsers/Hour1To24Parser.ts",
+      "name": "Hour1To24Parser.set",
+      "cause": "class with extends, type parameters or optional members"
+    },
+    {
+      "file": "parse/_lib/parsers/Hour1to12Parser.ts",
+      "name": "Hour1to12Parser.parse",
+      "cause": "class with extends, type parameters or optional members"
+    },
+    {
+      "file": "parse/_lib/parsers/Hour1to12Parser.ts",
+      "name": "Hour1to12Parser.validate",
+      "cause": "class with extends, type parameters or optional members"
+    },
+    {
+      "file": "parse/_lib/parsers/Hour1to12Parser.ts",
+      "name": "Hour1to12Parser.set",
+      "cause": "class with extends, type parameters or optional members"
+    },
+    {
+      "file": "parse/_lib/parsers/ISODayParser.ts",
+      "name": "ISODayParser.parse",
+      "cause": "class with extends, type parameters or optional members"
+    },
+    {
+      "file": "parse/_lib/parsers/ISODayParser.ts",
+      "name": "ISODayParser.validate",
+      "cause": "class with extends, type parameters or optional members"
+    },
+    {
+      "file": "parse/_lib/parsers/ISODayParser.ts",
+      "name": "ISODayParser.set",
+      "cause": "class with extends, type parameters or optional members"
+    },
+    {
+      "file": "parse/_lib/parsers/ISOTimezoneParser.ts",
+      "name": "ISOTimezoneParser.parse",
+      "cause": "class with extends, type parameters or optional members"
+    },
+    {
+      "file": "parse/_lib/parsers/ISOTimezoneParser.ts",
+      "name": "ISOTimezoneParser.set",
+      "cause": "class with extends, type parameters or optional members"
+    },
+    {
+      "file": "parse/_lib/parsers/ISOTimezoneWithZParser.ts",
+      "name": "ISOTimezoneWithZParser.parse",
+      "cause": "class with extends, type parameters or optional members"
+    },
+    {
+      "file": "parse/_lib/parsers/ISOTimezoneWithZParser.ts",
+      "name": "ISOTimezoneWithZParser.set",
+      "cause": "class with extends, type parameters or optional members"
+    },
+    {
+      "file": "parse/_lib/parsers/ISOWeekParser.ts",
+      "name": "ISOWeekParser.parse",
+      "cause": "class with extends, type parameters or optional members"
+    },
+    {
+      "file": "parse/_lib/parsers/ISOWeekParser.ts",
+      "name": "ISOWeekParser.validate",
+      "cause": "class with extends, type parameters or optional members"
+    },
+    {
+      "file": "parse/_lib/parsers/ISOWeekParser.ts",
+      "name": "ISOWeekParser.set",
+      "cause": "class with extends, type parameters or optional members"
+    },
+    {
+      "file": "parse/_lib/parsers/ISOWeekYearParser.ts",
+      "name": "ISOWeekYearParser.parse",
+      "cause": "class with extends, type parameters or optional members"
+    },
+    {
+      "file": "parse/_lib/parsers/ISOWeekYearParser.ts",
+      "name": "ISOWeekYearParser.set",
+      "cause": "class with extends, type parameters or optional members"
+    },
+    {
+      "file": "parse/_lib/parsers/LocalDayParser.ts",
+      "name": "LocalDayParser.parse",
+      "cause": "class with extends, type parameters or optional members"
+    },
+    {
+      "file": "parse/_lib/parsers/LocalDayParser.ts",
+      "name": "LocalDayParser.validate",
+      "cause": "class with extends, type parameters or optional members"
+    },
+    {
+      "file": "parse/_lib/parsers/LocalDayParser.ts",
+      "name": "LocalDayParser.set",
+      "cause": "class with extends, type parameters or optional members"
+    },
+    {
+      "file": "parse/_lib/parsers/LocalWeekParser.ts",
+      "name": "LocalWeekParser.parse",
+      "cause": "class with extends, type parameters or optional members"
+    },
+    {
+      "file": "parse/_lib/parsers/LocalWeekParser.ts",
+      "name": "LocalWeekParser.validate",
+      "cause": "class with extends, type parameters or optional members"
+    },
+    {
+      "file": "parse/_lib/parsers/LocalWeekParser.ts",
+      "name": "LocalWeekParser.set",
+      "cause": "class with extends, type parameters or optional members"
+    },
+    {
+      "file": "parse/_lib/parsers/LocalWeekYearParser.ts",
+      "name": "LocalWeekYearParser.parse",
+      "cause": "class with extends, type parameters or optional members"
+    },
+    {
+      "file": "parse/_lib/parsers/LocalWeekYearParser.ts",
+      "name": "LocalWeekYearParser.validate",
+      "cause": "class with extends, type parameters or optional members"
+    },
+    {
+      "file": "parse/_lib/parsers/LocalWeekYearParser.ts",
+      "name": "LocalWeekYearParser.set",
+      "cause": "class with extends, type parameters or optional members"
+    },
+    {
+      "file": "parse/_lib/parsers/MinuteParser.ts",
+      "name": "MinuteParser.parse",
+      "cause": "class with extends, type parameters or optional members"
+    },
+    {
+      "file": "parse/_lib/parsers/MinuteParser.ts",
+      "name": "MinuteParser.validate",
+      "cause": "class with extends, type parameters or optional members"
+    },
+    {
+      "file": "parse/_lib/parsers/MinuteParser.ts",
+      "name": "MinuteParser.set",
+      "cause": "class with extends, type parameters or optional members"
+    },
+    {
+      "file": "parse/_lib/parsers/MonthParser.ts",
+      "name": "MonthParser.parse",
+      "cause": "class with extends, type parameters or optional members"
+    },
+    {
+      "file": "parse/_lib/parsers/MonthParser.ts",
+      "name": "MonthParser.validate",
+      "cause": "class with extends, type parameters or optional members"
+    },
+    {
+      "file": "parse/_lib/parsers/MonthParser.ts",
+      "name": "MonthParser.set",
+      "cause": "class with extends, type parameters or optional members"
+    },
+    {
+      "file": "parse/_lib/parsers/QuarterParser.ts",
+      "name": "QuarterParser.parse",
+      "cause": "class with extends, type parameters or optional members"
+    },
+    {
+      "file": "parse/_lib/parsers/QuarterParser.ts",
+      "name": "QuarterParser.validate",
+      "cause": "class with extends, type parameters or optional members"
+    },
+    {
+      "file": "parse/_lib/parsers/QuarterParser.ts",
+      "name": "QuarterParser.set",
+      "cause": "class with extends, type parameters or optional members"
+    },
+    {
+      "file": "parse/_lib/parsers/SecondParser.ts",
+      "name": "SecondParser.parse",
+      "cause": "class with extends, type parameters or optional members"
+    },
+    {
+      "file": "parse/_lib/parsers/SecondParser.ts",
+      "name": "SecondParser.validate",
+      "cause": "class with extends, type parameters or optional members"
+    },
+    {
+      "file": "parse/_lib/parsers/SecondParser.ts",
+      "name": "SecondParser.set",
+      "cause": "class with extends, type parameters or optional members"
+    },
+    {
+      "file": "parse/_lib/parsers/StandAloneLocalDayParser.ts",
+      "name": "StandAloneLocalDayParser.parse",
+      "cause": "class with extends, type parameters or optional members"
+    },
+    {
+      "file": "parse/_lib/parsers/StandAloneLocalDayParser.ts",
+      "name": "StandAloneLocalDayParser.validate",
+      "cause": "class with extends, type parameters or optional members"
+    },
+    {
+      "file": "parse/_lib/parsers/StandAloneLocalDayParser.ts",
+      "name": "StandAloneLocalDayParser.set",
+      "cause": "class with extends, type parameters or optional members"
+    },
+    {
+      "file": "parse/_lib/parsers/StandAloneMonthParser.ts",
+      "name": "StandAloneMonthParser.parse",
+      "cause": "class with extends, type parameters or optional members"
+    },
+    {
+      "file": "parse/_lib/parsers/StandAloneMonthParser.ts",
+      "name": "StandAloneMonthParser.validate",
+      "cause": "class with extends, type parameters or optional members"
+    },
+    {
+      "file": "parse/_lib/parsers/StandAloneMonthParser.ts",
+      "name": "StandAloneMonthParser.set",
+      "cause": "class with extends, type parameters or optional members"
+    },
+    {
+      "file": "parse/_lib/parsers/StandAloneQuarterParser.ts",
+      "name": "StandAloneQuarterParser.parse",
+      "cause": "class with extends, type parameters or optional members"
+    },
+    {
+      "file": "parse/_lib/parsers/StandAloneQuarterParser.ts",
+      "name": "StandAloneQuarterParser.validate",
+      "cause": "class with extends, type parameters or optional members"
+    },
+    {
+      "file": "parse/_lib/parsers/StandAloneQuarterParser.ts",
+      "name": "StandAloneQuarterParser.set",
+      "cause": "class with extends, type parameters or optional members"
+    },
+    {
+      "file": "parse/_lib/parsers/TimestampMillisecondsParser.ts",
+      "name": "TimestampMillisecondsParser.parse",
+      "cause": "class with extends, type parameters or optional members"
+    },
+    {
+      "file": "parse/_lib/parsers/TimestampMillisecondsParser.ts",
+      "name": "TimestampMillisecondsParser.set",
+      "cause": "class with extends, type parameters or optional members"
+    },
+    {
+      "file": "parse/_lib/parsers/TimestampSecondsParser.ts",
+      "name": "TimestampSecondsParser.parse",
+      "cause": "class with extends, type parameters or optional members"
+    },
+    {
+      "file": "parse/_lib/parsers/TimestampSecondsParser.ts",
+      "name": "TimestampSecondsParser.set",
+      "cause": "class with extends, type parameters or optional members"
+    },
+    {
+      "file": "parse/_lib/parsers/YearParser.ts",
+      "name": "YearParser.parse",
+      "cause": "class with extends, type parameters or optional members"
+    },
+    {
+      "file": "parse/_lib/parsers/YearParser.ts",
+      "name": "YearParser.validate",
+      "cause": "class with extends, type parameters or optional members"
+    },
+    {
+      "file": "parse/_lib/parsers/YearParser.ts",
+      "name": "YearParser.set",
+      "cause": "class with extends, type parameters or optional members"
+    },
+    {
+      "file": "parse/_lib/utils.ts",
+      "name": "mapValue",
+      "cause": "Expected bigint, number, boolean or string beside null",
+      "then": "not asked"
+    },
+    {
+      "file": "parse/_lib/utils.ts",
+      "name": "parseNumericPattern",
+      "cause": "RegExp is a built-in object. Pass the values that the function needs instead",
+      "then": "not asked"
+    },
+    {
+      "file": "parse/_lib/utils.ts",
+      "name": "parseTimezonePattern",
+      "cause": "RegExp is a built-in object. Pass the values that the function needs instead",
+      "then": "not asked"
+    },
+    {
+      "file": "parse/_lib/utils.ts",
+      "name": "parseAnyDigitsSigned",
+      "cause": "Expected bigint, number, boolean or string beside null",
+      "then": "not asked"
+    },
+    {
+      "file": "parse/_lib/utils.ts",
+      "name": "parseNDigits",
+      "cause": "Expected bigint, number, boolean or string beside null",
+      "then": "not asked"
+    },
+    {
+      "file": "parse/_lib/utils.ts",
+      "name": "parseNDigitsSigned",
+      "cause": "Expected bigint, number, boolean or string beside null",
+      "then": "not asked"
+    },
+    {
+      "file": "parse/_lib/utils.ts",
+      "name": "normalizeTwoDigitYear",
+      "cause": "Expected local with initializer",
+      "then": "not asked"
+    },
+    {
+      "file": "parse/index.ts",
+      "name": "parse",
+      "cause": "536: escapedStringRegExp is a module constant whose value is unknown here. Initialize it with literals, operators, earlier constants of its file and Math or Num",
+      "then": "not asked"
+    },
+    {
+      "file": "parseISO/index.ts",
+      "name": "parseISO",
+      "cause": "Unsupported expression: ArrowFunction",
+      "then": "Unsupported expression: ArrowFunction"
+    },
+    {
+      "file": "parseJSON/index.ts",
+      "name": "parseJSON",
+      "cause": "String method match is unsupported",
+      "then": "String method match is unsupported"
+    },
+    {
+      "file": "previousDay/index.ts",
+      "name": "previousDay",
+      "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "verifiesWith": "+ global isNaN"
+    },
+    {
+      "file": "previousFriday/index.ts",
+      "name": "previousFriday",
+      "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "verifiesWith": "+ global isNaN"
+    },
+    {
+      "file": "previousMonday/index.ts",
+      "name": "previousMonday",
+      "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "verifiesWith": "+ global isNaN"
+    },
+    {
+      "file": "previousSaturday/index.ts",
+      "name": "previousSaturday",
+      "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "verifiesWith": "+ global isNaN"
+    },
+    {
+      "file": "previousSunday/index.ts",
+      "name": "previousSunday",
+      "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "verifiesWith": "+ global isNaN"
+    },
+    {
+      "file": "previousThursday/index.ts",
+      "name": "previousThursday",
+      "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "verifiesWith": "+ global isNaN"
+    },
+    {
+      "file": "previousTuesday/index.ts",
+      "name": "previousTuesday",
+      "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "verifiesWith": "+ global isNaN"
+    },
+    {
+      "file": "previousWednesday/index.ts",
+      "name": "previousWednesday",
+      "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "verifiesWith": "+ global isNaN"
+    },
+    {
+      "file": "roundToNearestHours/index.ts",
+      "name": "roundToNearestHours",
+      "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "then": "Only direct calls to verified functions are supported"
+    },
+    {
+      "file": "roundToNearestMinutes/index.ts",
+      "name": "roundToNearestMinutes",
+      "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "then": "Only direct calls to verified functions are supported"
+    },
+    {
+      "file": "set/index.ts",
+      "name": "set",
+      "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "then": "A local for new Date(x) must be a const in a statement of its own"
+    },
+    {
+      "file": "setDate/index.ts",
+      "name": "setDate",
+      "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "verifiesWith": "+ Date arguments and results, generics over Date"
+    },
+    {
+      "file": "setDay/index.ts",
+      "name": "setDay",
+      "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "then": "Unsupported float64 remainder. Only the literal 1 can divide a floating-point number, as in x % 1"
+    },
+    {
+      "file": "setDayOfYear/index.ts",
+      "name": "setDayOfYear",
+      "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "verifiesWith": "+ Date arguments and results, generics over Date"
+    },
+    {
+      "file": "setDefaultOptions/index.ts",
+      "name": "setDefaultOptions",
+      "cause": "Expected bigint, number, boolean or string, found DefaultOptions",
+      "then": "Expected bigint, number, boolean or string, found DefaultOptions"
+    },
+    {
+      "file": "setHours/index.ts",
+      "name": "setHours",
+      "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "verifiesWith": "+ Date arguments and results, generics over Date"
+    },
+    {
+      "file": "setISODay/index.ts",
+      "name": "setISODay",
+      "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "verifiesWith": "+ global isNaN"
+    },
+    {
+      "file": "setISOWeek/index.ts",
+      "name": "setISOWeek",
+      "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "verifiesWith": "+ object spread"
+    },
+    {
+      "file": "setISOWeekYear/index.ts",
+      "name": "setISOWeekYear",
+      "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "then": "A local for new Date(x) must be a const in a statement of its own"
+    },
+    {
+      "file": "setMilliseconds/index.ts",
+      "name": "setMilliseconds",
+      "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "verifiesWith": "+ Date arguments and results, generics over Date"
+    },
+    {
+      "file": "setMinutes/index.ts",
+      "name": "setMinutes",
+      "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "verifiesWith": "+ Date arguments and results, generics over Date"
+    },
+    {
+      "file": "setMonth/index.ts",
+      "name": "setMonth",
+      "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "verifiesWith": "+ Date arguments and results, generics over Date"
+    },
+    {
+      "file": "setQuarter/index.ts",
+      "name": "setQuarter",
+      "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "verifiesWith": "+ Date arguments and results, generics over Date"
+    },
+    {
+      "file": "setSeconds/index.ts",
+      "name": "setSeconds",
+      "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "verifiesWith": "+ Date arguments and results, generics over Date"
+    },
+    {
+      "file": "setWeek/index.ts",
+      "name": "setWeek",
+      "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "verifiesWith": "+ default options"
+    },
+    {
+      "file": "setWeekYear/index.ts",
+      "name": "setWeekYear",
+      "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "then": "Unverified callee differenceInCalendarDays"
+    },
+    {
+      "file": "setYear/index.ts",
+      "name": "setYear",
+      "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "verifiesWith": "+ global isNaN"
+    },
+    {
+      "file": "startOfDay/index.ts",
+      "name": "startOfDay",
+      "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "verifiesWith": "+ Date arguments and results, generics over Date"
+    },
+    {
+      "file": "startOfDecade/index.ts",
+      "name": "startOfDecade",
+      "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "verifiesWith": "+ Date arguments and results, generics over Date"
+    },
+    {
+      "file": "startOfHour/index.ts",
+      "name": "startOfHour",
+      "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "verifiesWith": "+ Date arguments and results, generics over Date"
+    },
+    {
+      "file": "startOfISOWeek/index.ts",
+      "name": "startOfISOWeek",
+      "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "verifiesWith": "+ object spread"
+    },
+    {
+      "file": "startOfISOWeekYear/index.ts",
+      "name": "startOfISOWeekYear",
+      "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "verifiesWith": "+ object spread"
+    },
+    {
+      "file": "startOfMinute/index.ts",
+      "name": "startOfMinute",
+      "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "verifiesWith": "+ Date arguments and results, generics over Date"
+    },
+    {
+      "file": "startOfMonth/index.ts",
+      "name": "startOfMonth",
+      "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "verifiesWith": "+ Date arguments and results, generics over Date"
+    },
+    {
+      "file": "startOfQuarter/index.ts",
+      "name": "startOfQuarter",
+      "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "then": "Unsupported float64 remainder. Only the literal 1 can divide a floating-point number, as in x % 1"
+    },
+    {
+      "file": "startOfSecond/index.ts",
+      "name": "startOfSecond",
+      "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "verifiesWith": "+ Date arguments and results, generics over Date"
+    },
+    {
+      "file": "startOfToday/index.ts",
+      "name": "startOfToday",
+      "cause": "Only direct calls to verified functions are supported",
+      "verifiesWith": "+ Date.now"
+    },
+    {
+      "file": "startOfTomorrow/index.ts",
+      "name": "startOfTomorrow",
+      "cause": "Only direct calls to verified functions are supported",
+      "verifiesWith": "+ Date arguments and results, generics over Date"
+    },
+    {
+      "file": "startOfWeek/index.ts",
+      "name": "startOfWeek",
+      "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "verifiesWith": "+ default options"
+    },
+    {
+      "file": "startOfWeekYear/index.ts",
+      "name": "startOfWeekYear",
+      "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "verifiesWith": "+ default options"
+    },
+    {
+      "file": "startOfYear/index.ts",
+      "name": "startOfYear",
+      "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "verifiesWith": "+ Date arguments and results, generics over Date"
+    },
+    {
+      "file": "startOfYesterday/index.ts",
+      "name": "startOfYesterday",
+      "cause": "Only direct calls to verified functions are supported",
+      "verifiesWith": "+ Date arguments and results, generics over Date"
+    },
+    {
+      "file": "sub/index.ts",
+      "name": "sub",
+      "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "then": "Name each field in this pattern, without rest elements, defaults or computed keys"
+    },
+    {
+      "file": "subBusinessDays/index.ts",
+      "name": "subBusinessDays",
+      "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "then": "Unverified callee addBusinessDays"
+    },
+    {
+      "file": "subDays/index.ts",
+      "name": "subDays",
+      "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "verifiesWith": "+ global isNaN"
+    },
+    {
+      "file": "subHours/index.ts",
+      "name": "subHours",
+      "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "verifiesWith": "+ Date arguments and results, generics over Date"
+    },
+    {
+      "file": "subISOWeekYears/index.ts",
+      "name": "subISOWeekYears",
+      "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "then": "Unverified callee addISOWeekYears"
+    },
+    {
+      "file": "subMilliseconds/index.ts",
+      "name": "subMilliseconds",
+      "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "verifiesWith": "+ Date arguments and results, generics over Date"
+    },
+    {
+      "file": "subMinutes/index.ts",
+      "name": "subMinutes",
+      "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "verifiesWith": "+ Date arguments and results, generics over Date"
+    },
+    {
+      "file": "subMonths/index.ts",
+      "name": "subMonths",
+      "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "verifiesWith": "+ global isNaN"
+    },
+    {
+      "file": "subQuarters/index.ts",
+      "name": "subQuarters",
+      "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "verifiesWith": "+ global isNaN"
+    },
+    {
+      "file": "subSeconds/index.ts",
+      "name": "subSeconds",
+      "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "verifiesWith": "+ Date arguments and results, generics over Date"
+    },
+    {
+      "file": "subWeeks/index.ts",
+      "name": "subWeeks",
+      "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "verifiesWith": "+ global isNaN"
+    },
+    {
+      "file": "subYears/index.ts",
+      "name": "subYears",
+      "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "verifiesWith": "+ global isNaN"
+    },
+    {
+      "file": "toDate/index.ts",
+      "name": "toDate",
+      "cause": "type parameter joined with other types"
+    },
+    {
+      "file": "tp/isSaturday/index.ts",
+      "name": "tpIsSaturday",
+      "cause": "ZonedDateTime is a built-in object. Pass the values that the function needs instead",
+      "then": "ZonedDateTime is a built-in object. Pass the values that the function needs instead"
+    },
+    {
+      "file": "tp/isSunday/index.ts",
+      "name": "tpIsSunday",
+      "cause": "ZonedDateTime is a built-in object. Pass the values that the function needs instead",
+      "then": "ZonedDateTime is a built-in object. Pass the values that the function needs instead"
+    },
+    {
+      "file": "tp/isWeekend/index.ts",
+      "name": "tpIsWeekend",
+      "cause": "ZonedDateTime is a built-in object. Pass the values that the function needs instead",
+      "then": "ZonedDateTime is a built-in object. Pass the values that the function needs instead"
+    },
+    {
+      "file": "transpose/index.ts",
+      "name": "transpose",
+      "cause": "A type parameter can only be joined with null or undefined, found ResultDate | GenericDateConstructor<ResultDate> | ContextFn<ResultDate>. Give each type a para",
+      "then": "not asked"
+    }
+  ]
+}
