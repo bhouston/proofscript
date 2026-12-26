@@ -228,6 +228,38 @@ describe('calls', () => {
   });
 });
 
+// Without a key that the called function reads, no input stands for the object.
+describe('an object that can be missing where the called function reads no key', () => {
+  const source = (param: string, body: string) => `type Row = { a: string; at: { b: string } };
+/** @ensures result === (r !== undefined) */
+export function there(r: Record<string, string> | undefined): boolean { return r !== undefined; }
+export function any(r: Record<string, string>): boolean { return true; }
+/** @ensures result === (r !== undefined) */
+export function row(r: { a: string } | undefined): boolean { return r !== undefined; }
+/** @ensures result */
+export function f(${param}): boolean { ${body} }`;
+  const outside = 'Array index out of bounds';
+  test.each([
+    ['xs: readonly { a: string }[]', 'return there(xs[5]);', outside],
+    ['xs: readonly { a: string }[]', 'return any(xs[5]!) && there({});', outside],
+    ['xs: readonly { a: string }[]', 'return row(xs[5]);', outside],
+    ['xs: readonly { a: string }[]', "return there(xs.find((x) => x.a === 'q'));", outside],
+    ['xs: readonly Row[]', 'return there(xs[5]!.at);', outside],
+    ['r: Row | null', 'return there(r!.at);', 'r can be null'],
+    ['r: Record<string, string> | undefined', 'return any(r!) && there({});', 'r can be undefined'],
+    ['r: Record<string, string> | undefined', 'return there(r);', 'Postcondition failed'],
+  ])('%s fails with %s', async (param, body, message) => {
+    expect(await check(source(param, body))).toEqual({ verified: ['there', 'any', 'row'], messages: [message] });
+  });
+  test.each([
+    ['xs: readonly { a: string }[]', 'return xs.length > 5 ? there(xs[5]) && any(xs[5]!) : true;'],
+    ['r: Row | null', 'return r === null || there(r.at);'],
+    ['r: Record<string, string> | undefined', 'return r === undefined || (there(r) && any(r));'],
+  ])('%s passes with %s', async (param, body) => {
+    expect(await check(source(param, body))).toEqual({ verified: ['there', 'any', 'row', 'f'], messages: [] });
+  });
+});
+
 test('JSDoc types', async () => {
   const source = (post: string) => `/** @param {Record<string, bigint>} r
  * @returns {bigint}
