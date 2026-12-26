@@ -28,7 +28,7 @@ import { classInvariants } from './methods.js';
 import { errorChecks } from './error-budget.js';
 import { sequenceRelations } from './lower-sequences.js';
 import { viewRelations } from './lower-views.js';
-import { constArrow } from './module-scope.js';
+import { constArrow, implementation, overloaded } from './module-scope.js';
 import { ownCall, ownFunction, ownLimit } from './module-writes.js';
 import type { Parsed } from './syntax.js';
 import { fail, findJsx } from './unsupported.js';
@@ -274,8 +274,14 @@ function insertClauses(file: string, input: string, functions: readonly Contract
         const written = fn?.type ?? ts.getJSDocReturnType(node);
         const generic =
           !method && fn && ts.getEffectiveTypeParameterDeclarations(fn).length > 0 && written?.kind !== predicate;
-        const declared = (method || generic || params.has(name)) && written;
-        const resultType = declared ? declared.getText() : 'ReturnType<typeof ' + name + '>';
+        // The type of an overloaded function has the results of its overloads, and they are not checked.
+        const own = !method && overloaded(node);
+        const declared = (method || generic || own || params.has(name)) && written;
+        const resultType = declared
+          ? own && declared.kind === predicate
+            ? 'boolean'
+            : declared.getText()
+          : 'ReturnType<typeof ' + name + '>';
         text += typescriptFile.test(file)
           ? '(result: ' + resultType + ') => '
           : '/** @param {' + resultType + '} result */ (result) => ';
@@ -520,6 +526,11 @@ export function annotate(
     const { name, fn } = ts.isFunctionDeclaration(node) ? { name: node.name, fn: node } : (constArrow(node) ?? {});
     return name && fn?.body ? [{ node, name: name.text, fn }] : [];
   });
+  for (const { node, fn } of functions) {
+    const tag = ts.getJSDocTags(node).find(({ tagName }) => tagName.text === 'ensures');
+    if (tag && overloaded(node) && !fn!.type && !ts.getJSDocReturnType(node))
+      reject(tag.getStart(), 'Declare the result type of the implementation. The overloads do not say what it returns');
+  }
   const inserted = insertClauses(file, input, functions, projected);
   if (inserted.malformed) reject(inserted.malformed.getStart(), expressionExpected(inserted.malformed.tagName.text));
   for (const { node } of functions)
@@ -535,7 +546,13 @@ export function annotate(
     )
       reject(
         offset,
-        strayTag(source, offset, 'Expected a contract tag on a top-level function or const arrow function'),
+        strayTag(
+          source,
+          offset,
+          source.statements.some((s) => implementation(s) && s.pos <= offset && offset < s.end)
+            ? 'An overload signature cannot have a contract. Write the contract on the implementation'
+            : 'Expected a contract tag on a top-level function or const arrow function',
+        ),
       );
   if (problems.size || inserted.malformed || !inserted.count) return rejected();
   const end = inserted.text.length;
