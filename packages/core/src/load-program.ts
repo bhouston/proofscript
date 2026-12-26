@@ -367,6 +367,7 @@ function inspectProgram(
   { bundled, projectPacks }: Packs,
   taken: ts.Identifier[],
   projected: boolean,
+  indexed: ts.TypeChecker | undefined,
 ) {
   const overloads = new Set<ts.Declaration>();
   const problems = [...redeclarations(program, bundled, projectPacks.size > 0, overloads), ...taken].map(
@@ -391,7 +392,7 @@ function inspectProgram(
         ...diagnostic(error),
         ...(!error.file && options.configFilePath && { file: options.configFilePath as string }),
       });
-  const untrusted: Untrusted = projected ? new Map() : untrustedStatements(program, overloads);
+  const untrusted: Untrusted = projected ? new Map() : untrustedStatements(program, overloads, indexed);
   // An augmentation changes the types of other files, so every proof may depend on it.
   for (const [node, distrust] of untrusted)
     if (
@@ -467,7 +468,8 @@ export function loadProgram(paths: string[], config: Settings, request: LoadRequ
   const { files, native } = nativeSources(roots, diagnostics);
   // A projection holds only checked functions, so project types must not stand
   // in for the imports and local types that it leaves out.
-  const options = checkerOptions(config.projected ? {} : config.compilerOptions);
+  const { exactOptionalPropertyTypes } = config.compilerOptions ?? {};
+  const options = checkerOptions(config.projected ? { exactOptionalPropertyTypes } : config.compilerOptions);
   const packs = selectPacks(ambient, config);
   diagnostics.push(...packs.diagnostics);
   const { program, calls, packSources, annotations, ...rewritten } = rewriteProgram(
@@ -489,7 +491,21 @@ export function loadProgram(paths: string[], config: Settings, request: LoadRequ
         .flatMap(globalValues),
     );
   const taken = globals.filter(({ text }) => limitName.test(text) || calls.has(text));
-  const { problems, untrusted } = inspectProgram(program, options, ambient, packs, taken, config.projected);
+  // The same files with the types that the project gives to a read by index. See `untrustedStatements`.
+  const indexed =
+    !config.projected && config.compilerOptions?.noUncheckedIndexedAccess
+      ? ts
+          .createProgram(
+            program.getRootFileNames(),
+            { ...options, noUncheckedIndexedAccess: true },
+            {
+              ...rewritten.host,
+              getSourceFile: (path) => program.getSourceFile(path),
+            },
+          )
+          .getTypeChecker()
+      : undefined;
+  const { problems, untrusted } = inspectProgram(program, options, ambient, packs, taken, config.projected, indexed);
   if (problems.length) return { rejected: [...diagnostics, ...problems] };
   const contracts = loadContracts(packSources, packs);
   diagnostics.push(...contracts.diagnostics);

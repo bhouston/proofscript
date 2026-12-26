@@ -751,29 +751,24 @@ export class Methods {
     return cls;
   }
 
+  /** A top-level function that a method calls. Its body is checked in each call, like that of a method. */
   helper(type: ClassRef) {
     const fn = this.declaration(type, ts.isFunctionDeclaration);
-    const stmt = fn?.body?.statements[0];
     if (
-      !fn ||
+      !fn?.body ||
       fn.asteriskToken ||
       fn.modifiers?.some((m) => m.kind === ts.SyntaxKind.AsyncKeyword) ||
-      fn.body?.statements.length !== 1 ||
-      !stmt ||
-      !ts.isReturnStatement(stmt) ||
-      !stmt.expression ||
-      hasMethodCall(stmt.expression) ||
-      reserved(fn) ||
       ts.getJSDocTags(fn).some((t) => t.tagName.text === 'numeric')
     )
-      throw new Error('Expected a pure single-return helper: ' + type.name);
+      throw new Error('Expected a synchronous top-level function: ' + type.name);
+    if (reserved(fn)) throw new Error(`Names and comments in the function ${type.name} cannot contain $ or an escape`);
     const shadowing = (node: ts.Node): void => {
       if (shadows(node)) throw new Error(shadowed(node.text));
       ts.forEachChild(node, shadowing);
     };
     shadowing(fn);
     rejectLostType(fn);
-    return { fn, body: stmt.expression };
+    return fn;
   }
 
   /** Set `inherited` to look in the base classes too. */

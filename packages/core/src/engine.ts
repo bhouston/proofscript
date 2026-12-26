@@ -3893,10 +3893,12 @@ async function solveAlone(
           if (!target)
             throw new Unsupported(loc, (unsupported?.has(name) ? 'Unverified callee ' : 'Unknown function ') + name);
           if (target === members) {
+            if (fn.expanded)
+              throw new Unsupported(loc, 'Recursion through ' + declaredName(fn.name) + ' is unsupported');
             if (!fn.decreases) throw new Unsupported(loc, 'Recursive call to ' + fn.name + ' requires decreases');
             continue;
           }
-          if (!verified.has(target)) throw new Unsupported(loc, 'Unverified callee ' + name);
+          if (!verified.has(target)) throw new Unsupported(loc, 'Unverified callee ' + declaredName(name));
           if (pass) inputs.push(proofs.get(target)!);
         }
       }
