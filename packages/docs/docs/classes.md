@@ -38,9 +38,9 @@ For a class with an `@invariant`, no constructor and no base class, RattleScript
 
 A method or accessor that RattleScript cannot check is reported, and the others in the file are still checked. With `--isolated`, this holds for functions too, also after a TypeScript error in one of them. A method that calls a rejected one, directly or through other methods, is rejected with `Unverified callee`. The same goes for reading a rejected getter, creating an object with a rejected constructor and calling a function whose code RattleScript cannot check.
 
-The code of a rejected method still counts. If it may replace a method, the methods that use that one are rejected, and if it plainly stores a string in a field, as in `this.count = 'a'`, so are the methods that read the field as a number. These problems reject the whole file: `eval`, code that may replace a built-in object such as `Math`, CommonJS, a contract tag on a function with a mistake or in a place where nothing reads it, a syntax error, a class that is assigned or declared again, and a rejected member of a class with an [invariant about an array of records](#check-interleaved-views-and-update-ranges).
+The code of a rejected method still counts. If it may replace a method, the methods that use that one are rejected, and if it [stores a value of another type](#getters-setters-and-replaced-methods) in a field, as in `this.count = 'a'`, so are the methods that read the field. These problems reject the whole file: `eval`, code that may replace a built-in object such as `Math`, CommonJS, a contract tag on a function with a mistake or in a place where nothing reads it, a syntax error, a class that is assigned or declared again, and a rejected member of a class with an [invariant about an array of records](#check-interleaved-views-and-update-ranges).
 
-The other methods still assume that each field holds a value of its declared type and that the class `@invariant` holds. RattleScript does not check that a rejected method, or one without a contract, respects this:
+The other methods still assume that each field holds a value of its declared type and that the class `@invariant` holds. RattleScript rejects them if it finds a value of another type:
 
 ```js
 class Point {}
@@ -51,17 +51,17 @@ export class Node {
   }
   /** @ensures result */
   has() {
-    return this.point !== null;
+    return this.point !== null; // Error: Field point is declared as Point but holds null
   }
-  /** @ensures result === this */
   clear() {
-    this.point = null; // Expected the declared class
-    return this;
+    this.point = null;
   }
 }
 ```
 
-RattleScript verifies `has` and reports `clear`, but `has` returns `false` after `clear`. A verified method is therefore only as good as the rest of its class: fix or remove every reported problem before you rely on it. If `clear` may store `null`, declare the field as `{Point | null}`.
+If `clear` may store `null`, declare the field as `{Point | null}`.
+
+RattleScript cannot tell the type of every value. It accepts `this.point = value` if the parameter `value` has no type, and then `has` can return `false` although it is verified. It does not check either that a rejected method, or one without a contract, keeps an `@invariant`. A verified method is therefore only as good as the rest of its class: fix or remove every reported problem before you rely on it.
 
 ### Objects of a class
 
@@ -405,7 +405,16 @@ RattleScript rejects a file when a name may not mean what its declaration says. 
 - A method, getter or field that a checked method uses and a subclass overrides, even with a member that has the same contract. A class with an unknown base class, such as a parameter of a mixin or a value of type `any`, counts as a subclass. A default check looks at the classes of every file that runs with the module. `--isolated` looks only in the checked file and the file that declares the class.
 - A field that a class and its base class declare with different types. A field keeps the type that its base class declares, also when a subclass assigns it without a type.
 - A field whose `@type` stands anywhere else, such as in another method or inside an `if`, unless the class field or a top-level constructor assignment declares the same type or a union that includes it. Only a nested `@type {number}` needs no such declaration. A comment on `other.data = data` counts too, unless `other` has a type or a value that shows it is an object of an unrelated class. Declare the type of `other` if RattleScript cannot tell.
-- A field that the module gives a value of another declared type, as in `this.count = names` with `@param {Array<string>} names`. The type can come from a cast, a parameter, a local, another field or the result of a function or method. A check such as `if (names !== null)` does not narrow it, but a cast does. A value without a known type is accepted and assumed to fit the field, as in `this.count = value` with an untyped `value`. So is a `number` in a field with a narrower numeric type, `null` or `undefined` in a field declared with an object type, and a value stored through an object whose class is unknown, as in `data.count = names`.
+- A field that the module gives a value of another type. Examples are `this.count = names` with `@param {Array<string>} names`, `this.visible++` in a `boolean` field, `this.total = price + ' USD'` in a `number` field, `this.page = this.count / 2` in an `int` field, `this.state = 'broken'` in a field of type `'on' | 'off'`, `this.point = null` in a field of a class type, and `this.sizes[0] = 'a'` or `this.sizes.push('a')` in an array of numbers. Patterns and loops count too, as in `[this.count] = ['a']`. The type can come from a comment or from what TypeScript infers in that file. A check such as `if (point !== null)` excludes `null` and `undefined`. Another check, such as one with `typeof`, does not narrow a declared type, but a cast does.
+
+  These stores are accepted and assumed to fit the field:
+
+  - A value whose type cannot be told, as in `this.count = value` with an untyped `value`, or a type that the file does not declare and that is not read as a number.
+  - A `number` in a field with a narrower numeric type, such as `int`.
+  - A value of type `Point | null`, if `Point` comes from another file and the method uses the value more than once. It may have checked for `null`.
+  - A value stored through an object whose class is unknown, as in `data.count = names`.
+
+- A field of type `(Once|Repeat)` that is read as a number, unless each name is a constant with a numeric value, or a type for numbers. The constants can be in the same file or in a file that it imports with a relative path. Import them with `import`, or with `/** @import { Once, Repeat } from './constants.js' */` if only comments use them.
 - An object literal in place of an instance of a class, as described in [objects of a class](#objects-of-a-class). So is an instance of an unrelated class that the module stores in a field declared with a class, and an object literal or an instance of a class that it stores in a field that holds an array, a `Map` or a `Set`.
 - A base class that cannot be resolved, such as a mixin call. Export the base class from the module that declares it, since re-exports are not followed.
 - A function or class that is assigned or declared a second time.

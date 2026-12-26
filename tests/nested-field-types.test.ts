@@ -362,7 +362,7 @@ test.each([
   ['new local', 'set() { const w = new B(); this.a = w; }', 'w'],
   ['alias of this', `set(v) { const self = this; self.a = ${typedArray} (v); }`, '(v)'],
   ['parameter of the class', `\n/** @param {A} b */\nset(b, v) { b.a = ${typedArray} (v); }`, '(v)'],
-  ['addition', '\n/** @param {string} v */\nset(v) { this.a += v; }', 'v'],
+  ['addition', '\n/** @param {string} v */\nset(v) { this.a += v; }', 'this.a += v'],
   ['Object.assign', '\n/** @param {string} v */\nset(v) { Object.assign(this, { a: v }); }', 'v'],
 ])('does not store a value of another type in a number: %s', async (_, members, value) => {
   const start = members.startsWith('constructor') ? 'a = 0;\n' : zero;
@@ -398,7 +398,7 @@ test.each([
   ['a store through an unknown object', '\n/** @param {string} v */\nset(b, v) { b.a = v; }'],
   ['a cycle', 'set() { this.a = this.a; let w = this.a; w = w; this.a = w; }'],
 ])('accepts a stored value: %s', async (_, members) => {
-  const more = other + '/** @typedef {number} N */\nconst last = 0;\n';
+  const more = other + '/** @typedef {number} N */\nconst Once = 1;\nconst Repeat = 2;\n';
   expect(await check(quick(cls(zero + members) + more))).toMatchObject({ verified: ['A.m'], messages: [] });
 });
 
@@ -627,7 +627,6 @@ test.each([
 test.each([
   ['instance', holder('new One()')],
   ['instance of a derived class', holder('new Two()')],
-  ['null first', holder('null', 'set() { this.one = new One(); }')],
   ['declared parameter', holder('new One()', '\n/** @param {One} o */\nset(o) { this.one = o; }')],
   ['untyped parameter', holder('v')],
   [
@@ -649,6 +648,10 @@ test.each([
   expect(await check(code)).toEqual({ verified: ['H.read'], messages: [] });
 });
 
+const notModeled = (key: string, type: string) =>
+  `Field ${key} has the type ${type}, which is not modeled as a number. ` +
+  'If it lists numeric constants, import their names with `import` or `@import`';
+
 // A number is comparable with zero or NaN. A string or an object can be neither.
 test.each([
   ["type E = 'x' | 'y'; type F = 'z';", false],
@@ -669,7 +672,7 @@ export class A {
 }`;
   const { verified, messages } = await check(code, false, 'ts', { 'other.ts': "export type E = 'x' | 'y';" });
   expect(verified).toEqual(valid ? ['A.m'] : []);
-  if (!valid) expect(messages).toContain('Field e has the type E | F, which is not modeled as a number');
+  if (!valid) expect(messages).toContain(notModeled('e', 'E | F'));
 });
 
 test('does not compare an alias that can be a number by identity', async () => {

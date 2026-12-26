@@ -100,7 +100,7 @@ export function lowerMethod(
   source: ts.SourceFile,
   name: string,
   sources: MethodSources,
-  methods = new Methods([source]),
+  methods = new Methods([source], sources),
   usage?: MethodFields,
   /** Read a plain number as a safe integer. */
   integers = false,
@@ -427,7 +427,7 @@ function lowerWith(
     if (!declared || (declared.sort === 'string') !== !!methods.stringFields(cls)?.has(key))
       return fail(node, 'Unsupported type of the field ' + key);
     if (declared === number || capacity) methods.checkNumber(cls, key);
-    if (declared.array) methods.checkContainer(cls, key, 'Array');
+    if (declared.array) methods.checkContainer(cls, key, 'Array', !declared.sequence && !declared.elements);
     if (declared.view) methods.checkContainer(cls, key, 'Float64Array');
     return declared;
   }

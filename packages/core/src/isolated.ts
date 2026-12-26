@@ -289,7 +289,7 @@ function project(
   untrusted: ReadonlySet<string>,
   methodSources: MethodSources,
 ): Parsed | Diagnostic {
-  const methods = new Methods([source]);
+  const methods = new Methods([source], methodSources);
   try {
     moduleWrites(source);
   } catch (e) {
@@ -300,7 +300,7 @@ function project(
   if (form) return error(form.getStart(), commonJsUnsupported);
   const pieces: Piece[] = [];
   const lowered: LoweredMethod[] = [];
-  const direct = new Methods([source]);
+  const direct = new Methods([source], methodSources);
   const problems: Diagnostic[] = [];
   // A position in the source, not in the projection.
   const inSource = (d: Diagnostic) => ({ ...d, file: d.file === source.fileName ? methodFile(d.file) : d.file });
