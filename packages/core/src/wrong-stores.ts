@@ -5,6 +5,7 @@ import { fieldChanges, type FieldChange } from './field-types.js';
 import { misfitsOf } from './method-source.js';
 import { misfitOf } from './methods.js';
 import { mayDerive } from './patches.js';
+import { typeErrors } from './undone-checks.js';
 import type { Location } from './ir.js';
 
 /** The problem of a field that some code gives a value of another type, for a class of the second pass. */
@@ -16,21 +17,6 @@ const otherCodes = new Set([2540, 2542, 2704, 2416]);
 // A property that does not exist gives undefined, and a cast can be wrong. In JavaScript, TypeScript often does not know
 // a property that is there.
 const typescriptCodes = new Set([2339, 2352, 2551, 7053]);
-
-/** The type errors of a file, also those that a comment such as `@ts-ignore` hides. */
-function typeErrors(source: ts.SourceFile, checker: ts.TypeChecker) {
-  const file = source as ts.SourceFile & { checkJsDirective?: object };
-  const { checkJsDirective } = file;
-  const codes = javascriptFile.test(source.fileName) ? otherCodes : new Set([...otherCodes, ...typescriptCodes]);
-  file.checkJsDirective = undefined;
-  try {
-    return (checker as ts.TypeChecker & { getDiagnostics(file: ts.SourceFile): ts.Diagnostic[] })
-      .getDiagnostics(file)
-      .map((error) => (codes.has(error.code) ? { ...error, code: 2322 } : error));
-  } finally {
-    file.checkJsDirective = checkJsDirective;
-  }
-}
 
 /** Whether a change can be one of a field. The type of a calculated key can list its names. */
 function changes({ key, node }: FieldChange, name: string, checker: ts.TypeChecker) {
@@ -76,7 +62,11 @@ export function wrongStores(
   const find = () =>
     files.flatMap((source) => {
       const line = (offset: number) => placeOf(source, offset).line;
-      const misfits = misfitsOf(source, checker, typeErrors(source, checker), line);
+      const codes = javascriptFile.test(source.fileName) ? otherCodes : new Set([...otherCodes, ...typescriptCodes]);
+      const errors = typeErrors(source, checker).map((error) =>
+        codes.has(error.code) ? { ...error, code: 2322 } : error,
+      );
+      const misfits = misfitsOf(source, checker, errors, line);
       return misfits.length ? [{ source, misfits, stores: fieldChanges(source) }] : [];
     });
   let wrong: ReturnType<typeof find> | undefined;

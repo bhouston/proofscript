@@ -52,8 +52,15 @@ export function bindingOf(use: ts.Identifier): ts.Identifier | undefined {
   return here.length === 1 ? here[0] : undefined;
 }
 
+const bindings = new WeakMap<ts.Identifier, ts.Identifier[]>();
 /** The declarations that a use of a name may refer to: several if one scope declares it again. */
 export function bindingsOf(use: ts.Identifier): ts.Identifier[] {
+  const cached = bindings.get(use) ?? findBindings(use);
+  bindings.set(use, cached);
+  return cached;
+}
+
+function findBindings(use: ts.Identifier): ts.Identifier[] {
   const declared = namesOf(use.getSourceFile()).get(use.text)!.filter(bindingName);
   let child: ts.Node = use;
   for (let node: ts.Node = use; node; node = node.parent) {

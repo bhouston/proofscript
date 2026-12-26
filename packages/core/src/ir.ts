@@ -114,6 +114,8 @@ export interface Location {
   /** One-based column number. */
   column: number;
 }
+/** Compares two places in one file. A negative number says that the first one is before the other. */
+export const byPlace = (a: Location, b: Location) => a.line - b.line || a.column - b.column;
 /** An error or an obligation that the verifier could not establish. */
 export interface Diagnostic extends Location {
   /** Description of the problem or failed obligation. */
