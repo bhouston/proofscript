@@ -74,6 +74,31 @@ test('binary32 inputs keep binary32 values', async () => {
   expect(Number(d.counterexample!.$result)).toBe(x * 0.5);
 });
 
+test.each(['a: float32, b: float32', 'a: float32 | null'])('%s costs the solver nothing if unused', async (inputs) => {
+  const source = `export function f(x: float64, ${inputs}): float64 ensures result === x; { return x; }`;
+  const d = await failure(source, { queryResourceLimit: 10_000 });
+  expect(d.message).toBe('Postcondition failed');
+  const { a } = d.counterexample!;
+  expect(a === 'null' || Object.is(Math.fround(Number(a)), Number(a))).toBe(true);
+  expect(d.irrelevant).toContain('a');
+});
+
+test('a binary32 input keeps its precision where only an assumption mentions it', async () => {
+  // No binary32 value is equal to 0.1.
+  const source = (type: string) => `
+    function same(a: ${type}): float64 ensures Object.is(result, a); { return a; }
+    export function f(a: ${type}): float64 ensures result !== 0.1; { return same(a); }`;
+  await verifies(source('float32'));
+  expect((await failure(source('float64'))).counterexample).toMatchObject({ a: '0.1', $result: '0.1' });
+});
+
+test('impossible preconditions on a binary32 input are reported', async () => {
+  const d = await failure(
+    'export function f(x: float64, a: float32): float64 requires a === 0.1; ensures result === x; { return x; }',
+  );
+  expect(d.message).toBe('Unsatisfiable preconditions');
+});
+
 test('NaN that breaks a strict equality suggests Object.is, and the suggestion works', async () => {
   const d = await failure(sum('ensures result === x + y;'));
   expect(d.message).toBe('Postcondition failed');
