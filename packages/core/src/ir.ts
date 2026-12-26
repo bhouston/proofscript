@@ -581,7 +581,7 @@ export interface Fn {
   inline?: boolean;
   // Returns nothing. The sort is then 'boolean', and the value says only that the function returned.
   void?: boolean;
-  // Declared by a library. Calls assume its contract, and the empty body is never checked.
+  // Declared by a library or marked with `@trusted`. Calls assume its contract, and its body is never checked.
   trusted?: boolean;
   loc: Location;
   // Unique in a run, and shown in reports. See functionNames.
