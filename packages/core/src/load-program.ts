@@ -33,7 +33,9 @@ import {
   untrustedStatements,
   type Untrusted,
 } from './untrusted.js';
-import { foreignInstance, sourceProgram } from './class-types.js';
+import { classLiterals, literalForClass, sourceProgram } from './class-types.js';
+import { usedClasses } from './patches.js';
+import { location } from './unsupported.js';
 import type { Diagnostic } from './ir.js';
 import type { Settings } from './settings.js';
 
@@ -48,8 +50,6 @@ export interface ClassInputs {
   distrusted: ReadonlyMap<string, ReadonlySet<string>>;
   /** Why objects may inherit more than the language says. */
   inherited: string | undefined;
-  /** What {@link foreignInstance} finds in the source of a file. */
-  foreign: (path: string) => Diagnostic | undefined;
 }
 
 /** What a caller of {@link loadProgram} needs besides the program itself. */
@@ -203,11 +203,20 @@ function rewriteProgram(
   };
   const sourceHost = { ...host, getSourceFile: read };
   let written: ts.Program | undefined;
-  const foreign = (path: string, source: ts.SourceFile) => {
-    if (classes) return classes.foreign(path);
-    if (!source.statements.some((node) => ts.isClassDeclaration(node) && hasContractTag(node))) return;
+  // An ordinary run has looked for these before it checks its classes.
+  const literalInstance = (path: string, { statements }: ts.SourceFile): Diagnostic | undefined => {
+    if (classes || !statements.some((node) => ts.isClassDeclaration(node) && hasContractTag(node))) return;
     written ??= sourceProgram(inputs.files, options, sourceHost);
-    return foreignInstance(written, written.getSourceFile(path)!);
+    const source = written.getSourceFile(path)!;
+    const checker = written.getTypeChecker();
+    const literals = classLiterals(source, checker);
+    if (!literals.length) return;
+    const files = written.getSourceFiles().filter((file) => !file.isDeclarationFile);
+    for (const node of source.statements) {
+      if (!ts.isClassDeclaration(node) || !hasContractTag(node)) continue;
+      const found = literalForClass(literals, usedClasses(node, checker, files).members, checker);
+      if (found) return { ...location(found.node), message: found.message };
+    }
   };
   // TypeScript's own library, read before the packs because they add to it.
   const libraryFiles = new Map<string, ts.SourceFile | undefined>();
@@ -286,7 +295,7 @@ function rewriteProgram(
         methodSources,
         classesOnly,
       );
-      const found = projected && annotated && !('message' in annotated) ? foreign(path, original) : undefined;
+      const found = projected && annotated && !('message' in annotated) ? literalInstance(path, original) : undefined;
       if (found) {
         const problems = ((annotated as Parsed).problems ?? []).map((d) => ({
           ...d,

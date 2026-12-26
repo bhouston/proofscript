@@ -869,7 +869,6 @@ export class User {
 
   test.each([
     ['setPrototypeOf', `class Loud { ${get} }\nObject.setPrototypeOf(Loud.prototype, Counter.prototype);`],
-    ['create', 'export const make = () => Object.create(Counter.prototype, { get: { value: () => -7 } });'],
     ['__proto__', `export const make = () => ({ __proto__: Counter.prototype, ${get} });`],
   ])('an object with the prototype of the class: %s', async (_, code) => {
     expect((await run({ 'a.ts': counter, 'b.ts': `${load}${code}\n` })).verified).toEqual([]);

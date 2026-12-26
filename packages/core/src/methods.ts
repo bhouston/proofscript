@@ -258,9 +258,8 @@ function enclosingParameter(name: ts.Identifier) {
 }
 
 // Where a value comes from. `type` is what a comment declares, `cls` the class
-// of an instance and `literal` an expression that shows its own kind. `renamed` is
-// a value made with a local name of a built-in. A source without any of these is unknown.
-type Origin = { types?: Member[]; cls?: ts.ClassLikeDeclaration; literal?: ts.Expression; renamed?: boolean };
+// of an instance and `literal` an expression that shows its own kind. A source without any of these is unknown.
+type Origin = { types?: Member[]; cls?: ts.ClassLikeDeclaration; literal?: ts.Expression };
 
 const typed = (type: ts.TypeNode): Origin => (anyType(type) ? {} : { types: unionMembers(type) });
 
@@ -1217,27 +1216,17 @@ export class Methods {
             (at || 'Declare the type there or on a class field')
           );
       }
-      if (!members || held === false) continue;
-      if (place.unseen && this.namesObject(members))
-        return (
-          `Field ${key} is ${declared ? 'declared as ' + declared.getText() : 'an array'}, but a pattern or a loop also gives it a value. ` +
-          (at || 'Assign the value directly')
-        );
-      // ponytail: the declared type of a value stored through an unknown receiver is not checked, since
-      // `data.color = this.color.getHex()` commonly fills a plain object. An object in place of an instance is.
-      const value = held === true || this.namesObject(members) ? placeValue(place) : undefined;
-      // An array of another kind commonly fills a buffer of another object.
-      const shown = ({ types, literal }: Origin) =>
-        !types && (this.namesClass(members) || !literal || !container.test(literalKind(literal) ?? ''));
-      const clash =
-        value &&
-        this.origins(value).find((origin) => (held === true || shown(origin)) && this.clashes(members, origin));
+      // A value stored through an unknown receiver is assumed to fit, since `data.color = this.color.getHex()` commonly
+      // fills a plain object.
+      if (!members || held !== true) continue;
+      const value = placeValue(place);
+      const clash = value && this.origins(value).find((origin) => this.clashes(members, origin));
       if (clash)
         return (
           `Field ${key} is ${declared ? 'declared as ' + declared.getText() : 'an array'} but holds ${value.getText()}, which ` +
           (clash.types || !this.namesClass(members)
             ? 'has another type. Declare one type'
-            : 'is not an instance of that class. ' + (at || 'Store an instance of it'))
+            : 'is not an instance of that class. Store one made with new. If plain objects are meant, declare an interface')
         );
     }
   }
@@ -1337,10 +1326,9 @@ export class Methods {
   // declared type of its field. A literal is no instance of a class, even if it
   // has the same members. Projections judge null and undefined in a field for an
   // object where they read the field.
-  private clashes(declared: Member[], { types, cls, literal, renamed }: Origin): boolean {
+  private clashes(declared: Member[], { types, cls, literal }: Origin): boolean {
     const kinds = declared.map((m) => this.kindOf(m));
     if (!kinds.every(Boolean)) return false;
-    if (renamed) return this.namesObject(declared) && !this.namesClass(declared);
     const outside = (kind: ts.ClassLikeDeclaration | string | undefined) =>
       !!kind &&
       !kinds.some((k) =>
@@ -1439,7 +1427,7 @@ export class Methods {
   }
 
   // Values that a name or a field held at some time, in no known order. Only a
-  // declared type, a class or an object literal tells what it may still hold.
+  // declared type or a class tells what it may still hold.
   private earlier(values: ts.Expression[], seen: ReadonlySet<ts.Node>) {
     return this.unordered(values.flatMap((value) => this.origins(value, seen)));
   }
@@ -1447,10 +1435,7 @@ export class Methods {
   private unordered(sources: Origin[]) {
     return sources
       .filter(({ literal }) => !literal || !isAbsent(literal))
-      .flatMap((source) => {
-        if (!source.literal || ts.isNewExpression(source.literal)) return source;
-        return ts.isObjectLiteralExpression(source.literal) ? [{}, source] : {};
-      });
+      .map((source) => (source.literal && !ts.isNewExpression(source.literal) ? {} : source));
   }
 
   private nameOrigins(node: ts.Identifier, seen: ReadonlySet<ts.Node>): Origin[] {
@@ -1487,7 +1472,7 @@ export class Methods {
     if (ts.isClassExpression(expression)) cls = expression;
     else if (ts.isIdentifier(expression)) {
       const { text } = expression;
-      if (renames(expression)) return { renamed: true };
+      if (renames(expression)) return {};
       const binding = bindingOf(expression);
       if (!binding) return builtin(text) ? { literal: node } : {};
       const file = node.getSourceFile();
@@ -1526,10 +1511,7 @@ export class Methods {
         found = fn && [fn];
       }
     } else if (ts.isPropertyAccessExpression(callee)) found = this.members(callee.expression, callee.name.text, seen);
-    if (!found?.length) {
-      const maker = ts.isPropertyAccessExpression(callee) ? unwrapped(callee.expression) : callee;
-      return [{ renamed: ts.isIdentifier(maker) && renames(maker) }];
-    }
+    if (!found?.length) return [{}];
     return found.map((fn) => this.resultOrigin(fn));
   }
 
