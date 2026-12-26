@@ -280,6 +280,27 @@ function coalesce(node: ts.BinaryExpression, left: Typed, right: Typed): Typed {
   return { sort, expr };
 }
 
+/**
+ * Whether an expression names an array, a Map or a Set. It is true as a condition and equals neither null nor undefined.
+ * A record is left out, because TypeScript accepts the false value '' for a type such as { length: number }.
+ */
+function neverMissing(lowering: Lowering, node: ts.Expression, scope: Scope): boolean {
+  if (ts.isParenthesizedExpression(node)) return neverMissing(lowering, node.expression, scope);
+  if (!ts.isIdentifier(node)) return false;
+  const { checker, recordParams } = lowering;
+  const nil = nilOf(checker.getTypeAtLocation(node));
+  if (nil.null || nil.undefined) return false;
+  const sort = scope.get(lowering.irName(node));
+  return isArray(sort) || isCollection(sort) || !!recordParams.get(checker.getSymbolAtLocation(node)!)?.array;
+}
+
+/** Whether a name is the global undefined, which has no declaration. */
+const isUndefined = ({ checker }: Lowering, node: ts.Expression, scope: Scope) =>
+  ts.isIdentifier(node) &&
+  node.text === 'undefined' &&
+  !checker.getSymbolAtLocation(node)?.declarations?.length &&
+  !scope.has('#undefined');
+
 function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode, use: Use): Typed {
   const { checker, constants, functions, mixed, float64, ghosts, records, methods } = lowering;
   const updated = lowering.updates.get(node);
@@ -332,14 +353,7 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
   }
   if (lowering.nullable) {
     if (node.kind === ts.SyntaxKind.NullKeyword) return nothing(null, loc);
-    // The global has no declaration.
-    if (
-      ts.isIdentifier(node) &&
-      node.text === 'undefined' &&
-      !checker.getSymbolAtLocation(node)?.declarations?.length &&
-      !scope.has('#undefined')
-    )
-      return nothing(undefined, loc);
+    if (isUndefined(lowering, node, scope)) return nothing(undefined, loc);
     if (ts.isNonNullExpression(node)) {
       const value = lowering.expression(node.expression, scope, mode);
       if (value.sort === 'unknown') fail(node, untested('!'));
@@ -362,7 +376,23 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
     if (value.sort === 'object') fail(node, 'Nullish coalescing of objects is unsupported');
     return value;
   }
+  const always = (value: boolean): Typed => ({ sort: 'boolean', expr: { kind: 'literal', value, loc } });
+  if (use.condition && neverMissing(lowering, node, scope)) return always(true);
+  if (
+    ts.isBinaryExpression(node) &&
+    node.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken &&
+    neverMissing(lowering, node.left, scope)
+  )
+    return lowering.expression(node.right, scope, mode);
   if (ts.isBinaryExpression(node) && /^[!=]==?$/.test(node.operatorToken.getText())) {
+    const differs = node.operatorToken.getText()[0] === '!';
+    const missing = (side: ts.Expression) =>
+      side.kind === ts.SyntaxKind.NullKeyword || isUndefined(lowering, side, scope);
+    if (
+      (missing(node.right) && neverMissing(lowering, node.left, scope)) ||
+      (missing(node.left) && neverMissing(lowering, node.right, scope))
+    )
+      return always(differs);
     const nil = (side: ts.Expression) => side.kind === ts.SyntaxKind.NullKeyword;
     const present = nil(node.right)
       ? presence(lowering, node.left)
@@ -372,7 +402,7 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
     if (present)
       return {
         sort: 'boolean',
-        expr: node.operatorToken.getText()[0] === '!' ? present : { kind: 'unary', op: '!', operand: present, loc },
+        expr: differs ? present : { kind: 'unary', op: '!', operand: present, loc },
       };
   }
   const tested = lowering.nullable ? typeTest(lowering, node, scope, mode) : undefined;

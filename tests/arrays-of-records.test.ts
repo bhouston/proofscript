@@ -216,7 +216,7 @@ test.each([
   ['xs: S[]', 'if (!xs[0]) return 1; return 2;', identity],
   ['xs: S[]', 'for (const x of xs) if (x) return 1; return 2;', identity],
   ['xs: S[]', 'return xs.some((x) => x) ? 1 : 2;', identity],
-  ['xs: readonly S[]', 'return xs ? 1 : 2;', identity],
+  ['xs: readonly S[]', 'return xs === xs ? 1 : 2;', identity],
   ['xs: (S | Item)[]', 'return xs.length;', elements],
   ['xs: S[][]', 'return xs.length;', elements],
   ['xs: [S, S]', 'return xs[0].a;', 'Expected bigint, number, boolean or string'],
