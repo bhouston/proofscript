@@ -158,7 +158,7 @@ test.each([
   ['', 'Missing', "Cannot find name 'Missing'"],
 ])('the checker says what is wrong with a named return type: %s %s', async (declared, type, message) => {
   const { verified, messages } = await checkFiles({
-    'use.rts': make(declared, type, 'result').replace('return x', 'return { x }'),
+    'use.rts': make(declared, type).replace('result === x', 'true').replace('return x', 'return { x }'),
   });
   expect(verified).toEqual([]);
   expect(messages).toContainEqual(expect.stringContaining(message));
