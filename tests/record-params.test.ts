@@ -267,3 +267,20 @@ export function f(p: P, r: { readonly x: number }, w: { readonly x: float64; rea
   expect(report.verified).not.toContain('f');
   expect(report.diagnostics.map((d) => d.message).join('\n')).toContain(message);
 });
+
+test('a scalar that is read from a field can be compared', async () => {
+  const source = `type P = { readonly name: string; readonly at: { readonly tag: string } };
+/** @ensures result === (p.name.length === 0) */
+export function empty(p: P): boolean { return p.name.length === 0; }
+/** @ensures result === (p.at.tag.length !== p.name.length) */
+export function differ(p: P): boolean { return p.at.tag.length !== p.name.length; }
+/** @requires ps.length > 0
+ * @ensures result === (3 === ps[0].name.length) */
+export function first(ps: readonly P[]): boolean { return ps[0].name.length === 3; }
+export function initial(p: P): boolean { return p.name !== '' && p.name[0] === 'x'; }
+/** @ensures result */
+export function wrong(p: P): boolean { return p.name.length === 0; }`;
+  const report = await verify([save(source, 'ts')]);
+  expect(report.verified).toEqual(['empty', 'differ', 'first', 'initial']);
+  expect(report.diagnostics.map((d) => d.message)).toEqual(['Postcondition failed']);
+});

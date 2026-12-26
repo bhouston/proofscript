@@ -1934,6 +1934,16 @@ class Execution {
         }
         if (a.sort === 'float64' || b.sort === 'float64') {
           if (a.sort !== 'float64' || b.sort !== 'float64') throw new Unsupported(loc, 'Expected two floats');
+          const integerPart = (t: fp.FloatTerm, x: Expr): fp.Sum | undefined => {
+            const value = floatingLiteral(x);
+            if (t.integer) return fp.part(t.integer.z);
+            return Number.isSafeInteger(value) ? fp.part(this.ctx.Int.val(value!)) : undefined;
+          };
+          const [leftPart, rightPart] = [integerPart(a, e.left), integerPart(b, e.right)];
+          if ((a.sum && rightPart) || (b.sum && leftPart)) {
+            const comparison = compareIntegers(e.op, (leftPart ?? a.sum!).z, (rightPart ?? b.sum!).z);
+            if (comparison) return bool(comparison);
+          }
           // Promotion is exact for safe integers. Keep quantified Object.is
           // checks in integer arithmetic instead of bit-blasting both casts.
           // A widened safe integer (for example a string length), a scaled one
@@ -2028,6 +2038,12 @@ class Execution {
           if (result && e.op === '*') {
             if (b.integer) result.product = { factor: a, bound: b.integer };
             else if (a.integer) result.product = { factor: b, bound: a.integer };
+          }
+          const [x, y] = [leftPart ?? a.sum, rightPart ?? b.sum];
+          if (result && x && y && (e.op === '+' || e.op === '-')) {
+            const nonnegative = e.op === '+' && x.nonnegative && y.nonnegative;
+            if (nonnegative || (leftPart && rightPart))
+              result.sum = { z: e.op === '+' ? x.z.add(y.z) : x.z.sub(y.z), nonnegative };
           }
           if (result) return { ...result, ...quotient, scaledUnit: fp.scaleUnit(e.op, a, b) };
           throw new Unsupported(loc, 'Unsupported floating-point operation ' + e.op);
