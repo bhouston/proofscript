@@ -5,8 +5,9 @@ import { methodContracts } from './jsdoc.js';
 import { withNumericTypes } from './jsdoc-numeric.js';
 import type { ClassInputs } from './load-program.js';
 import { libraryTypes, type Libraries } from './library.js';
-import { undoneChecks } from './undone-checks.js';
+import { hiddenMisfits } from './undone-checks.js';
 import { locate } from './unsupported.js';
+import type { WrongStore } from './wrong-stores.js';
 
 const core = '@rattlescript/core';
 
@@ -32,28 +33,70 @@ export interface Misfit {
   message: string;
   /** The value of an assignment fits if it is not null, or if it is one of the literals of the type. */
   provable: boolean;
+  /** The value of an assignment is a parameter with several types, such as an optional one, and one of them fits. */
+  parameter?: boolean;
 }
 
 // Errors about an unknown name or module do not count, because the program does not have every file.
 const misfitCodes = new Set([2322, 2345, 2356, 2362, 2363, 2365, 2405, 2447, 2559, 2739, 2740, 2741, 2769, 2790, 2820]);
 
-/** Whether the solver can prove that the value of an assignment to the node at a place fits. */
-function provable(source: ts.SourceFile, start: number, end: number, checker: ts.TypeChecker): boolean {
-  const visit = (node: ts.Node): boolean => {
-    if (node.pos > start || node.end < end) return false;
+/** How the value of an assignment to the node at a place can fit although its type does not. */
+function mayFit(
+  source: ts.SourceFile,
+  start: number,
+  end: number,
+  checker: ts.TypeChecker,
+): Pick<Misfit, 'provable' | 'parameter'> {
+  const visit = (node: ts.Node): ts.BinaryExpression | undefined => {
+    if (node.pos > start || node.end < end) return;
     if (
       !ts.isBinaryExpression(node) ||
       node.operatorToken.kind !== ts.SyntaxKind.EqualsToken ||
       node.left.getStart() !== start ||
       node.left.end !== end
     )
-      return !!ts.forEachChild(node, visit);
-    const type = checker.getTypeAtLocation(node.right);
-    const rest = (type.isUnion() ? type.types : [type]).filter(({ flags }) => !(flags & ts.TypeFlags.Null));
-    const target = checker.getBaseTypeOfLiteralType(checker.getTypeAtLocation(node.left));
-    return rest.length > 0 && rest.every((member) => checker.isTypeAssignableTo(member, target));
+      return ts.forEachChild(node, visit);
+    return node;
   };
-  return visit(source);
+  const store = visit(source);
+  if (!store) return { provable: false };
+  const type = checker.getTypeAtLocation(store.right);
+  const types = type.isUnion() ? type.types : [type];
+  const target = checker.getBaseTypeOfLiteralType(checker.getTypeAtLocation(store.left));
+  const fits = (member: ts.Type) => checker.isTypeAssignableTo(member, target);
+  const rest = types.filter(({ flags }) => !(flags & ts.TypeFlags.Null));
+  const given = ts.isIdentifier(store.right) && checker.getSymbolAtLocation(store.right)?.valueDeclaration;
+  return {
+    // The solver can prove that the value is not null.
+    provable: rest.length > 0 && rest.every(fits),
+    parameter: !!given && ts.isParameter(given) && types.some(fits),
+  };
+}
+
+/** What does not fit where the code of a file stores it: its type errors that say so, and each {@link hiddenMisfits}. */
+export function misfitsOf(
+  source: ts.SourceFile,
+  checker: ts.TypeChecker,
+  diagnostics: readonly ts.Diagnostic[],
+  /** The line of an offset, as the user wrote it. */
+  lineOf: (offset: number) => number,
+): Misfit[] {
+  const errors = diagnostics.flatMap(({ code, start, length, messageText }) => {
+    if (!misfitCodes.has(code) || start === undefined) return [];
+    const end = start + length!;
+    const message = typeof messageText === 'string' ? messageText : messageText.messageText;
+    return { start, end, message, ...mayFit(source, start, end, checker) };
+  });
+  const hidden = hiddenMisfits(source, checker).map(({ store, by, message, nullable }): Misfit => {
+    const change = by && `, and the code that line ${lineOf(by.getStart())} runs can change it after a check. `;
+    return {
+      start: store.getStart(),
+      end: store.end,
+      message: message + (change ? change + 'Copy it to a constant and check that' : ''),
+      provable: nullable,
+    };
+  });
+  return [...errors, ...hidden];
 }
 
 // TypeScript reads `Array<number, string>` as an array of numbers, and does not check a store in a `@readonly` field.
@@ -90,6 +133,8 @@ export class MethodSources {
      * a class in a file of that name.
      */
     readonly generated?: ClassInputs['generated'],
+    /** Why a field of a class can hold a value of another type, from the {@link wrongStores} of an ordinary run. */
+    readonly wrongStore?: WrongStore,
   ) {}
 
   /** The line in the file that the user wrote, also for the JavaScript form of a TypeScript file. */
@@ -152,22 +197,12 @@ export class MethodSources {
       const { imports: modules } = source as ts.SourceFile & { imports: readonly ts.StringLiteralLike[] };
       const linked = modules.some(({ text }) => text !== core) ? programOf(true) : program;
       const types = linked.getTypeChecker();
-      const errors = linked.getSemanticDiagnostics(source).flatMap(({ code, start, length, messageText }) => {
-        if (!misfitCodes.has(code) || start === undefined) return [];
-        const end = start + length!;
-        const message = typeof messageText === 'string' ? messageText : messageText.messageText;
-        return { start: origin(start), end: origin(end), message, provable: provable(source, start, end, types) };
-      });
-      const undone = undoneChecks(source, types).map(({ store, by, message, nullable }): Misfit => {
-        const line = this.line(file, origin(by.getStart()));
-        return {
-          start: origin(store.getStart()),
-          end: origin(store.end),
-          message: `${message}, and the code that line ${line} runs can change it after a check. Copy it to a constant and check that`,
-          provable: nullable,
-        };
-      });
-      return [...errors, ...undone];
+      const line = (offset: number) => this.line(file, origin(offset));
+      return misfitsOf(source, types, linked.getSemanticDiagnostics(source), line).map((misfit) => ({
+        ...misfit,
+        start: origin(misfit.start),
+        end: origin(misfit.end),
+      }));
     };
     let misfits: Misfit[] | undefined;
     const found = { source, checker, misfits: () => (misfits ??= findMisfits()) };

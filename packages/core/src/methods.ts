@@ -21,7 +21,7 @@ import {
   type Member,
   castType,
   changed,
-  changesOf,
+  fieldChanges,
   elementType,
   foreignName,
   placesOf,
@@ -751,39 +751,37 @@ export class Methods {
     return cls;
   }
 
+  /** A top-level function that a method calls. Its body is checked in each call, like that of a method. */
   helper(type: ClassRef) {
     const fn = this.declaration(type, ts.isFunctionDeclaration);
-    const stmt = fn?.body?.statements[0];
     if (
-      !fn ||
+      !fn?.body ||
       fn.asteriskToken ||
       fn.modifiers?.some((m) => m.kind === ts.SyntaxKind.AsyncKeyword) ||
-      fn.body?.statements.length !== 1 ||
-      !stmt ||
-      !ts.isReturnStatement(stmt) ||
-      !stmt.expression ||
-      hasMethodCall(stmt.expression) ||
-      reserved(fn) ||
       ts.getJSDocTags(fn).some((t) => t.tagName.text === 'numeric')
     )
-      throw new Error('Expected a pure single-return helper: ' + type.name);
+      throw new Error('Expected a synchronous top-level function: ' + type.name);
+    if (reserved(fn)) throw new Error(`Names and comments in the function ${type.name} cannot contain $ or an escape`);
     const shadowing = (node: ts.Node): void => {
       if (shadows(node)) throw new Error(shadowed(node.text));
       ts.forEachChild(node, shadowing);
     };
     shadowing(fn);
     rejectLostType(fn);
-    return { fn, body: stmt.expression };
+    return fn;
   }
 
-  /** Set `inherited` to look in the base classes too. */
-  method(type: ClassRef, name: string, inherited = false) {
+  /** Set `inherited` to look in the base classes too, or `user` to the class with the code `super.name()`. */
+  method(type: ClassRef, name: string, inherited = false, user?: ts.ClassDeclaration) {
     const own = this.resolve(type);
     const find = (cls: ts.ClassDeclaration) =>
       cls.members.find(
         (member) => member.name && ts.isIdentifier(member.name) && member.name.text === name && !isStaticMember(member),
       );
-    const cls = (inherited && [...this.chain(own)].find(find)) || own;
+    const [above, ...others] = user ? [...this.chain(user)].slice(1) : [];
+    if (user && !above) throw new Error('Expected a base class of ' + user.name?.text);
+    const from = above ? [above, ...others] : inherited ? [...this.chain(own)] : [];
+    const cls = from.find(find) ?? above ?? own;
     const m = find(cls);
     if (
       !m ||
@@ -794,10 +792,10 @@ export class Methods {
       m.asteriskToken ||
       ts.getJSDocTags(m).some((t) => t.tagName.text === 'numeric')
     )
-      throw new Error('Expected a unique synchronous instance method ' + type.name + '.' + name);
+      throw new Error('Expected a unique synchronous instance method ' + (above?.name?.text ?? type.name) + '.' + name);
     if (reserved(m))
       throw new Error(`Names and comments in the method ${type.name}.${name} cannot contain $ or an escape`);
-    this.checkMember(cls, m, own);
+    this.checkMember(cls, m, above ?? own, !!above);
     return m;
   }
 
@@ -905,6 +903,24 @@ export class Methods {
     }
   }
 
+  /**
+   * Whether an object of the class `type` can stand where its base class `base` is declared. The code there knows only
+   * `base`. So it must find each override, which it looks for in the checked files and the file that declares the
+   * member. It would not check an invariant of a derived class, and a derived class does not keep that of `base`.
+   */
+  derives(type: ClassRef, base: ClassRef) {
+    const [cls, above] = [type, base].map((ref) => this.classDeclaration(ref));
+    if (!cls || !above || cls === above) return false;
+    const chain = [...this.chain(cls)];
+    const index = chain.indexOf(above);
+    if (index < 0 || chain.slice(0, index + 1).some((c) => classInvariants(c).length)) return false;
+    const files = new Set(chain.slice(index).map((c) => c.getSourceFile()));
+    return chain
+      .slice(0, index)
+      .map((c) => c.getSourceFile())
+      .every((file) => this.roots.includes(file) || (files.size === 1 && files.has(file)));
+  }
+
   // The checked file may also patch or derive from a class that it imports.
   private *writers(chain: Iterable<ts.ClassDeclaration>) {
     const own = new Set([...chain].map((c) => c.getSourceFile()));
@@ -997,8 +1013,14 @@ export class Methods {
 
   // A method or accessor runs as declared only if nothing in the file, the
   // class or its base classes can replace it.
-  // `receiver` is the class whose instance runs it, if that is a derived class.
-  checkMember(cls: ts.ClassDeclaration, member: ts.MethodDeclaration | ts.AccessorDeclaration, receiver = cls) {
+  // `receiver` is the class whose instance runs it, if that is a derived class. Set `above` if it runs through
+  // `super`, which looks in `receiver` first. Then no derived class can override it.
+  checkMember(
+    cls: ts.ClassDeclaration,
+    member: ts.MethodDeclaration | ts.AccessorDeclaration,
+    receiver = cls,
+    above = false,
+  ) {
     rejectLostType(member);
     const key = memberKey(member.name)!;
     const label = (cls.name?.text ?? 'class') + '.' + key;
@@ -1015,7 +1037,7 @@ export class Methods {
       if (c.members.some((m) => ts.isPropertyDeclaration(m) && !isStaticMember(m) && couldBe(m.name, key)))
         throw new Error(label + ' is replaced by a field of ' + c.name?.text);
     }
-    const derived = this.override(cls, key, () => true);
+    const derived = above ? undefined : this.override(cls, key, () => true);
     if (derived)
       throw new Error(label + ' is overridden in ' + (derived.name?.text.replace(/\$$/, '') ?? 'a class expression'));
   }
@@ -1442,14 +1464,14 @@ export class Methods {
     for (const file of this.filesOf(cls)) {
       const misfits = this.checked?.read(file).misfits() ?? [];
       if (!misfits.length) continue;
-      for (const { node, object } of changesOf(file, key)) {
-        const wrong = misfits.filter(misfitIn(node));
-        // The solver knows the contract, as in `@requires value !== null`.
-        const [first] = hasContract(node) ? wrong.filter(({ provable }) => !provable) : wrong;
+      for (const { key: name, node, object } of fieldChanges(file)) {
+        if (name !== key) continue;
+        const first = misfitOf(node, misfits);
         if (!first || this.mayHold(object, cls) !== true) continue;
         return `Field ${key} is given a value of another type in ${this.place(node)}: ${first.message}`;
       }
     }
+    return this.checked?.wrongStore?.(cls, key);
   }
 
   private filesOf(cls: ts.ClassDeclaration) {
@@ -2024,23 +2046,66 @@ function excludes(type: Member, value: ts.Expression) {
   return !!domain && !(Number.isInteger(number) && domain.min <= number && number <= domain.max);
 }
 
-// Finds the errors in the code around a store, or where a variable that this code uses gets a wrong value.
-function misfitIn(node: ts.Node) {
-  let whole = node;
-  while (!ts.isStatement(whole.parent) && !ts.isFunctionLike(whole.parent) && !ts.isClassLike(whole.parent))
-    whole = whole.parent;
-  const ranges = [whole];
-  if (ts.isForOfStatement(whole.parent)) ranges.push(whole.parent.expression);
-  const visit = (inner: ts.Node): void => {
+/** An error in the code around a store, or where a variable that this code uses gets a wrong value. */
+export function misfitOf(node: ts.Node, misfits: readonly Misfit[]) {
+  const whole = around(node);
+  // The code that gives a variable its value, without the functions in it, which do not run there.
+  const givers = new Set<ts.Node>();
+  const add = (giver: ts.Node): void => {
+    if (giver === whole || givers.has(giver)) return;
+    givers.add(giver);
+    const { parent } = ts.isVariableDeclaration(giver) ? giver.parent : giver;
+    if (ts.isForOfStatement(parent)) add(parent.expression);
+    follow(giver);
+  };
+  const follow = (inner: ts.Node): void => {
     const binding = ts.isIdentifier(inner) && bindingOf(inner);
     if (binding)
       for (const use of namesOf(inner.getSourceFile()).get(inner.text)!)
-        if (use === binding || (bindingOf(use) === binding && changed(use)))
-          ranges.push(ts.isParameter(use.parent) ? use.parent : use);
-    ts.forEachChild(inner, visit);
+        if (use === binding || (bindingOf(use) === binding && fills(use))) add(around(use));
+    ts.forEachChild(inner, (child) =>
+      ts.isFunctionLike(child) && !(whole.pos <= child.pos && child.end <= whole.end) ? undefined : follow(child),
+    );
   };
-  visit(whole);
-  return ({ start, end }: Misfit) => ranges.some((range) => range.getStart() <= start && end <= range.end);
+  const within = (range: ts.Node, { start, end }: Misfit) => range.getStart() <= start && end <= range.end;
+  if (ts.isForOfStatement(whole.parent)) add(whole.parent.expression);
+  follow(whole);
+  const given = (giver: ts.Node, misfit: Misfit): boolean =>
+    within(giver, misfit) &&
+    !ts.isFunctionLike(giver) &&
+    !ts.forEachChild(giver, (child) => within(child, misfit) && !given(child, misfit));
+  // The solver knows the contract, as in `@requires value !== null`.
+  const proven = hasContract(node);
+  // `const te = this.elements; te[0] = n11` is how math code stores its parameters. If a parameter has several types or is
+  // optional, it is trusted that the caller gives one that fits. A store in the field itself is not.
+  const alias = ts.isIdentifier(node);
+  return misfits.find(
+    (misfit) =>
+      !(proven && misfit.provable) &&
+      !(alias && misfit.parameter) &&
+      (within(whole, misfit) || [...givers].some((giver) => given(giver, misfit))),
+  );
+}
+
+/** Whether code gives a variable or a part of the object in it another value, as in `o.a.b = 1`. */
+function fills(use: ts.Expression): boolean {
+  const { parent } = use;
+  const part =
+    (ts.isPropertyAccessExpression(parent) || ts.isElementAccessExpression(parent)) && parent.expression === use;
+  return changed(use) || (part && fills(parent));
+}
+
+/** The statement or variable that a node belongs to, without a keyword such as `return`. */
+function around(node: ts.Node) {
+  let whole = node;
+  while (
+    !ts.isVariableDeclaration(whole) &&
+    !ts.isStatement(whole.parent) &&
+    !ts.isFunctionLike(whole.parent) &&
+    !ts.isClassLike(whole.parent)
+  )
+    whole = whole.parent;
+  return whole;
 }
 
 function numericExpression(node: ts.Expression | undefined): string {

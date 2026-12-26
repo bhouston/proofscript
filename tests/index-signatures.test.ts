@@ -535,3 +535,64 @@ function first(x: string | number): number { return typeof x === 'string' ? 1 : 
     });
   });
 });
+
+describe('an index with a call runs in its place', () => {
+  const source = (body: string, requires = 'true') => `import type { int } from '@rattlescript/core';
+interface U { n: int }
+/** @requires y >= 0
+ * @ensures result === y */
+export function g(y: int): int { return y; }
+/** @ensures y >= 0 && result === 0 */
+export function z(y: int): int { if (y < 0) throw new RangeError('z'); return 0; }
+/** @ensures result === n */
+export function num(n: int, u: U): int { return n; }
+/** @ensures result === p.k */
+export function kk(p: { k: int; u: U }): int { return p.k; }
+/** @ensures true */
+export function two(a: U, b: U): void {}
+/** @requires y >= 0 && ${requires}
+ * @decreases y
+ * @ensures result === 0 */
+export function rec(y: int, us: readonly U[]): int {
+  if (y === 5 || us.length === 0) return 0;
+  ${body.includes('rec(') ? body : 'return 0;'}
+}
+/** @requires ${requires} */
+export function f(y: int, us: readonly U[]): void {
+  if (us.length === 0) return;
+  ${body.includes('rec(') ? '' : body}
+}`;
+  const helpers = ['g', 'z', 'num', 'kk', 'two'];
+  const first =
+    'JavaScript evaluates what is to the left of z(y) in this call first. Store z(y) in a const before the call';
+  // For a negative y, each body reaches a call or an array with a wrong value before `z` throws.
+  test.each([
+    ['num(g(y), us[z(y)]!);', first],
+    ['num(y + 1, us[z(y)]!);', first],
+    ['num(us[y]!.n, us[z(y)]!);', first],
+    ['two(us[y]!, us[z(y)]!);', first],
+    ['kk({ k: g(y), u: us[z(y)]! });', 'Precondition failed calling g'],
+    ['num(us[y]!.n, us[0]!); z(y);', 'Array index out of bounds'],
+  ])('rejects %s', async (body, message) => {
+    const { verified, messages } = await check(source(body));
+    expect(verified).not.toContain('f');
+    expect(messages).toContain(message);
+  });
+  test('rejects a recursion that does not end', async () => {
+    const { verified, messages } = await check(source('return num(rec(y - 1, us), us[z(y - 1)]!);'));
+    expect(verified).not.toContain('rec');
+    expect(messages).toEqual([first.replaceAll('z(y)', 'z(y - 1)')]);
+  });
+  test.each([
+    ['const i = z(y); num(g(y), us[i]!);'],
+    ['num(y, us[z(y)]!);'],
+    ['num(y > 0 ? 1 : 2, us[z(y)]!);'],
+    ['two(us[z(y)]!, us[y - y]!);'],
+    ['const i = z(y); if (y < us.length) two(us[y]!, us[i]!);'],
+    ['kk({ k: g(y), u: us[z(y)]! });', 'y >= 0'],
+    ['num(g(y), us[Math.min(0, y)]!);', 'y >= 0'],
+    ['const i = z(y - 1); return num(rec(y - 1, us), us[i]!);'],
+  ])('accepts %s', async (body, requires?: string) => {
+    expect(await check(source(body, requires))).toEqual({ verified: [...helpers, 'rec', 'f'], messages: [] });
+  });
+});

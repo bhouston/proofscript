@@ -371,6 +371,16 @@ function lowerWith(
     return id;
   }
 
+  /** Gives `this.items` for `this.list` if the class has `get list() { return this.items; }`. */
+  const storedIn = (type: ClassRef) => (path: string) => {
+    const name = /^this\.(\w+)$/.exec(path)?.[1];
+    const only = name && methods.accessor(type, name)?.body?.statements[0];
+    const value = only && ts.isReturnStatement(only) ? only.expression : undefined;
+    return value && ts.isPropertyAccessExpression(value) && value.expression.kind === ts.SyntaxKind.ThisKeyword
+      ? value.getText()
+      : path;
+  };
+
   /** What the invariants of a class say about sequences. */
   function classSequences(type: ClassRef) {
     if (!methods.invariants(type).some(({ comment }) => sequenceClause.test(String(comment)))) return;
@@ -490,7 +500,7 @@ function lowerWith(
     const same = declared.union
       ? !!a && declared.union.some((other) => methods.sameType(a, other))
       : a && b
-        ? methods.sameType(a, b)
+        ? methods.sameType(a, b) || (!arrays && methods.derives(a, b))
         : arrays && a === b;
     if (value.expr.kind === 'null' ? !declared.nullable : !same) fail(node, 'Expected the declared class');
     return value.expr;
@@ -515,7 +525,8 @@ function lowerWith(
 
   /** The type of a value that this file alone does not tell, such as the result of an imported method. */
   function objectOf(value: ts.Expression, type: ClassRef, method: Callable): Declared | undefined {
-    if (value.kind === ts.SyntaxKind.ThisKeyword) return { sort: 'object', type };
+    if (value.kind === ts.SyntaxKind.ThisKeyword || value.kind === ts.SyntaxKind.SuperKeyword)
+      return { sort: 'object', type };
     if (ts.isParenthesizedExpression(value)) return objectOf(value.expression, type, method);
     if (ts.isBinaryExpression(value) && /^(&&|\|\|)$/.test(value.operatorToken.getText()))
       return objectOf(value.right, type, method);
@@ -533,7 +544,7 @@ function lowerWith(
     const callee = ts.isCallExpression(value) ? value.expression : value;
     if (callee !== value && ts.isIdentifier(callee)) {
       const cls = { file: value.getSourceFile(), name: callee.text };
-      const { fn } = methods.helper(cls);
+      const fn = methods.helper(cls);
       return returnType(fn) ? annotated(fn)?.declared : resultOf(cls, fn, ...original(fn));
     }
     if (!ts.isPropertyAccessExpression(callee)) return;
@@ -559,7 +570,7 @@ function lowerWith(
       active.delete(getter);
       return got;
     }
-    const target = methods.method(owner, callee.name.text, true);
+    const target = methods.method(owner, callee.name.text, true, superUser(callee, method));
     return returnType(target) ? annotated(target)?.declared : resultOf(owner, target, ...original(target));
   }
 
@@ -705,7 +716,7 @@ function lowerWith(
     const counters = new Map<ts.Symbol, number>();
     const counterValue = (node: ts.Node) =>
       ts.isIdentifier(node) ? counters.get(checker.getSymbolAtLocation(node)!) : undefined;
-    const sequences = sequencePaths(declaration.body!, checker);
+    const sequences = sequencePaths(declaration.body!, checker, storedIn(type));
     let temporaries = 0;
 
     /** The type of a field, which the method then uses. */
@@ -761,7 +772,11 @@ function lowerWith(
       if (ts.isNewExpression(node)) return !!made(node);
       if (!ts.isCallExpression(node)) return node.kind === ts.SyntaxKind.ThisKeyword;
       const entry = entryValue(node, mode);
-      return entry ? inner(entry) : ts.isPropertyAccessExpression(node.expression) && inner(node.expression.expression);
+      if (entry) return inner(entry);
+      if (!ts.isPropertyAccessExpression(node.expression)) return false;
+      const { expression: receiver } = node.expression;
+      // A field cannot be read or written through `super`.
+      return receiver.kind === ts.SyntaxKind.SuperKeyword || inner(receiver);
     }
 
     /** The object, name and type of a field or an array element. */
@@ -1180,7 +1195,7 @@ function lowerWith(
         return { file, name: callee.getText() };
     }
 
-    /** The callee is a method of an object, a class, or a function with a single return. */
+    /** The callee is a method of an object, a class, or a top-level function. */
     function call(
       lowering: Lowering,
       node: ts.CallExpression | ts.NewExpression,
@@ -1207,14 +1222,18 @@ function lowerWith(
         ? { sort: 'object', expr: { kind: 'new', loc: location(node) }, object: { type: created, path: fresh } }
         : ts.isIdentifier(callee)
           ? undefined
-          : lowering.expression(callee.expression, scope, mode);
+          : callee.expression.kind === ts.SyntaxKind.SuperKeyword
+            ? getters.size
+              ? fail(node, 'A call through super is unsupported in a getter')
+              : self
+            : lowering.expression(callee.expression, scope, mode);
       const cls = receiver ? receiver.object?.type : { file, name };
       if (!cls) return fail(node, 'Expected an object with a known class');
       const target = created
         ? methods.creator(created, !ts.isIdentifier(callee))
         : ts.isIdentifier(callee)
-          ? methods.helper(cls).fn
-          : methods.method(cls, callee.name.text, true);
+          ? methods.helper(cls)
+          : methods.method(cls, callee.name.text, true, superUser(callee, method));
       if (target === root) fail(node, 'Recursive method call');
       const before = lowered.find((body) => body.method === target);
       // Each class can declare the fields of an inherited method in its own way.
@@ -1615,7 +1634,10 @@ function lowerWith(
       const callee = effect.expression as ts.PropertyAccessExpression;
       const optional = effect.questionDotToken ?? callee.questionDotToken;
       const resized =
-        !optional && !hasMethodCall(callee.expression) && resize(lowering, callee, effect.arguments, scope);
+        !optional &&
+        callee.expression.kind !== ts.SyntaxKind.SuperKeyword &&
+        !hasMethodCall(callee.expression) &&
+        resize(lowering, callee, effect.arguments, scope);
       if (resized) return resized;
       if (placeholder && isNotification((node.parent as ts.Block).statements, node, placeholder.name)) {
         // The application can replace it, and the contract says what the replacement keeps.
@@ -1710,7 +1732,9 @@ function lowerWith(
       globals.length ||
       fn.sort === 'object' ||
       fn.params.some(({ name, sort }) => sort === 'object' && name !== 'this') ||
-      some(copy.body!, ({ kind }) => kind === ts.SyntaxKind.ThisKeyword || kind === ts.SyntaxKind.NullKeyword),
+      some(copy.body!, ({ kind }) =>
+        [ts.SyntaxKind.ThisKeyword, ts.SyntaxKind.SuperKeyword, ts.SyntaxKind.NullKeyword].includes(kind),
+      ),
   );
   if (!usesObjects) {
     // The method is an ordinary function.
@@ -1788,6 +1812,10 @@ function checkAccess(method: Callable, accesses: Access[], replaced: ReadonlySet
     }
   }
 }
+
+/** The class that contains the call `super.m()` in the method, or undefined for any other call. */
+const superUser = (callee: ts.PropertyAccessExpression, method: Callable) =>
+  callee.expression.kind === ts.SyntaxKind.SuperKeyword ? (method.parent as ts.ClassDeclaration) : undefined;
 
 const isEmptyArray = (node: ts.Expression) => ts.isArrayLiteralExpression(node) && !node.elements.length;
 
