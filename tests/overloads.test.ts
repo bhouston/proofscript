@@ -216,6 +216,16 @@ test.each([
   expect(await check(text)).toEqual({ verified: ['g'], messages: [message] });
 });
 
+test('an overload that takes never is a proof that every case is handled', async () => {
+  const text = (last: string) => `type S = { kind: 'a'; x: bigint } | { kind: 'b'; y: bigint };
+function no(s: never): never;
+function no(s: number): number;
+function no(s: number): number { return s; }
+export function f(s: S): bigint { if (s.kind === 'a') return s.x; ${last} return no(s as never); }`;
+  expect(await check(text("if (s.kind === 'b') return s.y;"))).toEqual({ verified: ['no', 'f'], messages: [] });
+  expect(await check(text(''))).toEqual({ verified: ['no'], messages: ['Type invariant failed: never'] });
+});
+
 test('a declaration without an implementation and an overload in a .rts file are rejected', async () => {
   const declared = 'declare function g(n: number): number;\ndeclare function g(n: string): number;\n';
   expect(await check(`${declared}export function f(n: number): number { return g(n); }`)).toEqual({
