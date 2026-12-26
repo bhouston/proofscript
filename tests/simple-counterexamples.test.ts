@@ -83,6 +83,22 @@ test.each(['a: float32, b: float32', 'a: float32 | null'])('%s costs the solver 
   expect(d.irrelevant).toContain('a');
 });
 
+test.each([
+  ['no other', 'return xs[i] * gain + bias;'],
+  ['an earlier', 'const scale = gain * 2 + bias; return xs[i] * scale;'],
+  ['a guarded', 'if (i < 0) { return gain; } return xs[i] * bias;'],
+  ['a conditional', 'const own = none === null ? gain : none; return xs[i] * own * bias;'],
+])('a binary32 input that %s statement uses costs a goal without it nothing', async (_, body) => {
+  const source = `export function at(xs: readonly number[], i: int, gain: float32, bias: float32, none: float32 | null): number { ${body} }`;
+  const attempts: string[] = [];
+  const onQuery = ({ strategy, outcome }: QueryTiming) => attempts.push(strategy + ' ' + outcome);
+  const d = await failure(source, { queryResourceLimit: 10_000, onQuery });
+  expect(d.message).toBe('Array index out of bounds');
+  // No attempt reaches its limit.
+  expect(attempts.filter((attempt) => !/^solver (?:un)?sat$/.test(attempt))).toEqual([]);
+  expect(d.irrelevant).toEqual(expect.arrayContaining(['gain', 'bias']));
+});
+
 test('a binary32 input keeps its precision where only an assumption mentions it', async () => {
   // No binary32 value is equal to 0.1.
   const source = (type: string) => `
