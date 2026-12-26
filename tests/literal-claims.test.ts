@@ -49,6 +49,8 @@ const typeArgument = 'The type any cannot be a type argument';
 const falsy = 'TypeScript leaves false values such as NaN out of the type of this value';
 const anyField = 'is any, which TypeScript accepts for every other type';
 const never = 'TypeScript finds that no value can get here';
+const argument = 'Precondition failed calling literals.';
+const result = 'Return type invariant failed: ';
 
 test.each([
   // An argument, a result, a local, an assignment and a field.
@@ -79,26 +81,28 @@ test.each([
   ['rs: readonly A[]', 'if (rs.length === 0) return 0; const r: any = rs[0]; return record(r);', anyField],
   ['rs: readonly A[]', 'if (rs.length === 0) return 0; const r: any = rs[0]; return bit(r.a);', anyValue],
   // A wrong predicate leaves the type never, which also disappears from a union.
-  ['n: number', 'return isNumber(n) ? 0 : bit(n);', never],
-  ['n: number, c: boolean', 'if (isNumber(n)) return 0; const y = c ? n : 0; return bit(y);', never],
-  ['n: number', 'return isText(n) ? mode(n) : 0;', never],
+  ['n: number', 'return isNumber(n) ? 0 : bit(n);', argument],
+  ['n: number, c: boolean', 'if (isNumber(n)) return 0; const y = c ? n : 0; return bit(y);', argument],
+  ['n: number', 'return isText(n) ? mode(n) : 0;', 'Expected string, got float64'],
+  ['s: string', 'return isNumber(s) ? hex(s) : 0;', never],
   ['n: number', 'let y: 0 | 1 = 0; if (!isNumber(n)) { y = n; } return bit(y);', never],
-  // NaN is false, and TypeScript gives n && 1 the type 0 | 1.
-  ['n: number', 'return bit(n && 1);', falsy],
-  ['n: number', 'const y = n && 1; return bit(y);', falsy],
+  // NaN is false, and TypeScript gives n && 1 the type 0 | 1. The solver has to prove the type of an argument.
+  ['n: number', 'return bit(n && 1);', argument],
+  ['n: number', 'const y = n && 1; return bit(y);', argument],
   ['n: number', 'let b: 0 | 1 = 0; b = n && 1; return bit(b);', falsy],
-  ['n: number, c: boolean', 'return bit(c ? (n && 1) : 0);', falsy],
-  ['n: number', 'return bit((n && 1) && 1);', falsy],
-  ['n: number | null', 'return bitOrNull(n && 1);', falsy],
+  ['n: number, c: boolean', 'return bit(c ? (n && 1) : 0);', argument],
+  ['n: number', 'return bit((n && 1) && 1);', argument],
+  ['n: number | null', 'return bitOrNull(n && 1);', argument],
   ['n: number', 'const y = n && 1; if (y === 1) return 0; return record({ a: y });', falsy],
   ['n: number', 'const a = n && 1; return record({ a });', falsy],
   ['n: number, m: 0 | 1', 'const y = n && 0; return m !== y ? pass(m) : 0;', falsy],
   // Nor does TypeScript see that such a value can be false.
-  ['s: Uppercase<string>', "return mode(s && 'up');", falsy],
-  ['s: Lowercase<string>', "const y = s && 'up'; return mode(y);", falsy],
+  ['s: Uppercase<string>', "return mode(s && 'up');", argument],
+  ['s: Uppercase<string>', "return hex(s && '#a');", falsy],
+  ['s: Lowercase<string>', "const y = s && 'up'; return mode(y);", argument],
   // A boolean variable gets the type of the value that it holds.
   ['b: boolean', 'let y: boolean = true; if (!isFlag(b)) { y = b; } return yes(y);', never],
-  ['n: number', 'if (isNumber(n)) return 0; const y = n; return bit(y);', never],
+  ['n: number', 'if (isNumber(n)) return 0; const y = n; return bit(y);', argument],
   ['n: number | null', 'return isNumber(n) ? 0 : bitOrNull(n);', 'The value can be something other than null'],
 ])('rejects f(%s) { %s }', async (parameters, body, message) => {
   const { verified, messages } = await check(`
@@ -152,17 +156,23 @@ export function result(x) { return /** @type {0 | 1} */ (${value}); }
 
 const place = 'A variable whose type is a type parameter cannot be changed in place';
 test.each([
-  ['<T extends number>(t: T): 1', 'return t && 1;', falsy],
-  ['<T extends string>(t: T): "a"', 'return t && "a";', falsy],
-  ['<T extends bigint>(t: T): 1n', 'return t && 1n;', falsy],
-  ['<T extends boolean>(t: T): true', 'return t && true;', falsy],
-  ['<T extends number | null>(t: T): 1', 'return t && 1;', falsy],
-  ['<T extends A["a"]>(t: T): 1', 'return t && 1;', falsy],
-  ['<T extends number>(ts: readonly T[]): 1', 'const t = ts[0]; return ts.length > 0 ? t && 1 : 1;', falsy],
-  ['<T extends number>(t: T): 1', 'const y = t && 1; return y;', falsy],
-  ['<T extends number>(t: T): true', 'return !!(t && 1);', falsy],
+  ['<T extends number>(t: T): 1', 'return t && 1;', result + '1'],
+  ['<T extends string>(t: T): "a"', 'return t && "a";', result + '"a"'],
+  ['<T extends bigint>(t: T): 1n', 'return t && 1n;', result + '1n'],
+  ['<T extends boolean>(t: T): true', 'return t && true;', result + 'true'],
+  ['<T extends number | null>(t: T): 1', 'return t && 1;', 'Expected float64, got float64|null'],
+  ['<T extends A["a"]>(t: T): 1', 'return t && 1;', result + '1'],
+  [
+    '<T extends number>(ts: readonly T[]): 1',
+    'if (ts.length === 0) return 1; const t = ts[0]; return t && 1;',
+    result + '1',
+  ],
+  ['<T extends number>(t: T): 1', 'const y = t && 1; return y;', result + '1'],
+  ['<T extends number>(t: T): true', 'return !!(t && 1);', result + 'true'],
   ['<T extends number>(t: T): number', 'const y: boolean = !!(t && 1); return yes(y);', falsy],
   ['<T extends boolean>(t: T): number', 'const y: boolean = t && true; return yes(y);', falsy],
+  ['<T extends number>(t: T)', 'return t && 1;', falsy],
+  ['<T extends number, U extends 0 | 1>(t: T, u: U): U', 'return t && u;', falsy],
   ['<T extends number>(t: T, m: number): number', 'const y = t && 1; return m === y ? bit(m) : 0;', falsy],
   ['<T extends number>(x: T): T', 'x++; return x;', place],
   ['<T extends bigint>(x: T): T', 'let y = x; --y; return y;', place],
@@ -290,7 +300,7 @@ function generate(seed: number) {
     if (!depth || next(2)) return pick([...names, ...names, ...names, first, second]);
     return pick([
       () => `/** @type {${pick([type, type, 'any', 'unknown', 'number', 'string'])}} */ (${inner()})`,
-      () => `${pick(['toAny', 'same', 'and', 'step', 'step'])}(${inner()})`,
+      () => `${pick(['toAny', 'same', 'and', 'step', 'step', 'flip', 'flip'])}(${inner()})`,
       () => `(${guard(names)} ? ${inner()} : ${pick([first, second])})`,
       () => `(${inner()} ${pick(['??', '||', '&&'])} ${pick([first, second])})`,
     ])();
@@ -308,7 +318,13 @@ function generate(seed: number) {
   const local = next(2)
     ? `${pick(['', `/** @type {${pick([type, 'any', 'unknown'])}} */\n  `])}const y = ${value(['x'])};`
     : '';
-  const names = local ? ['x', 'y', 'y'] : ['x'];
+  const loop =
+    local && !next(3)
+      ? `/** @type {${type}} */
+  let z = ${value(['x', 'y'])};
+  for (let i = 0; i < 2; i++) { z = ${pick(['flip(z)', 'flip(y)', 'y'])}; }`
+      : '';
+  const names = loop ? ['y', 'z', 'z'] : local ? ['x', 'y', 'y'] : ['x'];
   const argument = pick([
     () => value(names),
     () => value(names),
@@ -320,10 +336,18 @@ function generate(seed: number) {
     parameter: pick(['unknown', 'unknown', 'any', 'any', base, type]),
     body: `if (${guard(['x'])}) {
   ${local}
-  if (${guard(names)}) { return ${name}(${argument}); }
+  ${loop}
+  if (${guard(names)}) { return ${pick([name, 'own'])}(${argument}); }
   }
   return 0;`,
     helpers: `
+/** @param {${type}} v
+ * @returns {number}
+ * @ensures result >= 0 */
+function own(v) { return v === ${first} || v === ${second} ? 1 : -1; }
+/** @param {${type}} v
+ * @returns {${type}} */
+function flip(v) { ${pick(['', `v = v === ${first} ? ${second} : ${first}; `])}return v === ${first} ? ${second} : ${first}; }
 /** @template {${base}} T
  * @param {T} t
  * @returns {${type}} */
@@ -350,7 +374,7 @@ function toAny(v) { return v; }
  * @returns {T} */
 function same(v) { return v; }
 /** @param {unknown} v
- * @returns {v is ${body.includes('mode(') ? 'string' : 'number'}} */
+ * @returns {v is ${helpers.includes("'up'") ? 'string' : 'number'}} */
 function lies(v) { return v === null; }${helpers}
 /**
  * @param {${parameter}} x

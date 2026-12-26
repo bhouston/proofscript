@@ -118,7 +118,7 @@ Other code in the file follows the rules of the mode. Imports such as `import Re
 | Optional parameters          | Partial     | Scalars, as in `b?: number`, or with a constant default, such as `b = 1`.                                                                                                                                                                                                                                                                                                                                                                                                        |
 | Records                      | Partial     | [Object parameters](rts.md#pass-a-record) with fields such as `int`, that can nest. The function can only read them. A field with a scalar can be [optional or `null`](#values-that-can-be-null-or-undefined). TypeScript and `.rts` functions can [return one](rts.md#verify-a-record-result). JSDoc functions cannot.                                                                                                                                                          |
 | Changing an object parameter | Unsupported | `Object parameter p.x is changed here, but a checked function can only read it`. [Class methods](classes.md) can change fields.                                                                                                                                                                                                                                                                                                                                                  |
-| Literal unions               | Partial     | Accepted, but `'a' \| 'b'` is checked as any string and `0 \| 1` as any number. Add a `@requires` for the allowed values.                                                                                                                                                                                                                                                                                                                                                        |
+| Literal unions               | Partial     | [Parameters and results](#literal-types) of functions, fields of record parameters and elements of array parameters have one of the listed values.                                                                                                                                                                                                                                                                                                                               |
 | Generic functions            | Partial     | A function can pass on, return and compare values of a type parameter `T`. [The rules](#type-parameters) say what else it can do.                                                                                                                                                                                                                                                                                                                                                |
 | `unknown` and `any`          | Partial     | [Parameters, results and locals](#values-of-any-type) of functions. Test the value first, as in `typeof x === 'number'`.                                                                                                                                                                                                                                                                                                                                                         |
 | `as` casts                   | Partial     | On a value of type `unknown` or `any`, as in `x as number`. The checker must prove it. On a literal, `as const`.                                                                                                                                                                                                                                                                                                                                                                 |
@@ -241,6 +241,29 @@ export function firstPositive(xs: readonly number[]): number {
 - In a call, each `T` must be one scalar type, a nullable scalar type or a type parameter of the caller. A contract says nothing about `uint8` or `int` through `T`: a result has such a type only when the postcondition proves it.
 - Callback parameters, `T` in a record, `Map` or `Set`, arrays such as `(T | null)[]`, comparisons of a `T` in class methods, a default value for a `T`, `keyof` and generic functions of packages are unsupported. `.rts` has one [generic callback](rts.md#verify-a-callback-once-for-all-valid-implementations) form.
 
+### Literal types
+
+A type that lists strings, numbers, bigints or booleans, such as `'up' | 'down'`, `0 | 1` or `true`, is a precondition of a parameter. A caller proves it, and the body can rely on it:
+
+```ts
+type Dir = 'up' | 'down';
+
+/** @ensures result === 1 || result === -1 */
+export function step(d: Dir): number {
+  if (d === 'up') return 1;
+  if (d === 'down') return -1;
+  return 0;
+}
+```
+
+- This also applies to an alias, a JSDoc type, `keyof typeof table`, the constraint of a type parameter, a field of a record parameter and the elements of an array parameter. `null` and `undefined` can join the union.
+- A result with such a type, a declared local and each assignment to one are proved too. A caller can rely on the result.
+- `-0` has the type `0`, and `NaN` has no literal type.
+- For a package function, a call proves the types of the parameters and assumes the type of the result.
+- The proof knows nothing about the keys and values of a `Map` or `Set` with a literal type. Test a value before you pass it on, as in `v === 0 || v === 1`.
+- Enums and template literal types such as `` `#${string}` `` are not included, and neither are the parameters of `spec` functions, which are defined for every value of `string` or `number`.
+- With [`--checked-exports`](jsdoc.md#check-calls-at-run-time), an exported function tests the values.
+
 ## Arrays and collections
 
 | Feature                                               | Status      | Notes                                                                                                                                                                                                                                        |
@@ -321,7 +344,7 @@ export function limit(n: number): number {
 
 - `a && b` and `a || b` give one of the operands, as in JavaScript. The operands need one type, beside which either can be `null` or `undefined`. In a condition they can have different types: `if (s && n)` checks with a string and a number, but `const x = s && n` is rejected.
 - The right operand and its checks count only where it runs. `n && 10n / n` never divides by zero.
-- TypeScript gives `n && 1` with `n: number` the type `0 | 1`, although it is `NaN` for `NaN`. RattleScript accepts it in calculations and where only a `number` is wanted, as in `const y: number = n && 1`, but not for a parameter `x: 0 | 1`. The same goes for a left operand of a [type parameter](#type-parameters) or of a type such as `Uppercase<string>`, which TypeScript never takes for a false value. With `n: int` there is no `NaN`, so `n && 1` is `0` or `1`.
+- TypeScript gives `n && 1` with `n: number` the type `0 | 1`, although it is `NaN` for `NaN`. RattleScript accepts it in calculations and where only a `number` is wanted, as in `const y: number = n && 1`, and as an argument or a result of type [`0 | 1`](#literal-types), where the proof has to exclude `NaN`. It is an error where nothing proves the type `0 | 1`, as in a field of an object that you pass or in an assignment. The same goes for a left operand of a [type parameter](#type-parameters) or of a type such as `Uppercase<string>`, which TypeScript never takes for a false value. With `n: int` there is no `NaN`, so `n && 1` is `0` or `1`.
 - A contract clause is a boolean. Write `@requires !!s`, not `@requires s`.
 - Arrays, records, objects, values of a [type parameter](#type-parameters) and values of type `unknown` or `any` are rejected as conditions. So is a class field that can be `null` or `undefined`: compare it with `!== null` instead.
 
