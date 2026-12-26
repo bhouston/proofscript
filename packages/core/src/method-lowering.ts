@@ -263,6 +263,8 @@ function lowerWith(
   const replaced = new Set<string>();
   /** The fields without a type that a precondition says are null. */
   const absent = new Map<string, ts.Node>();
+  /** The classes of the objects that the checked method makes for omitted arguments. */
+  const newDefaults: ClassRef[] = [];
   let readsCell: ts.Node | undefined;
   let storesCell: ts.Node | undefined;
   let resizes: ts.Node | undefined;
@@ -432,6 +434,9 @@ function lowerWith(
     if (ts.isAccessor(root) && object.object!.path !== 'this' && !cls.record && !methods.dataField(cls, key))
       fail(node, 'Expected a class without a base class that declares ' + key);
     if (cls.record && !cls.record.has(key)) fail(node, 'Undeclared numeric record field ' + key);
+    // No caller has to show that the object of an omitted argument has the field.
+    if (newDefaults.some((type) => methods.sameType(type, cls)) && !methods.givesField(cls, key))
+      fail(node, `The default new ${cls.name}() has no field ${key}`);
     const annotation = methods.fieldTypeNode(cls, key);
     if (annotation && ts.isTypeLiteralNode(annotation)) {
       const record = methods.field(cls, key);
@@ -633,8 +638,11 @@ function lowerWith(
       // A call records what the default reads. The method itself can be called without the argument too.
       if (readsField && !expanded)
         accesses.push({ root: 'this', key: (fallback as ts.PropertyAccessExpression).name.text, kind: 'read' });
-      if (fallback && !scalarDefault(param) && !readsField && !(declared?.array && isEmptyArray(fallback)))
+      const created = declared?.type && !declared.union && methods.freshDefault(param);
+      const fresh = !!created && methods.sameType(created, declared.type!);
+      if (fallback && !scalarDefault(param) && !readsField && !fresh && !(declared?.array && isEmptyArray(fallback)))
         fail(param, 'Unsupported parameter default');
+      if (fresh && !expanded) newDefaults.push(created);
       const name = param.name.getText();
       if (declared?.sort === 'object') objects.set(name, { ...reference(declared), path: name });
       params.push({
@@ -1159,7 +1167,10 @@ function lowerWith(
     }
 
     /** The class of `new C(...)` or `new this.constructor(...)`. */
-    function made({ expression: callee }: ts.NewExpression): ClassRef | undefined {
+    function made(node: ts.NewExpression): ClassRef | undefined {
+      const { expression: callee, parent } = node;
+      // The checker of this file does not know the names in a default of another one.
+      if (ts.isParameter(parent) && parent.initializer === node) return methods.freshDefault(parent);
       if (callee.getText() === 'this.constructor') return self.object!.type;
       const binding = ts.isIdentifier(callee) && checker.getSymbolAtLocation(callee)?.declarations?.[0];
       if (
