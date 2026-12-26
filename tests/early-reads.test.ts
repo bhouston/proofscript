@@ -447,8 +447,40 @@ test('a field without a type that gets an optional parameter can be undefined', 
   expect(diagnostics.map((d) => d.message)).toContainEqual(expect.stringMatching(unset));
 });
 
+test.each([
+  ['a private field', 'this.#y = b;', '#y'],
+  ['a field that the class declares', 'this.y = b;', 'y'],
+  ['a logical assignment', 'this.y = 1; this.y &&= b;', 'y', ''],
+  ['a logical assignment to a string key', "this.y = 1; this['y'] &&= b;", 'y', ''],
+  ['one arm of a conditional', 'this.y = b > 5 ? 1 : b;', 'y', ''],
+])(
+  'counts an optional parameter in %s as a value that can be undefined',
+  async (_, store, field, head = field + ';') => {
+    const source = (parameter: string) => `export class C {
+  ${head}
+  /** @param {number} ${parameter} */
+  constructor(b) { ${store} }
+  /** @returns {number}
+   * ${number} */
+  read() { return this.${field}; }
+}`;
+    expect((await check(source('b'), { isolated: true })).verified).toEqual(['C.read']);
+    expect((await check(source('[b]'), { isolated: true })).verified).toEqual([]);
+  },
+);
+
+test('defineProperty with a shorthand value sets a field if the value cannot be undefined', async () => {
+  const source = (value: string) =>
+    jsReads(
+      `const value = ${value}; Object.defineProperty(this, 'y', { value, writable: true });`,
+      '/** @type {number} */\n  y;\n',
+    );
+  expect((await check(source('a'), { isolated: true })).verified).toContain('C.read');
+  expect((await check(source('[a].at(9)'), { isolated: true })).verified).not.toContain('C.read');
+});
+
 test('a field without a type that copies a field of another object is as certain as that field', async () => {
-  const source = (from: string, a: string) => `export class C {
+  const source = (store: string, from: string, a: string) => `export class C {
   /**
    * @param {C | null} o
    * @param {number} v
@@ -456,16 +488,18 @@ test('a field without a type that copies a field of another object is as certain
    */
   constructor(o, v, b) {
     this.a = ${a};
-    if (o) { this.y = o.${from}; } else { this.y = v; }
+    ${store.replace('from', from)}
   }
   /** @returns {number}
    * ${number} */
   read() { return this.y; }
 }`;
-  const run = async (...args: [string, string]) => (await check(source(...args), { isolated: true })).verified;
-  expect(await run('y', 'b')).toEqual(['C.read']);
-  expect(await run('a', 'v')).toEqual(['C.read']);
-  expect(await run('a', 'b')).toEqual([]);
+  for (const store of ['if (o) { this.y = o.from; } else { this.y = v; }', 'this.y = o ? o.from : v;']) {
+    const run = async (from: string, a: string) => (await check(source(store, from, a), { isolated: true })).verified;
+    expect(await run('y', 'b')).toEqual(['C.read']);
+    expect(await run('a', 'v')).toEqual(['C.read']);
+    expect(await run('a', 'b')).toEqual([]);
+  }
 });
 
 test('a loop invariant can read a field below a statement that stores it', async () => {

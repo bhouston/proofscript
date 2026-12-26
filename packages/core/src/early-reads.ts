@@ -81,6 +81,20 @@ const unequal = [ExclamationEqualsToken, ExclamationEqualsEqualsToken];
 const isAccess = (node: ts.Node): node is ts.PropertyAccessExpression | ts.ElementAccessExpression =>
   ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node);
 
+/** The operators that store their right side as it is. */
+const storing: ts.SyntaxKind[] = [
+  ts.SyntaxKind.EqualsToken,
+  ts.SyntaxKind.QuestionQuestionEqualsToken,
+  ts.SyntaxKind.BarBarEqualsToken,
+  ts.SyntaxKind.AmpersandAmpersandEqualsToken,
+];
+
+/** The values that an expression can have, one for each arm of a conditional. */
+function arms(given: ts.Expression): ts.Expression[] {
+  const node = unwrap(given);
+  return ts.isConditionalExpression(node) ? [node.whenTrue, node.whenFalse].flatMap(arms) : [node];
+}
+
 /** Whether `node.x` throws if there is no value. */
 function throws(node: ts.Node): boolean {
   const { parent } = node;
@@ -196,6 +210,17 @@ function walk(
   const type = checker.getTypeAtLocation(cls);
   // The name of a class expression has the type of the constructor.
   const instance = ts.isClassExpression(cls) ? type.getConstructSignatures()[0]?.getReturnType() : type;
+  // TypeScript does not count a store as a declaration if the class declares the field, or with `??=`.
+  const stores: { field?: ts.Declaration; right: ts.Expression }[] = [];
+  const collect = (node: ts.Node): void => {
+    if (ts.isBinaryExpression(node) && storing.includes(node.operatorToken.kind)) {
+      const left = unwrap(node.left);
+      const name = ts.isElementAccessExpression(left) ? left.argumentExpression : left;
+      stores.push({ field: checker.getSymbolAtLocation(name)?.valueDeclaration, right: node.right });
+    }
+    ts.forEachChild(node, collect);
+  };
+  for (const c of chain) if (!ambient(c)) collect(c);
   for (const property of instance ? checker.getPropertiesOfType(instance) : []) {
     const d = property.valueDeclaration;
     if (!d || !isClassField(d) || property.flags & ts.SymbolFlags.Optional) continue;
@@ -207,17 +232,21 @@ function walk(
     if (declared && (declared.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown) || nilOf(declared).undefined)) continue;
     const key = fieldName(property);
     fields.add(key);
-    for (const store of declared ? [] : (property.declarations ?? []).filter(ts.isBinaryExpression)) {
-      const stored = checker.getTypeAtLocation(store.right);
-      if (hasValue(stored)) continue;
+    const own = (property.declarations ?? []).filter(ts.isBinaryExpression);
+    for (const { right } of declared ? [] : [...own, ...stores.filter(({ field }) => field === d)]) {
+      const stored = checker.getTypeAtLocation(right);
       // Such a field is never used as a number, and `this.data.count` throws without a value.
       const nilOrObject = ts.TypeFlags.Object | ts.TypeFlags.Null | ts.TypeFlags.Undefined;
       if (stored.isUnion() && stored.types.every(({ flags }) => flags & nilOrObject)) continue;
-      const from = checker.getSymbolAtLocation(unwrap(store.right));
-      const source = from?.valueDeclaration;
-      const circular = !!(stored.flags & ts.TypeFlags.Undefined) && !!source && ts.isBinaryExpression(source);
-      if (circular && chain.includes(ts.findAncestor(source, ts.isClassLike)!)) copies.push([key, fieldName(from!)]);
-      else optional.add(key);
+      for (const value of arms(right)) {
+        const got = checker.getTypeAtLocation(value);
+        if (hasValue(got)) continue;
+        const from = checker.getSymbolAtLocation(value);
+        const source = from?.valueDeclaration;
+        const circular = !!(got.flags & ts.TypeFlags.Undefined) && !!source && ts.isBinaryExpression(source);
+        if (circular && chain.includes(ts.findAncestor(source, ts.isClassLike)!)) copies.push([key, fieldName(from!)]);
+        else optional.add(key);
+      }
     }
     // A class that objects are made of has another declaration.
     if (ts.getCombinedModifierFlags(d) & ts.ModifierFlags.Abstract) promised.add(key);
@@ -676,9 +705,9 @@ function walk(
         ts.isObjectLiteralExpression(as) &&
         as.properties.some(
           (p) =>
-            ts.isPropertyAssignment(p) &&
+            (ts.isPropertyAssignment(p) || ts.isShorthandPropertyAssignment(p)) &&
             memberKey(p.name) === 'value' &&
-            hasValue(checker.getTypeAtLocation(p.initializer)),
+            hasValue(checker.getTypeAtLocation(ts.isPropertyAssignment(p) ? p.initializer : p.name)),
         );
       define(key, value);
       // It replaces the value that the field has.
