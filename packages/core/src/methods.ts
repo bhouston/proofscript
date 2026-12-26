@@ -1,5 +1,5 @@
 import type { MethodSources, Misfit } from './method-source.js';
-import { jsdocNumericName, lostSignature, rejectLostType } from './jsdoc-numeric.js';
+import { constantClaim, jsdocNumericName, lostSignature, rejectLostType } from './jsdoc-numeric.js';
 import {
   changes,
   classBinding,
@@ -687,6 +687,9 @@ export class Methods {
       const decl = stmt.declarationList.declarations.find((d) => ts.isIdentifier(d.name) && d.name.text === name);
       if (!decl) continue;
       if (!(stmt.declarationList.flags & ts.NodeFlags.Const)) throw new Error('Mutable numeric import ' + name);
+      // Without a use of the value, only its being a number matters.
+      const claim = this.consulting ? undefined : constantClaim(decl);
+      if (claim) throw new Error(claim);
       if (!decl.initializer || !ts.isIdentifier(decl.initializer)) return numericExpression(decl.initializer);
       const value = this.moduleNumber(source, decl.initializer.text, modules, aliases);
       if (value === undefined) throw new Error('Expected a closed numeric import');

@@ -222,7 +222,7 @@ const commentsAfter = (node: ts.Node, pos: number) =>
 
 // The first of the JSDoc comments that has one of the tags, with the type it names.
 // A tag starts its line or has its type in braces. Anything else is prose.
-export function typeComment(node: ts.Node, comments: readonly ts.CommentRange[], tags = 'type') {
+export function typeComment(node: ts.Node, comments: readonly ts.TextRange[], tags = 'type') {
   const { text } = node.getSourceFile();
   const tag = new RegExp('(?:^/?[\\s*]*|\\s(?=@\\w+\\s*\\{))@(' + tags + ')(?![\\w-])\\s*(?:\\{([^}]*)\\})?', 'm');
   for (const { pos, end } of comments) {
@@ -257,7 +257,33 @@ export function lostSignature(fn: ts.SignatureDeclaration): string | undefined {
 
 const general = 'Put the @type comment on its own line before the declaration';
 
+/** The numeric type in an annotation that says more than `number` does, such as `uint8` in `uint8 | null`. */
+export function numericClaim(type: ts.Node | undefined): string | undefined {
+  if (!type) return;
+  const name = ts.isImportTypeNode(type) ? jsdocNumericName(type) : packType(type as ts.TypeNode);
+  return name && name !== 'float64' ? name : ts.forEachChild(type, numericClaim);
+}
+
+/** Why the declared type of a module constant is not one that a check of its value covers. */
+export function constantClaim(d: ts.VariableDeclaration): string | undefined {
+  const name = numericClaim(ts.getJSDocType(d));
+  const lost = lostStatementType(d.parent.parent as ts.VariableStatement);
+  return name
+    ? `${d.name.getText()} is a module constant, and its type ${name} is not checked. Use number, or leave the type out`
+    : lost;
+}
+
+// TypeScript accepts any number for these types, and no check covers a cast.
+function uncheckedCast(node: ts.Node): string | undefined {
+  const tag = ts.isParenthesizedExpression(node) && (ts.getJSDocTypeTag(node) ?? ts.getJSDocSatisfiesTag(node));
+  const name = tag ? numericClaim(tag.typeExpression.type) : undefined;
+  return name && `A cast to ${name} is not checked. Give the value to a const with that @type instead`;
+}
+
 export function lostStatementType(node: ts.Statement): string | undefined {
+  const comments = (node as ts.Node & { jsDoc?: ts.JSDoc[] }).jsDoc ?? [];
+  if (typeComment(node, comments.slice(0, -1)))
+    return 'TypeScript reads only the last JSDoc comment before a declaration. Put the @type in that one';
   const found = typeComment(node, commentsAfter(node, node.pos));
   if (!found) return;
   const name = ts.isVariableStatement(node) && node.declarationList.declarations[0]!.name.getText();
@@ -279,6 +305,8 @@ export function lostType(fn: ts.FunctionLikeDeclaration): { node: ts.Node; messa
       if (ts.isBlock(node) && typeComment(node, commentsAfter(node, node.statements.end)))
         return { node, message: general };
     }
+    const cast = uncheckedCast(node);
+    if (cast) return { node, message: cast };
     return ts.forEachChild(node, visit);
   }
   const message = lostSignature(fn);
