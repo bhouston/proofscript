@@ -7,6 +7,7 @@ import type { ClassInputs } from './load-program.js';
 import { libraryTypes, type Libraries } from './library.js';
 import { undoneChecks } from './undone-checks.js';
 import { locate } from './unsupported.js';
+import type { UnsetField } from './early-reads.js';
 import type { WrongStore } from './wrong-stores.js';
 
 const core = '@rattlescript/core';
@@ -119,6 +120,8 @@ export class MethodSources {
     readonly generated?: ClassInputs['generated'],
     /** Why a field of a class can hold a value of another type, from the {@link wrongStores} of an ordinary run. */
     readonly wrongStore?: WrongStore,
+    /** Why a field of a class can have no value in a new object. */
+    readonly unsetField?: UnsetField,
   ) {}
 
   /** The line in the file that the user wrote, also for the JavaScript form of a TypeScript file. */

@@ -157,9 +157,10 @@ const vertex = `class Vertex {
 test('proves a single-view write, receiver identity and preservation of the neighboring cell', async () => {
   expect(await check(vertex)).toEqual({ verified: ['Vertex.set'], diagnostics: [] });
   // The disabled flag may be declared as a boolean, but never as a number.
-  const declared = (type: string) => vertex.replace('label;', 'label;\n  /** @type {' + type + '} */\n  normalized;');
-  expect(await check(declared('boolean'))).toEqual({ verified: ['Vertex.set'], diagnostics: [] });
-  expect((await check(declared('float64'))).diagnostics[0]?.message).toBe('Expected float64, got boolean');
+  const declared = (type: string, value: string) =>
+    vertex.replace('label;', `label;\n  /** @type {${type}} */\n  normalized = ${value};`);
+  expect(await check(declared('boolean', 'false'))).toEqual({ verified: ['Vertex.set'], diagnostics: [] });
+  expect((await check(declared('float64', '0'))).diagnostics[0]?.message).toBe('Expected float64, got boolean');
   for (const change of ['this.data[i+1]=x;', 'this.data[i]=x; this.data[i+1]=x;'])
     expect((await check(vertex.replace('this.data[i]=x;', change))).diagnostics[0]?.message).toBe(
       'Postcondition failed',
@@ -259,7 +260,7 @@ test('checks fixed integer offsets without changing Float64Array value arithmeti
   const source = vertex
     .replace('{number} i', '{NonNegativeInteger} i')
     .replace('{number} x', '{float64} x')
-    .replace('label;', 'label;\n  /** @type {float64} */\n  stride;');
+    .replace('label;', 'label;\n  /** @type {float64} */\n  stride = 2;');
   // Every uint8 is a float64, and a stride of 2 is a float32.
   for (const same of [
     source,
@@ -270,8 +271,8 @@ test('checks fixed integer offsets without changing Float64Array value arithmeti
   for (const mutation of [
     source.replace('i === 1', 'i === 0.5'),
     source.replace('i *= this.stride;', 'i = 0 - 1; i = 2;'),
-    source.replace('stride;', 'normalized;'),
-    source.replace('stride;', 'data;'),
+    source.replace('stride = 2;', 'normalized = 2;'),
+    source.replace('stride = 2;', 'data = 2;'),
   ])
     expect((await check(mutation)).verified).toEqual([]);
 });
@@ -447,7 +448,11 @@ test.each([
   ],
   [
     'a view that a field gets',
-    views([x, disjoint, '@ensures Object.is(this.b[1], x)'], 'm(x) { this.a = this.b; this.a[1] = x; }'),
+    views(
+      [x, disjoint, '@ensures Object.is(this.b[1], x)'],
+      'm(x) { this.a = this.b; this.a[1] = x; }',
+      'constructor() { this.a = new Float64Array(4); }',
+    ),
   ],
   [
     'a callee that writes a view',
@@ -541,7 +546,7 @@ test.each([
   ],
   [
     'a field that gets another view',
-    views([x, '@ensures unchangedRange(this.a, 0, 4)'], 'm(x) { this.a = this.b; }'),
+    views([x, '@ensures unchangedRange(this.a, 0, 4)'], 'm(x) { this.a = this.b; }', 'constructor() { this.a = new Float64Array(4); }'),
     'Postcondition failed',
   ],
   ['an index past the end', views(['@ensures true'], 'm() { return this.a[4]; }'), 'Array index out of bounds'],
@@ -574,6 +579,7 @@ test.each([
     views(
       ['@requires this.k === 2', '@ensures this.a[0] === 1'],
       'm() { for (let i = 0; i !== this.k; i++) { this.a[0] = i; this.k = 1; } }',
+      'constructor() { this.k = 2; }',
     ),
     'Assertion failed',
   ],
@@ -635,7 +641,11 @@ export class P {
   ],
   [
     'a branch that a store enables',
-    views(['@requires this.f === false', '@ensures true'], 'm() { this.f = true; if (this.f) this.other(); }'),
+    views(
+      ['@requires this.f === false', '@ensures true'],
+      'm() { this.f = true; if (this.f) this.other(); }',
+      'constructor() { this.f = false; }',
+    ),
     'Assertion failed',
   ],
   [
@@ -696,7 +706,7 @@ export class P {
   ],
   [
     'a write to the view of another field',
-    views(['@writes this.a', '@ensures true'], 'm() { this.a = this.b; this.a[0] = 1; }'),
+    views(['@writes this.a', '@ensures true'], 'm() { this.a = this.b; this.a[0] = 1; }', 'constructor() { this.a = new Float64Array(4); }'),
     'Cannot name the object in a write of a',
   ],
   [
@@ -722,7 +732,7 @@ test('an inherited method uses the fields of the class it is called on', async (
 }
 class B extends A {
   /** @type {${type}} */
-  x;
+  x = 0;
 }
 export class P {
   /**

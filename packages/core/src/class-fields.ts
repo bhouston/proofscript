@@ -76,9 +76,9 @@ function replaced(cls: ts.ClassLikeDeclaration): string | undefined {
   if (body && returns(body, true)) return `The constructor of ${nameOf(cls)} returns a value, which can be any object`;
 }
 
-/** Whether the constructor always assigns `this.key`, in a statement of its own. */
-function assigned(cls: ts.ClassLikeDeclaration, key: string): boolean {
-  for (const statement of constructorOf(cls)?.body?.statements ?? []) {
+/** Whether a constructor or method always assigns `this.key`, in a statement of its own. */
+export function setsField(body: ts.Block | undefined, key: string): boolean {
+  for (const statement of body?.statements ?? []) {
     if (returns(statement, false)) return false;
     let value = ts.isExpressionStatement(statement) ? statement.expression : undefined;
     while (value && ts.isBinaryExpression(value) && value.operatorToken.kind === ts.SyntaxKind.EqualsToken) {
@@ -90,6 +90,9 @@ function assigned(cls: ts.ClassLikeDeclaration, key: string): boolean {
   }
   return false;
 }
+
+export const canBeUnset = (key: string, cls: ts.ClassLikeDeclaration) =>
+  `${key} can be undefined in a new ${cls.name?.text ?? 'object of a class without a name'}. Give it an initializer, assign it in the constructor outside of if, or add undefined to its type`;
 
 /** Why a declaration does not show that every new object has the field as plain data. */
 function unset(field: ClassField, cls: ts.ClassLikeDeclaration, key: string, type: ts.Type): string | undefined {
@@ -106,8 +109,8 @@ function unset(field: ClassField, cls: ts.ClassLikeDeclaration, key: string, typ
     if (field.initializer) return;
   }
   if (key in Object.prototype) return `Every object has a member ${key}, so this field needs an initializer`;
-  if (nilOf(type).undefined || assigned(cls, key)) return;
-  return `${key} can be undefined in a new ${nameOf(cls)}. Give it an initializer, assign it in the constructor outside of if, or add undefined to its type`;
+  if (nilOf(type).undefined || setsField(constructorOf(cls)?.body, key)) return;
+  return canBeUnset(key, cls);
 }
 
 /** The base class, `null` for a class without one that can be read, and undefined for one that cannot be told. */
