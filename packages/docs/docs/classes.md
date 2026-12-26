@@ -40,7 +40,7 @@ A method or accessor that RattleScript cannot check is reported, and the others 
 
 The code of a rejected method still counts. If it may replace a method, the methods that use that one are rejected, and if it stores a value of another type in a field, as in `this.count = 'a'`, so are the methods that read the field. These problems reject the whole file: `eval`, code that may replace a built-in object such as `Math`, CommonJS, a contract tag on a function with a mistake or in a place where nothing reads it, a syntax error, a class that is assigned or declared again, and a rejected member of a class with an [invariant about an array of records](#check-interleaved-views-and-update-ranges).
 
-The other methods still assume that each field holds a value of its declared type and that the class `@invariant` holds. Code that is not checked, such as a rejected method or one without a contract, may break this. RattleScript finds a store that TypeScript reports as a type error, with strict null checks, and rejects the methods that read the field:
+The other methods still assume that each field holds a value of its declared type and that the class `@invariant` holds. Code that is not checked, such as a rejected method or one without a contract, may break this. RattleScript finds a store that TypeScript reports as a type error, with strict null checks, and rejects the methods that read the field. It looks at all code of the files that it checks, such as functions, top-level code and other classes, also where a comment such as `@ts-ignore` hides the error. With `--isolated`, it looks only in the checked file and the files that declare its classes:
 
 ```js
 class Point {}
@@ -60,6 +60,8 @@ export class Node {
 ```
 
 If `clear` may store `null`, declare the field as `{Point | null}`. In a method with a contract, the solver proves that a value that can be `null`, or that has to be one of several literals, fits the field.
+
+The error has to stand at the store, or where a variable of that statement gets its value. RattleScript does not follow a value through a call or an array through another name: `set(p, 'a')` with `function set(p, v) { p.x = v; }`, a `return 'a'` in a function whose result is stored, and `const list = p.list; list[0] = 'a'` leave the methods that read the field verified. Fix each type error, and with `--isolated` run `tsc` with `checkJs` too, since that mode does not report errors in code without a contract.
 
 What TypeScript accepts is assumed to fit. Examples are a value of type `any`, such as an untyped parameter or a value from a package without type declarations, a read past the end of an array, a cast, `x!`, and a `number` in an `int` field. A verified method is therefore only as good as the rest of its class: fix or remove every reported problem before you rely on it.
 

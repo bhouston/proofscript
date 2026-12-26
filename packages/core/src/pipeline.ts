@@ -31,6 +31,7 @@ import { classesAsJavaScript, keptClasses, type ImportClass } from './ts-classes
 import { leaveCallers } from './isolated.js';
 import { fileSuppression, uncheckedFile, type Distrust, type Untrusted } from './untrusted.js';
 import { checkSettings, type Settings } from './settings.js';
+import { wrongStores } from './wrong-stores.js';
 import type { ReviewCase } from './review.js';
 import { declaredName, displayName, type Diagnostic, type Fn, type Location, type ProofDiagnostic } from './ir.js';
 import { constArrow, functionNames, loadsNothing, moduleSpecifier } from './module-scope.js';
@@ -541,6 +542,8 @@ interface Checked {
     names: ReturnType<typeof functionNames>;
     /** Files that only type imports reach. */
     types: string[];
+    /** Files that load with a group and are not part of it. */
+    running: string[];
   };
 }
 
@@ -602,8 +605,11 @@ async function checkProgram(
     verbatim,
   );
   const groups: GroupResult[] = [];
+  const running: string[] = [];
   for (const files of connected) {
-    const others = runs(files).flatMap((file) => program.getSourceFile(file) ?? []);
+    const extra = runs(files);
+    running.push(...extra);
+    const others = extra.flatMap((file) => program.getSourceFile(file) ?? []);
     const group = await checkGroup(files, others, loaded, names, library, config, collectors);
     groups.push(group);
     const shown = (names: string[]) => names.map((name) => displayName(name, config));
@@ -631,14 +637,16 @@ async function checkProgram(
       replayTests(tests.file, firstCase, [...found, ...suppressed], original, groups, loaded, config.projected),
     );
   if (!kinds) for (const d of original) delete d.kind;
-  return { ...result, diagnostics: original, checked: { loaded, groups, names, types } };
+  return { ...result, diagnostics: original, checked: { loaded, groups, names, types, running } };
 }
 
 // Choose the classes with contracts, which an ordinary check skips, and rewrite those in TypeScript.
 function classInputs(
-  { program, checker, classFiles, untrusted, globals }: LoadedProgram,
+  { program, checker, classFiles, untrusted, globals, parsedSource }: LoadedProgram,
   /** The files of the run. One that only type imports reach is not checked. */
   files: ReadonlySet<string>,
+  /** Every file that runs. */
+  running: ReadonlySet<string>,
 ) {
   const diagnostics: Diagnostic[] = [];
   const generated = new Map<string, { text: string; origin: (offset: number) => number; source: ts.SourceFile }>();
@@ -705,7 +713,13 @@ function classInputs(
   }
   // Rewriting a file can add the files that it imports.
   for (const file of imported) if (!generated.has(file + '.js')) rewrite(file, classFiles.get(file)!);
-  return { diagnostics, classes: { roots, generated, globals, distrusted } };
+  const wrongStore = wrongStores(
+    program,
+    [...running].flatMap((file) => program.getSourceFile(file) ?? []),
+    (path) => generated.get(path)?.source.fileName ?? path,
+    (loc) => parsedSource(loc.file)?.original({ ...loc, message: '' }) ?? loc,
+  );
+  return { diagnostics, classes: { roots, generated, globals, distrusted, wrongStore } };
 }
 
 // Check classes with the isolated method checker and report positions in the
@@ -914,9 +928,11 @@ export async function analyze(
   for (const item of review ?? [])
     if (loaded.native.has(resolve(item.file))) item.file = resolve(item.file).slice(0, -3);
   const patched = new Set(checked.groups.flatMap(({ patchedClasses }) => patchedClasses));
+  const files = checked.groups.flatMap((group) => group.files);
   const selected = classInputs(
     loaded,
-    new Set(checked.groups.flatMap(({ files }) => files).filter((file) => !patched.has(file))),
+    new Set(files.filter((file) => !patched.has(file))),
+    new Set([...files, ...checked.running]),
   );
   diagnostics.push(...selected.diagnostics);
   const used = new Set<string>();

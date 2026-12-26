@@ -38,6 +38,7 @@ import { usedClasses } from './patches.js';
 import { location } from './unsupported.js';
 import type { Diagnostic } from './ir.js';
 import type { Settings } from './settings.js';
+import type { WrongStore } from './wrong-stores.js';
 
 /** The classes of an ordinary run, which the isolated method checker reads in a second pass. */
 export interface ClassInputs {
@@ -48,6 +49,8 @@ export interface ClassInputs {
   globals: readonly ts.Identifier[];
   /** The classes of each file that no proof may rely on. */
   distrusted: ReadonlyMap<string, ReadonlySet<string>>;
+  /** The stores in all files of that run, since the second pass reads only the classes of a TypeScript file. */
+  wrongStore: WrongStore;
 }
 
 /** What a caller of {@link loadProgram} needs besides the program itself. */
@@ -236,6 +239,7 @@ function rewriteProgram(
     // The diagnostics come from the load of the whole program.
     () => (libs ??= loadContracts(readPacks(), packs).libs),
     classes?.generated,
+    classes?.wrongStore,
   );
   // Functions that contracts call by name. Native clauses read only `implies` that way.
   const calls = new Set(native.size ? ['implies'] : []);
