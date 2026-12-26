@@ -294,8 +294,9 @@ export function numericClaim(type: ts.Node | undefined): string | undefined {
 function closedValue(node: ts.Expression): number {
   if (ts.isNumericLiteral(node)) return Number(node.text);
   if (ts.isParenthesizedExpression(node)) return closedValue(node.expression);
-  if (ts.isPrefixUnaryExpression(node)) return -closedValue(node.operand);
-  if (!ts.isBinaryExpression(node)) return Math.PI;
+  if (ts.isPrefixUnaryExpression(node) && node.operator === ts.SyntaxKind.MinusToken) return -closedValue(node.operand);
+  if (node.getText() === 'Math.PI') return Math.PI;
+  if (!ts.isBinaryExpression(node)) throw new Error('Expected a closed numeric expression');
   const [left, right] = [closedValue(node.left), closedValue(node.right)];
   // oxlint-disable-next-line typescript/switch-exhaustiveness-check -- a closed expression has no other operators
   switch (node.operatorToken.kind) {
@@ -309,8 +310,10 @@ function closedValue(node: ts.Expression): number {
       return left / right;
     case ts.SyntaxKind.LessThanLessThanToken:
       return left << right;
-    default:
+    case ts.SyntaxKind.BarToken:
       return left | right;
+    default:
+      throw new Error('Expected a closed numeric expression');
   }
 }
 
@@ -325,7 +328,7 @@ function fits(value: number, type: string) {
 /** Why the declared type of a module constant is wrong or lost. The text of its value is closed. */
 export function constantClaim(d: ts.VariableDeclaration, text: string): string | undefined {
   const name = numericClaim(ts.getJSDocType(d) ?? ts.getJSDocSatisfiesTag(d)?.typeExpression.type);
-  const [statement] = ts.createSourceFile('value.js', `(${text})`, ts.ScriptTarget.ES2022).statements;
+  const [statement] = ts.createSourceFile('value.js', `(${text})`, ts.ScriptTarget.ES2022, true).statements;
   const value = closedValue((statement as ts.ExpressionStatement).expression);
   const lost = lostStatementType(d.parent.parent as ts.VariableStatement);
   return name && !fits(value, name) ? `${d.name.getText()} is ${value}, which is not a value of ${name}` : lost;
