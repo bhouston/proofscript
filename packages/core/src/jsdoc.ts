@@ -283,7 +283,7 @@ function insertClauses(file: string, input: string, functions: readonly Contract
       if (kind === 'assert') text += '(';
       const end = kind === 'assert' ? ') ? true : false);' : ');';
       const expression = text.length;
-      const edits = [...contractEdits(expr), ...(comment && projected ? quantifierEdits(expr, prefix) : [])].toSorted(
+      const edits = [...contractEdits(expr), ...(projected ? quantifierEdits(expr, prefix) : [])].toSorted(
         (a, b) => a.start - b.start,
       );
       let from = 0;

@@ -490,3 +490,51 @@ test('reports a bare generic type that a method uses', async () => {
   const { diagnostics } = await verify([path]);
   expect(diagnostics).toEqual([expect.objectContaining({ line: 2, message: expect.stringContaining('TS2314') })]);
 });
+
+describe.each([false, true])('a clause can use contract functions without an import, isolated: %s', (isolatedMode) => {
+  const run = async (clause: string, before = '', body = 'return xs.every((x) => x > 0);') => {
+    const text = `${before}/** @param {readonly number[]} xs
+ * @returns {boolean}
+ * ${clause} */
+export function f(xs) { ${body} }
+`;
+    const { verified, diagnostics } = await verify([fixture(text)], { isolated: isolatedMode });
+    expect(verified.includes('f'), text).toBe(!diagnostics.length);
+    return diagnostics.map((d) => d.message);
+  };
+  const positive = '@ensures implies(result, forall(0, xs.length, (i) => xs[i] > 0))';
+
+  test.each([
+    ['forall', positive],
+    ['exists', '@ensures !result === exists(0, xs.length, (i) => !(xs[i] > 0))'],
+    ['nested quantifiers', positive.replace('xs[i] > 0', 'exists(i, xs.length, (j) => xs[j] > 0)')],
+    ['a precondition', '@requires forall(0, xs.length, (i) => xs[i] > 1)\n * @ensures result'],
+    ['a limit', '@ensures forall(0, xs.length, (i) => i <= Uint32.MAX_VALUE)'],
+    [
+      'the array functions',
+      '@requires noNaN(xs) && validCapacity(xs.length)\n * @ensures !someAtLeast(xs, 1) || xs.length > 0',
+    ],
+    ['an import', positive, "import { forall } from '@rattlescript/core';\n"],
+    ['a local of the body', positive, '', 'const forall = 1; return xs.every((x) => x > 0) && forall === 1;'],
+  ])('%s', async (_name, clause, before = '', body?: string) => {
+    expect(await run(clause, before, body)).toEqual([]);
+  });
+
+  test('a false clause is rejected', async () => {
+    expect(await run(positive.replace('> 0)', '> 1)'))).toEqual(['Postcondition failed']);
+    expect(await run('@ensures exists(0, xs.length, (i) => xs[i] > 0)')).toEqual(['Postcondition failed']);
+  });
+
+  test.each([
+    'function forall() { return true; }\n',
+    'const forall = (a, b, c) => true;\n',
+    '/** @param {number} a\n * @param {number} b\n * @param {(i: number) => boolean} c\n * @returns {boolean} */\nfunction forall(a, b, c) { return true; }\n',
+  ])('a function of the program is no quantifier: %s', async (own) => {
+    expect((await run(positive, own)).length).toBeGreaterThan(0);
+  });
+
+  test('a parameter in the clause is no quantifier', async () => {
+    const clause = '@ensures xs.every((forall) => forall(0, 1, (i) => true))';
+    expect((await run(clause))[0]).toContain('not callable');
+  });
+});
