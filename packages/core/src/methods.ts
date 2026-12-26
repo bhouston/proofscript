@@ -508,6 +508,16 @@ function typedef({ file, name }: ClassRef) {
         if ((ts.isJSDocTypedefTag(tag) || ts.isJSDocCallbackTag(tag)) && tag.name?.getText() === name) return tag;
 }
 
+// The file of the class that a JSDoc alias imports under its own name.
+function typedefFile(ref: ClassRef) {
+  const tag = typedef(ref);
+  const type = tag && ts.isJSDocTypedefTag(tag) && tag.typeExpression;
+  if (!type || !ts.isJSDocTypeExpression(type) || !ts.isImportTypeNode(type.type)) return;
+  const { argument, qualifier } = type.type;
+  if (qualifier?.getText() !== ref.name || !ts.isLiteralTypeNode(argument)) return;
+  return resolve(dirname(ref.file.fileName), (argument.literal as ts.StringLiteral).text);
+}
+
 // The `@import` tags at the top level of a file.
 const importTags = (file: ts.SourceFile) =>
   [...file.statements, file.endOfFileToken].flatMap((node) =>
@@ -696,13 +706,14 @@ export class Methods {
     let cls =
       this.declaration(type, ts.isClassDeclaration) ??
       this.declaration(type, ts.isClassDeclaration, importTags(type.file));
-    if (!cls && /^\w+$/.test(type.name) && !this.bound(type)) {
-      // A JSDoc-only type can name a class in a sibling module.
+    if (!cls && this.checked?.siblings !== false && /^\w+$/.test(type.name) && !this.bound(type)) {
+      // A type that only JSDoc names can be a class in a sibling module.
       const { fileName } = type.file;
       const path = [extensionOf(fileName), '.js', '.mjs', '.cjs', '.jsx']
         .map((extension) => resolve(dirname(fileName), type.name + extension))
         .find((candidate) => ts.sys.fileExists(candidate));
-      if (path) cls = this.declaration({ file: this.load(path), name: type.name }, ts.isClassDeclaration);
+      if (path && (!this.imported(type) || typedefFile(type) === path))
+        cls = this.declaration({ file: this.load(path), name: type.name }, ts.isClassDeclaration);
     }
     return cls;
   }
@@ -1099,7 +1110,7 @@ export class Methods {
     return true;
   }
 
-  // The name denotes a class expression, or another type, in its own file.
+  // The name denotes a class expression, a function, or another type, in its own file.
   private bound({ file, name }: ClassRef) {
     const aliases = (tag: ts.JSDocTag) => {
       if (!ts.isJSDocTypedefTag(tag) || tag.name?.getText() !== name) return false;
@@ -1116,6 +1127,7 @@ export class Methods {
     return [...file.statements, file.endOfFileToken].some(
       (node) =>
         (ts.isVariableStatement(node) && node.declarationList.declarations.some((d) => d.name.getText() === name)) ||
+        (ts.isFunctionDeclaration(node) && node.name?.text === name) ||
         node
           .getChildren(file)
           .filter(ts.isJSDoc)
