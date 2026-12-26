@@ -305,11 +305,15 @@ export function name(u: User): string { return u.name; }
 /** @requires i >= 0
  * @ensures result >= 0 */
 export function at(i: int): int { return i; }
+/** @ensures result === i */
+export function same(i: int): int { return i; }
 /** @ensures result === x */
 export function field({ x = 'd' }: { x?: string | null }): string | null { return x; }
+/** @ensures result === p.u.name */
+export function inner(p: { u: User }): string { return p.u.name; }
 /** @ensures ${post} */
 export function f(${param}): string { ${body} }`;
-  const helpers = ['label', 'so', 'orNull', 'given', 'name', 'at', 'field'];
+  const helpers = ['label', 'so', 'orNull', 'given', 'name', 'at', 'same', 'field', 'inner'];
   const us = 'us: readonly User[]';
   const r = 'r: Record<string, string>';
   test.each([
@@ -341,6 +345,29 @@ export function f(${param}): string { ${body} }`;
       "const y = r.a; if (y === null) return 'n'; return so(y);",
       "result === (r.a === null ? 'n' : (r.a ?? 'x'))",
     ],
+    // An argument that chooses between objects.
+    [
+      `c: boolean, ${us}`,
+      'return label(c ? us[0] : undefined);',
+      "result === (c && us.length > 0 ? us[0].name : 'none')",
+    ],
+    [us, 'return label(us[0] ?? undefined);', "result === (us.length > 0 ? us[0].name : 'none')"],
+    [us, 'return label((us[at(7)] ?? undefined));', "us.length > 0 || result === 'none'"],
+    ['u: User | undefined, d: User', 'return label(u ?? d);', 'result === (u === undefined ? d.name : u.name)'],
+    ['u: User | null, d: User', 'return name(u ?? d);', 'result === (u === null ? d.name : u.name)'],
+    ['a: User, b: User', "return name(a.name === 'x' ? b : a);", "result === (a.name === 'x' ? b.name : a.name)"],
+    [
+      'a: User, c: boolean, d: boolean',
+      "return orNull(c ? a : d ? { id: 1n, name: 'l' } : null);",
+      "result === (c ? a.name : d ? 'l' : 'null')",
+    ],
+    ['a: User, c: boolean', 'return orNull(c ? a : undefined);', "result === (c ? a.name : 'null')"],
+    ['a: User, b: User, c: boolean', 'return inner({ u: c ? a : b });', 'result === (c ? a.name : b.name)'],
+    [
+      `${us}, i: int`,
+      "if (i < 0 || i >= us.length) return ''; return inner({ u: us[same(i)]! });",
+      "result === (i < 0 || i >= us.length ? '' : us[i].name)",
+    ],
     // Nothing reads the local.
     [r, "const y = r.a; return 'k';", "result === 'k'"],
   ])('%s with %s', async (param, body, post) => {
@@ -361,6 +388,12 @@ export function f(${param}): string { ${body} }`;
     [r, "const y: string = r.a; return 'k';", 'r.a can be undefined'],
     [r, "let y = 'k'; y = r.a; return y;", 'r.a can be undefined'],
     [us, 'return name(us[at(7)]);', 'Array index out of bounds'],
+    [`c: boolean, d: User, ${us}`, 'return name(c ? us[0] : d);', 'Array index out of bounds'],
+    [
+      'u: User | undefined, v: User | undefined, c: boolean, d: User',
+      'return name((c ? u : v) ?? d);',
+      'Expected the name of an object or an element of an array to the left of ??',
+    ],
   ])('%s needs a test before %s', async (param, body, message) => {
     expect(await check(source(param, body, 'true'))).toEqual({ verified: helpers, messages: [message] });
   });
