@@ -1486,7 +1486,7 @@ export function lower(
           const nil = given.flags & ts.TypeFlags.Any ? { null: false, undefined: false } : nilOf(given);
           nil.undefined = omitted;
           const maybe =
-            (nil.null || nil.undefined) && !library && !external
+            (nil.null || nil.undefined) && !library && !dated && !external
               ? nullableShape(type, checker, numericPolicy, reading(keys))
               : undefined;
           if (omitted && !maybe && (shape || elements || library)) fail(param, onlyScalars);
