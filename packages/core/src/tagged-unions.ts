@@ -144,9 +144,12 @@ export function claimsNever(node: ts.Statement, checker: ts.TypeChecker): boolea
 const never = (type: ts.TypeNode | undefined, checker: ts.TypeChecker) =>
   !!type && !!(checker.getTypeFromTypeNode(type).flags & ts.TypeFlags.Never);
 
-/** Whether an expression is a variable that TypeScript has ruled out, as in the last branch over a union. */
+/** Whether an expression is a variable that TypeScript has ruled out, as in the last branch over a union, or a cast to `never`. */
 function ruledOut(node: ts.Expression, checker: ts.TypeChecker): boolean {
-  if (ts.isParenthesizedExpression(node) || ts.isAsExpression(node)) return ruledOut(node.expression, checker);
+  if (ts.isParenthesizedExpression(node) || ts.isAsExpression(node))
+    return (
+      never(ts.isAsExpression(node) ? node.type : ts.getJSDocType(node), checker) || ruledOut(node.expression, checker)
+    );
   return ts.isIdentifier(node) && !!(checker.getTypeAtLocation(node).flags & ts.TypeFlags.Never);
 }
 

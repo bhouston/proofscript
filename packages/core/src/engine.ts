@@ -2411,15 +2411,23 @@ class Execution {
       }
       case 'binding': {
         const value = this.anyExpr(e.value, env, path);
-        const scope = new Map(env).set(e.name, value);
-        if (!e.check) return this.anyExpr(e.body, scope, path);
-        const test = predicate(this.expr(e.check.expr, scope, path), e.loc);
-        this.queries.push({
-          loc,
-          message: e.check.message ?? 'Type invariant failed: ' + e.check.refinement,
-          formula: path.and(test.not()),
-        });
-        return this.anyExpr(e.body, scope, path.and(test));
+        // A call in it can change fields, so it runs in this state and not in a copy.
+        const before = env.get(e.name);
+        env.set(e.name, value);
+        let holds = path;
+        if (e.check) {
+          const test = predicate(this.expr(e.check.expr, env, path), e.loc);
+          this.queries.push({
+            loc,
+            message: e.check.message ?? 'Type invariant failed: ' + e.check.refinement,
+            formula: path.and(test.not()),
+          });
+          holds = path.and(test);
+        }
+        const result = this.anyExpr(e.body, env, holds);
+        if (before) env.set(e.name, before);
+        else env.delete(e.name);
+        return result;
       }
       case 'math': {
         // Classification never coerces its argument. Evaluate it even when
