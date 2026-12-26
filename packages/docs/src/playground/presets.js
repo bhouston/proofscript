@@ -105,9 +105,11 @@ export function lowerBound(values, target) {
   {
     name: 'Regular expression (unsupported)',
     language: 'js',
-    expect: { message: 'Unsupported expression: RegularExpressionLiteral' },
+    expect: {
+      message: 'The g flag is supported only for a regular expression that matches a single text, such as /_/g',
+    },
     source: `/**
- * Collapse runs of whitespace. Replacing with a regular expression is
+ * Collapse runs of whitespace. Replacing every match of this pattern is
  * outside the supported subset, so the checker says so instead of guessing.
  * @param {string} title
  * @returns {string}

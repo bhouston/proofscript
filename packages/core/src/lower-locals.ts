@@ -7,6 +7,7 @@ import { aliasing, arrayValue, mutableLocal } from './lower-arrays.js';
 import { newCollection } from './lower-collections.js';
 import { fieldPath, guardOf, input, objectPath, presence } from './lower-objects.js';
 import { bindRecord, changedRecord, ofRecord, recordLocal } from './lower-records.js';
+import { splitLocal } from './lower-strings.js';
 import { storedTypeof, typeofLocal } from './lower-unknown.js';
 import { contract, convert, executable, numericDeclaration, type Lowering } from './lowering.js';
 import { binary as scalarBinary, compoundOperator, numeric, type Typed } from './scalar.js';
@@ -56,6 +57,11 @@ export function variables(lowering: Lowering, list: ts.VariableDeclarationList, 
     if (collection) {
       scalarOnly(false);
       return collection;
+    }
+    const split = !ghost && splitLocal(lowering, d, name, scope);
+    if (split) {
+      scalarOnly(false);
+      return split;
     }
     const note = d.type ?? ts.getJSDocType(d);
     // The first element does not show that others can be null or undefined, so the declared type decides.

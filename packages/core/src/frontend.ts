@@ -72,7 +72,7 @@ import {
   presence,
   whole,
 } from './lower-objects.js';
-import { splitPart, text } from './lower-strings.js';
+import { optionalRead, text } from './lower-strings.js';
 import { namesOf } from './scopes.js';
 import { collectionRead, collectionUpdate } from './lower-collections.js';
 import { bindRecord, changedRecord, checkDefaults, missingBinding, ofRecord, recordValue } from './lower-records.js';
@@ -249,7 +249,7 @@ function narrowed(lowering: Lowering, node: ts.Expression, value: Typed, mode: M
 }
 
 /** A read that gives undefined if there is nothing to read, although its type may not say so. */
-const maybeMissing = (...read: Parameters<typeof tableRead>) => tableRead(...read) ?? splitPart(...read);
+const maybeMissing = (...read: Parameters<typeof tableRead>) => tableRead(...read) ?? optionalRead(...read);
 
 /**
  * Whether the code around an expression has a meaning for undefined. TypeScript leaves it out of the type of `T[key]`,
