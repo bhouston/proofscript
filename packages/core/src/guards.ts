@@ -78,6 +78,10 @@ function predicate(e: Expr): string | undefined {
       return written(e.name);
     case 'length':
       return written(arrayName(e.name)) + '.length';
+    case 'count': {
+      const array = predicate(e.array);
+      return array && array + '.length';
+    }
     case 'index': {
       const i = predicate(e.index);
       return i && elementName(written(e.name), i);

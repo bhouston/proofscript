@@ -522,6 +522,7 @@ class Execution {
   // Array parameters and the concrete-index reads of them, for counterexamples.
   private inputs = new Map<ArrayValue, string>();
   private prefixes = new Map<ArrayValue, Map<string, ArrayValue>>();
+  private kept: ({ n: Arith; key: Bool } & ReturnType<typeof filtered>)[] = [];
   private reads: { array: ArrayValue; index: Arith; path: Bool }[] = [];
   // One immutable sequence per receiver. Range projection stays inside
   // quantifiers and keeps two reads at equal offsets consistent.
@@ -1077,10 +1078,18 @@ class Execution {
   private filter(e: Extract<Expr, { kind: 'iterate' }>, env: Env, path: Bool): ArrayValue {
     const { body, ...visit } = this.callback(e, env, path);
     const test = predicate(body, e.body.loc);
-    const id = this.fresh++;
-    const { kept, facts } = filtered(this.ctx, visit, test, id, 'bound' + this.fresh++);
+    const { array, index } = visit;
+    // The positions that it keeps follow from the length and the test alone.
+    const key = this.ctx.substitute(test, [index, this.ctx.Int.const('position')]) as Bool;
+    let same = this.kept.find((other) => other.n.eqIdentity(array.length) && other.key.eqIdentity(key));
+    if (!same) {
+      const id = this.fresh++;
+      same = { n: array.length, key, ...filtered(this.ctx, visit, test, id, 'bound' + this.fresh++) };
+      this.kept.push(same);
+    }
+    const { length, at, facts } = same;
     this.queries.push({ assume: facts });
-    return kept;
+    return { length, sort: array.sort, read: (i) => array.read(at(i)) };
   }
 
   // Prove the invariants by induction over the visited prefix: the initial
@@ -2409,6 +2418,8 @@ class Execution {
       }
       case 'reduce':
         return e.upper ? this.prefix(e, e.upper, env, path) : this.reduce(e, env, path);
+      case 'count':
+        return { sort: 'number', z: this.arrayValue(e.array, env, path).length };
       case 'array':
       case 'elements':
       case 'join':

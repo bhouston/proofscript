@@ -65,7 +65,7 @@ import {
   ofRecord,
   recordValue,
 } from './lower-records.js';
-import { arrayValue, iterate, push, recordCall, reduce, search } from './lower-arrays.js';
+import { arrayValue, count, iterate, push, recordCall, reduce, search } from './lower-arrays.js';
 import { assign, variables } from './lower-locals.js';
 import { literalResult, noElement, recordResult, resultPath, returnedRecords, sameElement } from './record-results.js';
 import { forLoop, forOf, measure, whileLoop } from './lower-loops.js';
@@ -449,6 +449,8 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
       fail(node, 'Expected the global Math object');
     return { sort: 'float64', expr: { loc, kind: 'literal', floating: true, value: Math.PI } };
   }
+  const kept = count(lowering, node, scope, mode);
+  if (kept) return kept;
   const field = recordValue(lowering, node, scope, mode);
   if (field) return narrowed(lowering, node, field, mode);
   if (ts.isIdentifier(node)) {

@@ -248,6 +248,8 @@ export type Expr = { loc: Location } & (
   | { kind: 'join'; arrays: Expr[]; sort: ArraySort }
   // `name.slice(from, to)`. The positions are safe integers and can be negative.
   | { kind: 'slice'; name: string; from?: Expr; to?: Expr }
+  // The length of a `slice` or a `filter` that has no name.
+  | { kind: 'count'; array: Expr }
   // The elements of `name` at the positions in the array `at`, which are all inside.
   | { kind: 'pick'; name: string; at: string }
   // An unaliased local array that the function may mutate. `fresh` creates it
@@ -304,6 +306,8 @@ export function mapChildren(e: Expr, f: (child: Expr) => Expr): Expr {
       return { ...e, values: e.values.map((x) => f(x)) };
     case 'join':
       return { ...e, arrays: e.arrays.map((x) => f(x)) };
+    case 'count':
+      return { ...e, array: f(e.array) };
     case 'slice':
       return { ...e, ...(e.from && { from: f(e.from) }), ...(e.to && { to: f(e.to) }) };
     case 'convert':

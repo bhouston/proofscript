@@ -435,6 +435,92 @@ export function twice(xs: readonly S[]): boolean {
   expect(() => twice([good, { ...good }])).toThrow('precondition failed');
 });
 
+test('the length of a filter or slice needs no name', async () => {
+  const cases: [name: string, params: string, ensures: string, body: string][] = [
+    [
+      'right0',
+      'xs: readonly S[]',
+      'r === xs.filter((y) => y.a > 1).length && r <= xs.length',
+      'return xs.filter(({ a }) => a > 1).length;',
+    ],
+    [
+      'right1',
+      'xs: readonly S[]',
+      'r === xs.filter((x) => x.a > 1).length',
+      'const ys = xs.filter((x) => x.a > 1); return ys.length;',
+    ],
+    [
+      'right2',
+      'xs: readonly S[]',
+      '(r === 0) === xs.every((x) => x.a <= 1)',
+      'return (xs.filter((x) => x.a > 1)).length;',
+    ],
+    ['right3', 'xs: readonly S[]', 'r === (xs.length > 0 ? 1 : 0)', 'return xs.slice(-1).length;'],
+    ['right4', 'xs: readonly int[]', 'r === xs.filter((x) => x > 1).length', 'return xs.filter((x) => x > 1).length;'],
+    [
+      'right5',
+      'xs: readonly int[]',
+      'r === 1',
+      'const ys = [1, 2]; ys.push(3); return ys.filter((y) => y > 2).length + xs.slice(xs.length).length;',
+    ],
+    // [{ a: 2, b: 0 }], [2] or [] break these.
+    [
+      'wrong0',
+      'xs: readonly S[]',
+      'r === xs.filter((x) => x.a > 2).length',
+      'return xs.filter((x) => x.a > 1).length;',
+    ],
+    [
+      'wrong1',
+      'xs: readonly S[]',
+      'r === xs.filter((x) => x.b > 1).length',
+      'return xs.filter((x) => x.a > 1).length;',
+    ],
+    [
+      'wrong2',
+      'xs: readonly S[], ys: readonly S[]',
+      'r === ys.filter((x) => x.a > 1).length',
+      'if (xs.length !== ys.length) return ys.filter((x) => x.a > 1).length; return xs.filter((x) => x.a > 1).length;',
+    ],
+    ['wrong3', 'xs: readonly S[]', 'r === xs.length - 1', 'return xs.slice(1).length;'],
+    ['wrong4', 'xs: readonly int[]', 'r === xs.length', 'return xs.filter((x) => x > 1).length;'],
+    // The variable in the callback has the value of the call.
+    [
+      'wrong5',
+      'xs: readonly S[]',
+      'r === 0',
+      'let n: int = 1; const a = xs.filter((x) => x.a > n).length; n = 2; return a - xs.filter((x) => x.a > n).length;',
+    ],
+  ];
+  const source = cases.map(
+    ([name, params, after, body]) =>
+      `export function ${name}(${params}): int { ensures((r: int) => ${after}); ${body} }`,
+  );
+  const report = await check(source.join('\n'));
+  expect(report.verified.filter((name) => /^(right|wrong)/.test(name))).toEqual(
+    cases.map(([name]) => name).filter((name) => name.startsWith('right')),
+  );
+  const guarded = await compile(
+    [
+      save(
+        `${prelude}\nexport function f(xs: readonly S[]): int { requires(xs.filter((x) => x.a > 1).length === 1); return 1; }`,
+      ),
+    ],
+    { checkedExports: true },
+  );
+  expect(guarded.diagnostics).toEqual([]);
+  const { f } = await load(
+    guarded.outputs[0].javascript.replace(/^import .*$/m, 'const requires = () => {}, ensures = requires;'),
+  );
+  expect(
+    f([
+      { a: 2, b: 0 },
+      { a: 1, b: 0 },
+    ]),
+  ).toBe(1);
+  expect(() => f([{ a: 1, b: 0 }])).toThrow('precondition failed');
+}, 60_000);
+
 test('a counterexample shows the array with the fields of its elements', async () => {
   const report = await check(`export function f(xs: readonly Item[]): string {
   requires(xs.length === 1 && xs[0].price === 7 && xs[0].name === 'b' && xs[0].on && xs[0].w === 0.5);
@@ -461,7 +547,7 @@ test.each([
   ['const ys = xs; return ys[0].a;', identity],
   ['let p = xs[0]; p = xs[1]; return p.a;', 'A name for an object in an array must be const'],
   ['return same(xs[0]).a;', 'Unsupported expression'],
-  ['return xs.filter((x) => x.a > 0).length;', 'Array method filter is unsupported on an array of objects'],
+  ['return xs.filter((x) => x.a > 0)[0].a;', 'Array method filter is unsupported on an array of objects'],
   ['return xs.indexOf(xs[0]);', 'Array method indexOf is unsupported on an array of objects'],
   ['return [...xs].length;', 'Unsupported expression'],
   ['let p = xs.find((x) => x.a > 0); return p ? 1 : 2;', 'A name for an object in an array must be const'],

@@ -48,11 +48,22 @@ const missing = (node: ts.Node, field: ts.Symbol | undefined, checker: ts.TypeCh
   missingField(node, field?.declarations?.[0], checker, !!field && !!(field.flags & ts.SymbolFlags.Optional), other);
 
 export const unsupportedCall = (method: string) =>
-  `Array method ${method} is unsupported on an array of objects. Use every, some, find, findIndex, map, reduce or a loop, which can read the fields. The result of filter or slice needs a name, as in const ys = xs.filter(...)`;
+  `Array method ${method} is unsupported on an array of objects. Use every, some, find, findIndex, map, reduce or a loop, which can read the fields. The result of filter or slice needs a name, as in const ys = xs.filter(...), if you read more than its length`;
 
 export const unbound = 'Bind a call that returns objects of an array directly to a const, or return it';
 
 const optionalScalar = 'Only a scalar field can be read with ?., as in item?.price. Test the object first';
+
+/** The call in `xs.filter(...).length` or `xs.slice(...).length`, where the new array has no name. */
+export function counted(node: ts.Expression) {
+  if (!ts.isPropertyAccessExpression(node) || node.name.text !== 'length' || ts.isOptionalChain(node)) return;
+  let call: ts.Expression = node.expression;
+  while (ts.isParenthesizedExpression(call)) call = call.expression;
+  if (!ts.isCallExpression(call) || !ts.isPropertyAccessExpression(call.expression)) return;
+  return ['filter', 'slice'].includes(call.expression.name.text)
+    ? (call as ts.CallExpression & { expression: ts.PropertyAccessExpression })
+    : undefined;
+}
 
 export function recordPath(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode): RecordPath | undefined {
   const path = optionalPath(lowering, node, scope, mode);
@@ -84,6 +95,7 @@ export function optionalPath(
     return { name: records.name + '[]', sort: records.sort, index: expr };
   }
   if (!ts.isPropertyAccessExpression(node) && !ts.isElementAccessExpression(node)) return;
+  if (counted(node)) return;
   const parent = optionalPath(lowering, node.expression, scope, mode);
   if (!parent) {
     const object = ts.isNonNullExpression(node.expression) ? node.expression.expression : node.expression;

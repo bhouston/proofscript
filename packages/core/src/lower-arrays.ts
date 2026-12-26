@@ -17,7 +17,7 @@ import {
   type Mode,
   type RecordPath,
 } from './lowering.js';
-import { bindPath, firstField, recordPath, unsupportedCall } from './lower-records.js';
+import { bindPath, counted, firstField, recordPath, unsupportedCall } from './lower-records.js';
 import { binary, numeric, untested, type Typed } from './scalar.js';
 import { fail, holesUnsupported, location } from './unsupported.js';
 
@@ -420,6 +420,24 @@ export function sliced(lowering: Lowering, node: ts.CallExpression, name: string
     fail(node, 'Expected slice(start, end) with at most two positions');
   const [from, to] = node.arguments.map((e) => lowering.expected(e, scope, mode, 'number'));
   return { kind: 'slice', loc: location(node), name, ...(from && { from }), ...(to && { to }) };
+}
+
+/** The length of `xs.filter(...)` or `xs.slice(...)` without a name for the new array. */
+export function count(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode): Typed | undefined {
+  const call = counted(node);
+  if (!call) return;
+  const { expression: object, name: method } = call.expression;
+  if (!ts.isIdentifier(object)) return;
+  const path = recordPath(lowering, object, scope, mode);
+  const records = path?.array && path;
+  const name = records ? firstField(records).name : lowering.irName(object);
+  const sort = scope.get(name);
+  if (!isArray(sort)) return;
+  const array =
+    method.text === 'slice'
+      ? sliced(lowering, call, name, scope, mode)
+      : iterate(lowering, call, scope, mode, name, sort, 'filter', undefined, records || undefined).expr;
+  return { sort: 'number', expr: { kind: 'count', array, loc: location(node) } };
 }
 
 // Array-valued expressions: a binding, a dense literal, a literal with spreads, map, filter, slice or a call to a
