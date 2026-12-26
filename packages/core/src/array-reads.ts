@@ -44,6 +44,20 @@ function written(node: ts.Expression): boolean {
   );
 }
 
+/** Whether an expression is only compared or tested, as in `xs == null` and `xs && xs.length`. Nothing keeps the value. */
+function tested(node: ts.Expression): boolean {
+  const { parent } = node;
+  if (ts.isParenthesizedExpression(parent)) return tested(parent);
+  if (ts.isPrefixUnaryExpression(parent)) return parent.operator === ts.SyntaxKind.ExclamationToken;
+  if (ts.isConditionalExpression(parent) || ts.isForStatement(parent)) return parent.condition === node;
+  if (ts.isIfStatement(parent) || ts.isWhileStatement(parent)) return true;
+  if (!ts.isBinaryExpression(parent)) return false;
+  const operator = parent.operatorToken.getText();
+  // An array is true, so it is never the value of `xs && y`.
+  if (/^[!=]==?$/.test(operator) || (operator === '&&' && parent.left === node)) return true;
+  return (operator === '&&' || operator === '||') && tested(parent);
+}
+
 // A parameter typed number[] is modeled exactly like readonly number[], as one
 // unchanging sequence. TypeScript does not enforce that for a mutable type, so
 // accept only uses listed here. Lowering still checks each of them, including
@@ -87,6 +101,7 @@ export function checkArrayReads(
       }
       if (written(node)) changed(node);
       if (ts.isForOfStatement(use) && use.expression === node) return;
+      if (tested(node)) return;
       if (ts.isSpreadElement(use) && ts.isArrayLiteralExpression(use.parent)) return;
       if (
         ts.isCallExpression(use) &&

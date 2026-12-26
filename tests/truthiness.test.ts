@@ -1,6 +1,7 @@
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import ts from 'typescript';
 import { afterAll, expect, test } from 'vitest';
 import { compile, verify, verifyWithTests, type Options } from '../packages/core/src/verify.js';
 
@@ -179,6 +180,119 @@ export function f(n: number | null): number { return n ? 5 : 1; }`);
   expect(tests).toContain('&&');
 });
 
+test.each(['readonly number[]', 'number[]'])('the guards of head and last in lodash with %s', async (type) => {
+  const guard = (name: string, index: string, body: string, empty = 'array.length !== 0') => `/**
+ * @param {${type}} array
+ * @returns {number | undefined}
+ * @ensures ${empty} || result === undefined
+ * @ensures array.length === 0 || Object.is(result, array[${index}])
+ */
+export function ${name}(array) {
+  ${body}
+}
+`;
+  const head = 'return (array && array.length) ? array[0] : undefined;';
+  const last = `var length = array == null ? 0 : array.length;
+  return length ? array[length - 1] : undefined;`;
+  const source = guard('head', '0', head) + guard('last', 'array.length - 1', last);
+  const { diagnostics, outputs } = await compile([file(source, 'js')], { checkedExports: true });
+  expect(diagnostics).toEqual([]);
+  for (const line of [head, ...last.split('\n')]) expect(outputs[0]!.javascript).toContain(line.trim());
+  const made = (await import(
+    /* @vite-ignore */ 'data:text/javascript,' + encodeURIComponent(outputs[0]!.javascript)
+  )) as Record<'head' | 'last', (array: number[]) => number | undefined>;
+  expect([[], [NaN], [-0, 2]].map((xs) => [made.head(xs), made.last(xs)])).toEqual([
+    [undefined, undefined],
+    [NaN, NaN],
+    [-0, 2],
+  ]);
+  expect((await check(source, { isolated: true }, 'js')).verified).toEqual(['head', 'last']);
+  // Neither takes the branch for a missing array.
+  const wrong = guard('head', '0', head, 'false') + guard('last', 'array.length - 1', last, 'false');
+  expect((await check(wrong, {}, 'js')).messages).toEqual(['Postcondition failed', 'Postcondition failed']);
+});
+
+test.each([
+  ['readonly number[]', '[]', '[1]'],
+  ['number[]', '[]', '[1]'],
+  ['readonly string[]', '[]', "['']"],
+  ['readonly { readonly a: int }[]', '[]', '[{ a: 0 }]'],
+  ['ReadonlyMap<string, int>', 'new Map()', "new Map([['', 0]])"],
+  ['ReadonlySet<int>', 'new Set()', 'new Set([0])'],
+])('a value of type %s is true and never null or undefined', async (type, ...inputs) => {
+  const forms = {
+    'x == null': false,
+    'null === x': false,
+    '(x) === undefined': false,
+    'undefined == x': false,
+    'x != null': true,
+    'null !== x': true,
+    'x !== undefined': true,
+    'undefined != (x)': true,
+    '!x': false,
+    '!!x': true,
+    'x ? true : false': true,
+    '(x && n) ? true : false': true,
+    '!((x) && n > 1) || !x': true,
+    '(!x || n > 1) ? true : false': false,
+  };
+  const source = (flip: boolean) =>
+    Object.entries(forms)
+      .map(([form, value], i) =>
+        fn(`f${i}`, `x: ${type}, n: int`, 'boolean', `n !== 1 || result === ${value !== flip}`, `return ${form};`),
+      )
+      .join('');
+  expect((await check(source(false))).messages).toEqual([]);
+  const { outputText } = ts.transpileModule(source(false) + `export const inputs = [${inputs.join()}];`, {
+    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext },
+  });
+  const made = (await import(/* @vite-ignore */ 'data:text/javascript,' + encodeURIComponent(outputText))) as {
+    inputs: unknown[];
+  } & Record<string, (x: unknown, n: number) => boolean>;
+  for (const x of made.inputs)
+    expect(Object.keys(forms).map((_, i) => made[`f${i}`]!(x, 1))).toEqual(Object.values(forms));
+  expect((await check(source(true))).messages).toEqual(Object.keys(forms).map(() => 'Postcondition failed'));
+});
+
+test('an array guard in contracts, statements, loops and values', async () => {
+  const guarded = (ensures: string, body: string) => `/** @requires xs != null && !!xs
+ * @ensures ${ensures} */
+export function f(xs: readonly int[]): int { ${body} }`;
+  const both = async (right: string, wrong: string, body: string) => {
+    expect(await check(guarded(right, body))).toEqual({ verified: ['f'], messages: [] });
+    expect((await check(guarded(wrong, body))).messages).toEqual(['Postcondition failed']);
+  };
+  await both('result === xs.length', 'result === 0', 'if (!xs) throw new TypeError(); return xs.length;');
+  await both('xs && result === xs.length', '!xs', 'return xs && xs.length;');
+  // TypeScript gives the array the type never in the dead branch.
+  await both('result === 3', 'result === 1', 'if (xs == null) { return xs ? 1 : 2; } return 3;');
+  await both(
+    'result === xs.length',
+    'result === 0',
+    `let i: int = 0;
+/** @invariant 0 <= i && i <= xs.length
+ * @decreases xs.length - i */
+while (xs && i < xs.length) { i++; }
+return i;`,
+  );
+  const local = 'const ys = xs.slice(0); const zs: int[] = []; if (ys == null || !zs) return 0; zs.push(1); return 1;';
+  await both('result === 1', 'result === 0', local);
+});
+
+test('an array guard in a class method', async () => {
+  const method = (tag: string, ensures: string, body: string) => `export class C {
+  /** @param {readonly number[]} ${tag}\n * @returns {number}\n * @ensures ${ensures} */
+  f(xs) { ${body} }
+}`;
+  const run = (source: string) => check(source, {}, 'js');
+  const body = 'if (!xs) return 1; return xs == null ? 0 : xs.length;';
+  expect((await run(method('xs', 'result === xs.length', body))).messages).toEqual([]);
+  expect((await run(method('xs', 'result === 0', body))).messages).toEqual(['Postcondition failed']);
+  expect((await run(method('[xs]', 'result === 1', 'return xs ? 1 : 0;'))).messages).toEqual([
+    'Arrays support only .length and indexed reads',
+  ]);
+});
+
 const operands = '|| gives one of its operands, which are';
 test.each([
   ['s: string, n: number', 'return (s || n) === n;', `${operands} string and float64 here`],
@@ -187,8 +301,19 @@ test.each([
     'return (b && s) === s;',
     '&& gives one of its operands, which are boolean and string here',
   ],
-  ['x: readonly int[]', 'return x ? true : false;', 'Arrays support only'],
   ['x: { readonly a: int }', 'return !x;', 'Pass a record directly'],
+  ['x: { readonly a: int }', 'return x == null;', 'Pass a record directly'],
+  ['x: any', 'return Array.isArray(x) && x ? true : false;', 'A condition is unsupported on a value of type unknown'],
+  ['x?: readonly int[]', 'return x == null;', 'parameter can be optional'],
+  ['x: readonly int[] | null', 'return x == null;', 'beside null, found an array'],
+  ['x: readonly int[]', 'return x.slice(1) == null;', 'Bind a slice result'],
+  ['x: readonly int[], y: readonly int[]', 'return x == y;', 'Arrays support only'],
+  ['x: readonly int[], undefined: readonly int[]', 'return x == undefined;', 'Arrays support only'],
+  ['x: readonly int[]', 'const n = (x || [1]).length; return n > 0;', 'Unsupported expression'],
+  // TypeScript does not say that the element can be missing.
+  ['x: readonly { readonly a: int }[]', 'return x[5] == null;', 'Objects in an array'],
+  ['x: readonly { readonly a: int }[]', 'const y = x[5]; return y ? true : false;', 'Objects in an array'],
+  ['x: readonly { readonly a: int }[]', 'return x.every((y) => y != null);', 'Objects in an array'],
 ])('rejects (%s) with %s', async (params, body, message) => {
   const { verified, messages } = await check(fn('f', params, 'boolean', 'true', body));
   expect(verified).toEqual([]);
