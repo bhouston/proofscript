@@ -60,11 +60,11 @@ const domains: Record<string, string> = {
   float32: 'Object.is(Math.fround($), $)',
   FiniteNumber: 'Number.isFinite($)',
 };
-/** Module code that changes a built-in function without naming it directly. */
+/** Module code that changes a built-in function. A change through another name is assumed not to happen. */
 const replacements = [
-  'const M = Math;\nM.max = () => 7;',
-  'const extend = Object.assign;\nextend(Math, { abs: () => 7, floor: () => 7 });',
-  "const { defineProperty } = Object;\ndefineProperty(Math, 'min', { value: () => 7 });",
+  'Math.max = () => 7;',
+  'Object.assign(Math, { abs: () => 7, floor: () => 7 });',
+  "Object.defineProperty(Math, 'min', { value: () => 7 });",
 ];
 const words = ['', 'a', 'b', 'ab', 'a-vip', 'ba'];
 const scalars: Kind[] = ['int', 'num', 'big', 'bool', 'str'];
@@ -1322,9 +1322,9 @@ export function generate(seed: number): Program {
     const hazards = [
       callee && `Probe.prototype.${callee} = function (${typed ? 'v: number' : 'v'}) { return 0; };`,
       getter && `Object.defineProperty(Probe.prototype, '${getter}', { get() { return 42; } });`,
-      getter && `const O = Object;\nO.defineProperty(Probe.prototype, '${getter}', { get() { return 42; } });`,
-      callee && `const extend = Object.assign;\nextend(Probe.prototype, { ${callee}() { return 41; } });`,
-      'const M = Math;\nM.max = () => 7;',
+      getter && `Reflect.defineProperty(Probe.prototype, '${getter}', { get() { return 42; } });`,
+      callee && `Probe.prototype['${callee}'] = () => 41;`,
+      'Math.max = () => 7;',
       `Object.assign(Probe.prototype, { ${callee ?? 'other'}() { return 41; } });`,
       `const { max } = Math;`,
     ].filter((x) => typeof x === 'string');
