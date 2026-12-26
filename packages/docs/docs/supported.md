@@ -35,12 +35,12 @@ The difference matters. A default check fails if any function in the file is uns
 
 In default mode, a file can hold code that RattleScript does not read. The functions beside it are still checked:
 
-| Top-level code without a contract                                                                 | Effect on the check                                                                                                                                              |
-| ------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| A `const`, `let` or `var` with any initializer, such as an object, a regular expression or a call | None. A function that uses its value is an error, except a [constant](#imports-and-exports) that RattleScript can calculate and a [lookup table](#lookup-tables) |
-| An `interface`, a type alias, an enum, or a declaration with `declare`                            | None. A function that uses one that is unsupported is an error                                                                                                   |
-| A [component](#jsx), a function expression or a class expression                                  | Counted as not checked                                                                                                                                           |
-| An unsupported function or class, a namespace, or a statement that runs, such as `register(run)`  | Reported at the code, so the command fails                                                                                                                       |
+| Top-level code without a contract                                                                                                                    | Effect on the check                                                                                                                                              |
+| ---------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A `const`, `let` or `var` with any initializer, such as an object, a regular expression or a call                                                    | None. A function that uses its value is an error, except a [constant](#imports-and-exports) that RattleScript can calculate and a [lookup table](#lookup-tables) |
+| An `interface`, a type alias, an enum, or a declaration with `declare`                                                                               | None. A function that uses one that is unsupported is an error                                                                                                   |
+| A [component](#jsx), a function expression, a class expression or a function with a [parameter of type `never`](#a-check-that-every-case-is-handled) | Counted as not checked                                                                                                                                           |
+| An unsupported function or class, a namespace, or a statement that runs, such as `register(run)`                                                     | Reported at the code, so the command fails                                                                                                                       |
 
 A contract on such code is always an error. In a `.rts` file, every declaration has to be supported.
 
@@ -346,6 +346,7 @@ export function escapeChar(char: string): string {
 | Repeated and shadowed names         | Supported   | Names follow [TypeScript's scoping rules](tsconfig.md). Methods and isolated functions can shadow only scalar names.                  |
 | Arrow functions                     | Partial     | Top-level `const f = (a) => ...`, one per `const`. Put types on the parameters and the result. A type on `f` itself is not supported. |
 | Destructured parameters             | Partial     | [Object patterns](rts.md#destructure-a-parameter) with renames, nesting and constant defaults, in top-level functions.                |
+| Overload signatures                 | Partial     | The [implementation](#overloads) is checked, and its contract applies to every call.                                                  |
 | Rest parameters                     | Unsupported | Use an array parameter.                                                                                                               |
 | Closures and nested functions       | Unsupported | Inline array callbacks are the exception.                                                                                             |
 | `var`                               | Partial     | Where it behaves [like `let`, or like a constant](#variables-declared-with-var) at the top level. Not in `.rts` files.                |
@@ -357,6 +358,31 @@ export function escapeChar(char: string): string {
 | `**`                                | Partial     | On [integer constants](#powers-of-constants), as in `10 ** 8`.                                                                        |
 | `%` on fractions                    | Partial     | Only [`x % 1`](numbers.md#integer-division), as in `x % 1 === 0`. `%` works on `int` and `bigint`.                                    |
 | Bitwise operators                   | Partial     | [On numbers](numbers.md#32-bit-operators). On `bigint`, only [`<<` and `>>` by a literal](numbers.md#bigint-shifts-and-conversions).  |
+
+### Overloads
+
+A function with overload signatures is checked with the signature of its implementation. The contract belongs there too, and every call uses it:
+
+```ts
+export function atMost(value: bigint, maximum: bigint): bigint;
+export function atMost(value: bigint, minimum: bigint, maximum: bigint): bigint;
+/**
+ * @requires b === undefined || a <= b
+ * @ensures result <= (b === undefined ? a : b)
+ */
+export function atMost(value: bigint, a: bigint, b?: bigint): bigint {
+  if (b === undefined) return value < a ? value : a;
+  const low = value > a ? value : a;
+  return low < b ? low : b;
+}
+```
+
+- TypeScript gives a caller the types of an overload, and it accepts an overload that the implementation does not keep. The checker does not rely on such a type. If the implementation returns `number | null` and the overload says `number`, a call must prove that the result is not `null`, from the contract of the implementation.
+- A call is rejected if the overload says more about the result than that, such as `0 | 1`, `never` or the type of a field, and the implementation does not declare it. So is an argument that the implementation does not take.
+- The checker does not test an overload itself. Code outside the check that calls the function sees its types without a proof.
+- A type such as `uint8` or `int` in an overload must also be in the implementation. An implementation with a contract about `result` must declare its result type.
+- For a [type parameter](#type-parameters), a literal as the argument gives the result a literal type. Write `f<number>(5)`.
+- The same rules apply to `@overload` in JSDoc comments. `.rts` files cannot declare overloads.
 
 ### Powers of constants
 
@@ -450,6 +476,35 @@ export function delta(d: 'up' | 'down' | 'left' | 'right'): number {
 - A `switch` without `default` needs no `return` after it if its cases cover every possible value. That is proved from the [listed values of the parameter](#literal-types) and other known facts, not from the TypeScript type. For example, the values of a `Map<string, 0 | 1>` need a `default`.
 - A `break` leaves the `switch`, and a `continue` goes on with the loop around it.
 - A variable declared in one clause cannot be used in another. Declare it before the `switch`.
+
+### A check that every case is handled
+
+The type `never` says that code cannot run. TypeScript decides that from the types, and the checker proves it:
+
+```ts
+type Shape = { kind: 'square'; side: bigint } | { kind: 'circle'; radius: bigint };
+
+function assertNever(value: never): never {
+  throw new Error(`Unexpected ${JSON.stringify(value)}`);
+}
+
+/** @ensures result === (s.kind === 'square' ? s.side : 2n * s.radius) */
+export function width(s: Shape): bigint {
+  switch (s.kind) {
+    case 'square':
+      return s.side;
+    case 'circle':
+      return 2n * s.radius;
+    default:
+      return assertNever(s);
+  }
+}
+```
+
+- The other forms are `const unhandled: never = s`, `s satisfies never`, and `assertNever(s)` without `return` or after `throw`. They work in a `switch`, after an `if` and anywhere else a statement can be.
+- If the statement can run, for example because of a cast, the check reports `Type invariant failed: never`. If it cannot, the rest of its block is not checked.
+- Nothing can call a function with a parameter of type `never`, so it is counted as [not checked](#code-that-is-not-checked) and cannot have a contract.
+- As a part of an expression, as in `a ? b : assertNever(s)`, the call is rejected.
 
 ### Functions that throw
 

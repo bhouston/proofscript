@@ -1,7 +1,7 @@
 import ts from 'typescript';
 import {
   anything,
-  arrayElement,
+  arrayType,
   declared,
   literalValues,
   nilIn,
@@ -536,9 +536,7 @@ export function elementShape(
   checker: ts.TypeChecker,
   policy: Policy,
 ): Shape | undefined {
-  const array =
-    type && ts.isTypeOperatorNode(type) && type.operator === ts.SyntaxKind.ReadonlyKeyword ? type.type : type;
-  let element = array && arrayElement(array, checker);
+  let element = arrayType(type, checker)?.element;
   while (element && ts.isParenthesizedTypeNode(element)) element = element.type;
   const shape = recordShape(element, checker, policy);
   if (shape || !element) return shape;

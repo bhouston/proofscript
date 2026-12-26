@@ -280,7 +280,9 @@ export function guardExports(
     cursor = at;
   };
   for (const { name, parameters, body } of exportedFunctions(source)) {
-    const fn = functions.find((f) => declaredName(f.name) === name)!;
+    const fn = functions.find((f) => declaredName(f.name) === name);
+    // A function with a parameter of type never is not checked.
+    if (!fn) continue;
     const error = (loc: Location, message: string) => parsed.original({ ...loc, message });
     const failure = (loc: Location, message: string) => {
       const d = error(loc, message);
