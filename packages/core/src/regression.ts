@@ -48,11 +48,14 @@ function render(expr: Expr, bindings: Map<string, string>): string | undefined {
     case 'string': {
       const [receiver, ...args] = expr.args.map(print);
       if (!receiver || args.includes(undefined)) return;
+      if (expr.method === 'test') return `${expr.regex}.test(${receiver})`;
+      if (expr.regex) args[0] = expr.regex;
       if (expr.method === 'String') return `String(${receiver})`;
       if (expr.method === 'length') return `${receiver}.length`;
       if (expr.method === 'index') return `${receiver}[${args[0]}]`;
-      if (expr.method === 'split') return `${receiver}.split(${args[0]})[${args[1]}]`;
-      if (expr.regex) return `${expr.regex}.test(${receiver})`;
+      if (expr.method === 'split')
+        return `${receiver}.split(${args[0]})${args[1] === '-1' ? '.pop()' : `[${args[1]}]`}`;
+      if (expr.method === 'split().length') return `${receiver}.split(${args[0]}).length`;
       return `${receiver}.${expr.method}(${args.join(', ')})`;
     }
     case 'math': {

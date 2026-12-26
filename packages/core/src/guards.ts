@@ -122,11 +122,13 @@ function predicate(e: Expr): string | undefined {
     case 'string': {
       const [receiver, ...args] = e.args.map(predicate);
       if (!receiver || args.includes(undefined)) return;
+      if (e.method === 'test') return `${e.regex}.test(${receiver})`;
+      if (e.regex) args[0] = e.regex;
       if (e.method === 'String') return `globalThis.String(${receiver})`;
       if (e.method === 'length') return `${receiver}.length`;
       if (e.method === 'index') return `${receiver}[${args[0]}]`;
-      if (e.method === 'split') return `${receiver}.split(${args[0]})[${args[1]}]`;
-      if (e.regex) return `${e.regex}.test(${receiver})`;
+      if (e.method === 'split') return `${receiver}.split(${args[0]})${args[1] === '-1' ? '.pop()' : `[${args[1]}]`}`;
+      if (e.method === 'split().length') return `${receiver}.split(${args[0]}).length`;
       return `${receiver}.${e.method}(${args.join(', ')})`;
     }
     case 'iterate': {

@@ -1,9 +1,12 @@
+import { unwrap } from './constant-tables.js';
 import { builtIn } from './extensions.js';
 import ts from 'typescript';
-import { nullable, type Expr, type Sort, type StringMethod } from './ir.js';
+import { nullable, type Expr, type Sort, type Stmt, type StringMethod } from './ir.js';
 import type { Scope } from './loop-inference.js';
-import type { Lowering, Mode } from './lowering.js';
-import { parseRegex } from './regex.js';
+import { convert, executable, type Lowering, type Mode } from './lowering.js';
+import { namedConstant } from './module-scope.js';
+import { coversSet, fixedText, parseMatch, parseRegex, type Match } from './regex.js';
+import { maxRepeat } from './strings.js';
 import { toText, type Typed } from './scalar.js';
 import { fail, location } from './unsupported.js';
 
@@ -13,6 +16,7 @@ const stringMethods: Partial<Record<StringMethod, { args: Sort[]; required: numb
   charAt: { args: ['number'], required: 1, result: 'string' },
   charCodeAt: { args: ['number'], required: 1, result: 'number' },
   indexOf: { args: ['string', 'number'], required: 1, result: 'number' },
+  lastIndexOf: { args: ['string', 'number'], required: 1, result: 'number' },
   includes: { args: ['string', 'number'], required: 1, result: 'boolean' },
   startsWith: { args: ['string', 'number'], required: 1, result: 'boolean' },
   endsWith: { args: ['string', 'number'], required: 1, result: 'boolean' },
@@ -20,6 +24,7 @@ const stringMethods: Partial<Record<StringMethod, { args: Sort[]; required: numb
   substring: { args: ['number', 'number'], required: 1, result: 'string' },
   replace: { args: ['string', 'string'], required: 2, result: 'string' },
   replaceAll: { args: ['string', 'string'], required: 2, result: 'string' },
+  repeat: { args: ['number'], required: 1, result: 'string' },
   padStart: { args: ['number', 'string'], required: 1, result: 'string' },
   padEnd: { args: ['number', 'string'], required: 1, result: 'string' },
   trim: { args: [], required: 0, result: 'string' },
@@ -29,38 +34,170 @@ const stringMethods: Partial<Record<StringMethod, { args: Sort[]; required: numb
   toUpperCase: { args: [], required: 0, result: 'string' },
 };
 
-/** The value of a string literal in the source. */
-const written = (node: ts.Expression | undefined) =>
-  node && (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) ? node.text : undefined;
-
-// `s.split(',')[k]`. The array itself is not modeled. Each part before the one that is read costs a search.
-const maxPart = 8;
-export function splitPart(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode): Typed | undefined {
-  if (!ts.isElementAccessExpression(node) || !ts.isCallExpression(node.expression)) return;
-  const { expression: callee, arguments: args, typeArguments, questionDotToken } = node.expression;
-  if (!ts.isPropertyAccessExpression(callee) || callee.name.text !== 'split') return;
-  if (!stringType(lowering.checker.getTypeAtLocation(callee.expression))) return;
-  const index = node.argumentExpression;
-  const part = ts.isNumericLiteral(index) ? Number(index.text) : NaN;
-  if (
-    node.questionDotToken ||
-    callee.questionDotToken ||
-    questionDotToken ||
-    typeArguments ||
-    args.length !== 1 ||
-    !written(args[0]) ||
-    !(Number.isInteger(part) && part <= maxPart)
-  )
-    return fail(node, splitForm);
-  const loc = location(node);
-  const operands = [callee.expression, args[0]!].map((x) => lowering.expected(x, scope, mode, 'string'));
-  return {
-    // There is always a first part.
-    sort: part ? nullable('string', { null: false, undefined: true }) : 'string',
-    expr: { kind: 'string', loc, method: 'split', args: [...operands, { kind: 'literal', loc, value: part }] },
-  };
+/** The value of a string literal in the source, or of a constant that is one. */
+function written({ checker, constants }: Lowering, node: ts.Expression | undefined) {
+  const value = node && unwrap(namedConstant(node, checker, constants)?.initializer ?? node);
+  return value && (ts.isStringLiteral(value) || ts.isNoSubstitutionTemplateLiteral(value)) ? value.text : undefined;
 }
-const splitForm = `split is supported only as s.split(separator)[index] with a nonempty string literal and a literal index from 0 to ${maxPart}`;
+
+// The array of `s.split(',')` is not modeled, only what is read from it. Each part before the one that is read costs
+// a search.
+const maxPart = 8;
+const splitForm = `split is supported only with a string literal as the separator, and with [index], .length, .at(index), .pop() or .shift() on the result. The index is a literal from 0 to ${maxPart}, or -1 in .at(-1). A const can hold the result, without .pop() and .shift()`;
+
+/** Whether a call is `s.split(...)` on a string. */
+const isSplit = (node: ts.Expression, checker: ts.TypeChecker): node is ts.CallExpression =>
+  ts.isCallExpression(node) &&
+  ts.isPropertyAccessExpression(node.expression) &&
+  node.expression.name.text === 'split' &&
+  stringType(checker.getTypeAtLocation(node.expression.expression));
+
+/** A string literal, or a regular expression whose first match can be told exactly. */
+type Pattern = { text: string; regex?: string; match?: Match };
+
+/** The pattern of a split or a replacement. One that matches a single text is that text. */
+function patternOf(lowering: Lowering, node: ts.Expression | undefined, global: boolean): Pattern | undefined {
+  if (!node || !ts.isRegularExpressionLiteral(node)) {
+    const value = written(lowering, node);
+    return value === undefined ? undefined : { text: value };
+  }
+  // The g flag changes which matches a method uses, not what matches.
+  const regex = global ? node.text.replace(/g(?=[a-z]*$)/, '') : node.text;
+  try {
+    const match = parseMatch(regex);
+    const value = fixedText(match);
+    return value === undefined ? { text: regex, regex, match } : { text: value };
+  } catch (error) {
+    return fail(node, (error as Error).message);
+  }
+}
+
+/** The separator of a supported split. */
+function separatorOf(lowering: Lowering, node: ts.CallExpression): Pattern {
+  const [separator] = node.arguments;
+  if (ts.isOptionalChain(node) || node.typeArguments || node.arguments.length !== 1) return fail(node, splitForm);
+  const pattern = patternOf(lowering, separator, true) ?? fail(node, splitForm);
+  if (pattern.match?.start || pattern.match?.end) fail(node, 'split needs a regular expression without ^ and $');
+  return pattern;
+}
+
+/** The split that a const local holds, whose string is in a local of its own. */
+function splitOfLocal({ checker }: Lowering, node: ts.Expression): ts.CallExpression | undefined {
+  const d = ts.isIdentifier(node) && checker.getSymbolAtLocation(node)?.valueDeclaration;
+  if (!d || !ts.isVariableDeclaration(d) || !d.initializer) return;
+  const value = unwrap(d.initializer);
+  return isSplit(value, checker) ? value : undefined;
+}
+const splitSource = (name: string) => name + '#split';
+
+/** `const parts = s.split(',')`. The local keeps the string, and each read of the array becomes a read of the string. */
+export function splitLocal(
+  lowering: Lowering,
+  d: ts.VariableDeclaration,
+  name: string,
+  scope: Scope,
+): Stmt[] | undefined {
+  const split = splitOfLocal(lowering, d.name as ts.Identifier);
+  if (!split) return;
+  if (!(d.parent.flags & ts.NodeFlags.Const)) fail(d, 'Array locals must be const');
+  separatorOf(lowering, split);
+  const { expression: source } = split.expression as ts.PropertyAccessExpression;
+  const expr = lowering.expected(source, scope, executable, 'string');
+  scope.set(splitSource(name), 'string');
+  return [{ loc: location(d), kind: 'const', name: splitSource(name), expr }];
+}
+
+/** The value of an integer literal from 0 to `max`. */
+function literalIndex(node: ts.Expression, max: number): number | undefined {
+  const value = ts.isNumericLiteral(node) ? Number(node.text) : NaN;
+  return Number.isInteger(value) && value <= max ? value : undefined;
+}
+
+/** The index of the part that `node` reads from a split, or undefined for any other use. */
+function partIndex(node: ts.Expression, local: boolean): number | undefined {
+  const call = ts.isCallExpression(node) ? node : undefined;
+  const access = (call?.expression ?? node) as ts.AccessExpression;
+  const [index, extra] = call?.arguments ?? [];
+  if (ts.isOptionalChain(node) || extra) return;
+  if (ts.isElementAccessExpression(access)) return call ? undefined : literalIndex(access.argumentExpression, maxPart);
+  const method = call && access.name.text;
+  if (method === 'at') return index?.getText() === '-1' ? -1 : index && literalIndex(index, maxPart);
+  // Both change the array, which nothing else can see unless it has a name.
+  if (local || index) return;
+  return method === 'pop' ? -1 : method === 'shift' ? 0 : undefined;
+}
+
+/** What code reads from the array of a split. A part or a code unit can be undefined. */
+function splitRead(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode): Typed | undefined {
+  const access = ts.isCallExpression(node) ? node.expression : node;
+  if (!ts.isElementAccessExpression(access) && !ts.isPropertyAccessExpression(access)) return;
+  const array = access.expression;
+  const local = splitOfLocal(lowering, array);
+  const split = local ?? (isSplit(array, lowering.checker) ? array : undefined);
+  if (!split) return;
+  const { text: separator, regex, match } = separatorOf(lowering, split);
+  const loc = location(node);
+  const { expression: source } = split.expression as ts.PropertyAccessExpression;
+  const name = local && splitSource(lowering.irName(array as ts.Identifier));
+  if (name && !scope.has(name)) return;
+  const string: Expr = name ? { kind: 'var', loc, name } : lowering.expected(source, scope, mode, 'string');
+  const operands = [string, ...(separator ? [{ kind: 'literal', loc, value: separator } as const] : [])];
+  if (
+    access === node &&
+    ts.isPropertyAccessExpression(access) &&
+    access.name.text === 'length' &&
+    !ts.isOptionalChain(node)
+  )
+    return integer(lowering, {
+      kind: 'string',
+      loc,
+      method: separator ? 'split().length' : 'length',
+      args: operands,
+      ...(regex && { regex }),
+    });
+  const part = partIndex(node, !!local) ?? fail(node, splitForm);
+  if (part < 0 && match && !coversSet(match))
+    fail(node, 'The last part of a split is supported only for a regular expression that is one set of characters');
+  if (part < 0 && !match && overlaps(separator))
+    fail(
+      node,
+      `The last part of a split is unsupported for the separator ${JSON.stringify(separator)}, because two of its matches could overlap`,
+    );
+  const index: Expr = { kind: 'literal', loc, value: part };
+  // An empty separator gives the code units, and no part at all for an empty string.
+  const expr: Expr = {
+    kind: 'string',
+    loc,
+    method: separator ? 'split' : 'at',
+    args: [...operands, index],
+    ...(regex && { regex }),
+  };
+  if (!separator || part > 0) return { sort: optional, expr };
+  // The array has at least one part.
+  const value: Typed = { sort: 'string', expr };
+  return access === node ? value : { sort: optional, expr: convert(value, optional, node) };
+}
+const optional = nullable('string', { null: false, undefined: true });
+
+/** Whether a string can start inside another occurrence of itself, as in `aa` or `aba`. */
+const overlaps = (text: string) =>
+  Array.from({ length: text.length }, (_, k) => k).some((k) => k && text.startsWith(text.slice(k)));
+
+/** A read that gives undefined where a string or the array of a split has nothing: `s.at(i)` and `s.split(',')[k]`. */
+export function optionalRead(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode): Typed | undefined {
+  const read = splitRead(lowering, node, scope, mode);
+  if (read || !ts.isCallExpression(node)) return read;
+  const { expression: callee, arguments: args } = node;
+  if (!ts.isPropertyAccessExpression(callee) || callee.name.text !== 'at') return;
+  if (!stringType(lowering.checker.getTypeAtLocation(callee.expression))) return;
+  if (ts.isOptionalChain(node)) fail(node, 'Optional chaining on strings is unsupported');
+  if (args.length !== 1) fail(node, 'Invalid argument count for String method at');
+  const operands = [
+    lowering.expected(callee.expression, scope, mode, 'string'),
+    lowering.expected(args[0]!, scope, mode, 'number'),
+  ];
+  return { sort: optional, expr: { kind: 'string', loc: location(node), method: 'at', args: operands } };
+}
 
 function stringType(type: ts.Type): boolean {
   const constraint = type.flags & ts.TypeFlags.TypeParameter && type.getConstraint();
@@ -187,18 +324,39 @@ export function text(lowering: Lowering, node: ts.Expression, scope: Scope, mode
   if (call.typeArguments || call.arguments.length < shape.required || call.arguments.length > shape.args.length)
     fail(node, `Invalid argument count for String method ${name}`);
   if (name === 'replace' || name === 'replaceAll') {
+    const [first, replacement] = call.arguments;
     // A `$` in the replacement selects a GetSubstitution pattern, which is not modeled.
-    const replacement = call.arguments[1]!;
-    if (written(replacement)?.includes('$') ?? true)
-      fail(replacement, `String method ${name} needs a string literal replacement without $`);
+    if (written(lowering, replacement)?.includes('$') ?? true)
+      fail(replacement!, `String method ${name} needs a string literal replacement without $`);
+    const literal = ts.isRegularExpressionLiteral(first!) ? first : undefined;
+    const global = !!literal && /g[a-z]*$/.test(literal.text);
+    const pattern = name === 'replace' && !literal ? undefined : patternOf(lowering, first, global);
+    // An empty pattern matches between all code units.
+    if (name === 'replaceAll' && !pattern?.text)
+      fail(first!, 'String method replaceAll needs a nonempty string literal pattern');
+    if (literal && name === 'replaceAll' && !global) fail(first!, 'replaceAll throws a TypeError without the g flag');
+    if (global && pattern?.regex)
+      fail(first!, 'The g flag is supported only for a regular expression that matches a single text, such as /_/g');
+    if (literal && pattern) {
+      const operands: Expr[] = [
+        lowering.expected(access.expression, scope, mode, 'string'),
+        { kind: 'literal', loc, value: pattern.text },
+        lowering.expected(replacement!, scope, mode, 'string'),
+      ];
+      const { regex } = pattern;
+      const method = global ? 'replaceAll' : 'replace';
+      return { sort: 'string', expr: { kind: 'string', loc, method, args: operands, ...(regex && { regex }) } };
+    }
   }
-  // An empty pattern matches between all code units.
-  if (name === 'replaceAll' && !written(call.arguments[0]))
-    fail(call.arguments[0]!, 'String method replaceAll needs a nonempty string literal pattern');
-  if (name.startsWith('pad') && call.arguments[1] && written(call.arguments[1])?.length !== 1)
+  if (name.startsWith('pad') && call.arguments[1] && written(lowering, call.arguments[1])?.length !== 1)
     fail(call.arguments[1], `String method ${name} needs a string literal of one code unit to pad with`);
+  const count = name === 'repeat' ? literalIndex(call.arguments[0]!, maxRepeat) : undefined;
+  if (name === 'repeat' && count === undefined && written(lowering, access.expression) === undefined)
+    fail(node, `repeat needs a string literal to repeat, or a literal count of at most ${maxRepeat}`);
   const receiver = lowering.expected(access.expression, scope, mode, 'string');
-  const args = call.arguments.map((arg, i) => lowering.expected(arg, scope, mode, shape.args[i]!));
+  const args = call.arguments.map((arg, i): Expr =>
+    count === undefined ? lowering.expected(arg, scope, mode, shape.args[i]!) : { kind: 'literal', loc, value: count },
+  );
   const expr: Expr = { kind: 'string', loc, method: name as StringMethod, args: [receiver, ...args] };
   return shape.result === 'number' ? integer(lowering, expr) : { sort: shape.result, expr };
 }
