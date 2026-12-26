@@ -16,7 +16,7 @@ import {
 import { genericStep } from './callback-context.js';
 // oxlint-disable-next-line import/no-cycle -- the verifier stages call each other; breaking the cycle needs a redesign
 import { commonJs, commonJsUnsupported, standardCalls } from './isolated.js';
-import { contractClass, hasContractTag, inert } from './methods.js';
+import { contractClass, inert } from './methods.js';
 import { moduleWrites, usesEval } from './module-writes.js';
 import {
   assignments,
@@ -132,6 +132,7 @@ import { literalDeclaration, topLevel, type Untrusted } from './untrusted.js';
 import { checkVars } from './var-scope.js';
 import { basename } from 'node:path';
 import ts from 'typescript';
+import { hasContractTag } from './contract-expression.js';
 
 /** Whether code has a clause of a contract. */
 export const contracted = (node: ts.Node, checker: ts.TypeChecker): boolean =>
