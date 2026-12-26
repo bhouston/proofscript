@@ -11,7 +11,7 @@ function check(contract: string, body: string) {
   const path = join(directory, `case${++index}.js`);
   writeFileSync(
     path,
-    `class Vector {
+    `/** @typedef {{ x: number, y: number }} Point */ class Vector {
     /** @param {Vector|Point} p
      * @param {number} s
      * @return {Vector}
@@ -88,7 +88,7 @@ test.each([
   expect(report.diagnostics.length).toBeGreaterThan(0);
 });
 
-test('a write to a class that is not found can reach the receiver', async () => {
+test('a write to an object of a type that is no class can reach the receiver', async () => {
   expect((await check('@ensures Object.is(p.x, s)', 'p.x = s;')).verified).toEqual(['Vector.update']);
   const report = await check('@ensures Object.is(this.x, old(this.x))', 'p.x = s;');
   expect(report.diagnostics[0]?.message).toBe('Postcondition failed');
