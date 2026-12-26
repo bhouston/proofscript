@@ -155,6 +155,11 @@ function predicate(e: Expr): string | undefined {
         sourceNames(`globalThis.Array.prototype.${e.method}.call(${arrayName(e.name)}, (${params}) => `) + `${body})`
       );
     }
+    case 'slice': {
+      const args = [e.from, e.to].flatMap((x) => (x ? [predicate(x)] : []));
+      if (args.includes(undefined)) return;
+      return `globalThis.Array.prototype.slice.call(${[written(arrayName(e.name)), ...args].join(', ')})`;
+    }
     case 'math': {
       if (errorChecks.includes(e.method)) return;
       const args = e.args.map(predicate);

@@ -74,6 +74,12 @@ const arrays: Case[] = [
   ],
   ['readonly string[]', "result.every((x) => x !== '')", "const p = s.split('/'); return p.filter((x) => x !== '');"],
   ['readonly string[]', 'result.length >= 0', "const p = s.split('/'); return p.slice(1);"],
+  ['readonly string[]', "result.every((x) => !x.includes(','))", "return s.split(',').slice(1);"],
+  [
+    'string',
+    "result !== '' && !result.includes(',')",
+    "const p = s.split(',').filter((x) => x !== ''); return p.length > 0 ? p[0] : '-';",
+  ],
   ['readonly string[]', 'result.length === s.length && result.every((c) => c.length === 1)', "return s.split('');"],
   ['readonly string[]', "result.length >= 2 && result[0] === 'a'", "return ['a', ...s.split(',')];"],
   [
@@ -116,6 +122,7 @@ const wrong = 'Postcondition failed';
 test.each<[...Case, message: string]>([
   ['readonly string[]', 'result.length >= 1', "return s.split('');", wrong],
   ['readonly string[]', 'result.length >= 2', "return s.split(',');", wrong],
+  ['readonly string[]', 'result.length >= 1', "return s.split(',').filter((x) => x !== '');", wrong],
   ['readonly string[]', "result.every((x) => x !== '')", "return s.split(',');", wrong],
   // 'aaa'.split('aa') is ['', 'a'].
   ['readonly string[]', "result.every((x) => !x.includes('a'))", "return s.split('aa');", wrong],
@@ -144,7 +151,8 @@ test.each([
   ["for (const x of s.split(',', 2)) return x; return '';", separator],
   ["const [a] = s.split(',', 1); return a;", separator],
   ['const p = s.split(/a*/); return p[i];', 'a pattern that can match an empty string'],
-  ["const p = s.split(',').filter((x) => x !== ''); return p[0];", 'give it a name, as in const parts'],
+  ["const p = s.split(',').filter((x) => x !== ''); return p[0];", outside],
+  ["return s.split(',').some((x) => x === 'a') ? 'a' : '';", 'give it a name, as in const parts'],
   ["const p = s.split(','); return p.at(i) ?? '';", 'test the length and use parts[index]'],
   ["const p = s.split(','); p.shift(); return p[i];", 'Unsupported array method shift'],
   ["const p = s.split(','); return p.join('/');", 'Unsupported array method join'],
