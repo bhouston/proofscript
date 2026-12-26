@@ -10,7 +10,7 @@ import {
   relativePath,
   typescriptFile,
 } from './extensions.js';
-import { knownNumericType, lostStatementType } from './jsdoc-numeric.js';
+import { knownNumericType, lostConstantType } from './jsdoc-numeric.js';
 import type { LoweredMethod } from './method-lowering.js';
 import type { LibraryImports } from './library-imports.js';
 import { isNative, proofOnly } from './syntax.js';
@@ -82,7 +82,7 @@ export function moduleValue(
   const kind = ts.getCombinedNodeFlags(declaration) & ts.NodeFlags.BlockScoped;
   const problem = !kind && ts.isVariableDeclaration(declaration) && varProblem(declaration, checker);
   if (problem) return problem;
-  const lost = statement && javascriptFile.test(declaration.getSourceFile().fileName) && lostStatementType(statement);
+  const lost = statement && javascriptFile.test(declaration.getSourceFile().fileName) && lostConstantType(statement);
   if (lost) return lost;
   const table = kind !== ts.NodeFlags.Let && ts.isVariableDeclaration(declaration) && tableOf(declaration);
   const contents = table && unknownTable(declaration as ts.VariableDeclaration, table, checker, constants);
@@ -342,7 +342,7 @@ export function constant(
   unknown: (d: ts.VariableDeclaration, reason: string) => void,
 ) {
   const kind = node.declarationList.flags & ts.NodeFlags.BlockScoped;
-  const lost = javascriptFile.test(node.getSourceFile().fileName) && lostStatementType(node);
+  const lost = javascriptFile.test(node.getSourceFile().fileName) && lostConstantType(node);
   for (const d of node.declarationList.declarations) {
     if (inertArrowBinding(d)) continue;
     const known = !!d.initializer && closed(d.initializer, checker, constants);
