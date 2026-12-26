@@ -61,7 +61,7 @@ export class Node {
 
 If `clear` may store `null`, declare the field as `{Point | null}`. In a method with a contract, the solver proves that a value that can be `null`, or that has to be one of several literals, fits the field.
 
-What TypeScript accepts is assumed to fit. Examples are a value of type `any`, such as an untyped parameter or a value from a package without type declarations, a read past the end of an array, a cast, and a `number` in an `int` field. A verified method is therefore only as good as the rest of its class: fix or remove every reported problem before you rely on it.
+What TypeScript accepts is assumed to fit. Examples are a value of type `any`, such as an untyped parameter or a value from a package without type declarations, a read past the end of an array, a cast, `x!`, and a `number` in an `int` field. A verified method is therefore only as good as the rest of its class: fix or remove every reported problem before you rely on it.
 
 TypeScript also accepts `if (this.g !== null) { this.clear(); this.f = this.g; }`, although `clear` can set `this.g` to `null` again. RattleScript rejects a store like this one if code that can change the field runs after its first use in the function. Copy the field to a constant, and check and store that: `const g = this.g; if (g !== null) { this.clear(); this.f = g; }`. It finds only a value that the function itself stores, and not one that it returns or passes on after such a call.
 
@@ -313,7 +313,7 @@ class Pair {
 
 ## Follow calls between methods
 
-An isolated check starts at each tagged top-level function or instance method in the input files. When a method calls another method, RattleScript resolves the receiver from its JSDoc type, including local classes and imports from relative `.js` files, also with `@import`. A re-exported class is not found. Use `@type {Point}` on a class field or its constructor assignment for an object member such as `this.start`.
+An isolated check starts at each tagged top-level function or instance method in the input files. When a method calls another method, RattleScript resolves the receiver from its JSDoc type, including local classes and imports from relative `.js` files, also with `@import`. An import can leave out the extension if [no tool could load another file](tsconfig.md#relative-imports). A re-exported class is not found. Use `@type {Point}` on a class field or its constructor assignment for an object member such as `this.start`.
 
 ```js
 class Span {
