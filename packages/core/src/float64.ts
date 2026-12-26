@@ -37,6 +37,8 @@ export interface FloatTerm {
   product?: { factor: FloatTerm; bound: IntegerTerm };
   /** Math.floor applied to such a product. */
   floorProduct?: { factor: FloatTerm; bound: IntegerTerm };
+  /** The value is that of the first test that holds, and NaN if none does. */
+  choices?: { test: Bool; value: number }[];
   /** An enclosure of the value that holds whenever 0 <= unit && unit < 1. */
   scaledUnit?: { unit: FP; range: Binary64Range };
 }
@@ -161,9 +163,21 @@ export function scale(
   return { ...floating(result.z), scaled: { base, exponent } };
 }
 
+/** A choice between a few numbers. Calculating with each of them spares the solver the rounding. */
+export function choose(ctx: Context, choices: NonNullable<FloatTerm['choices']>, f = (x: number) => x): FloatTerm {
+  const val = (x: number) => ctx.Float.val(x, ctx.Float.sort64());
+  const made = choices.map(({ test, value }) => ({ test, value: f(value) }));
+  const z = made.reduceRight((other, { test, value }) => ctx.If(test, val(value), other), val(NaN) as FP);
+  return { ...floating(z), choices: made };
+}
+
 export function arithmetic(ctx: Context, op: string, left: FloatTerm, right: FloatTerm): FloatTerm | undefined {
   const a = left.z;
   const b = right.z;
+  const calculate = operations.get(op);
+  const [x, y] = [left.choices && constant(b), right.choices && constant(a)];
+  if (calculate && x !== undefined) return choose(ctx, left.choices!, (value) => calculate(value, x));
+  if (calculate && y !== undefined) return choose(ctx, right.choices!, (value) => calculate(y, value));
   const rounding = ctx.FloatRM.RNE();
   // Multiplication and division by +1 preserve both zero signs and NaN.
   const one = ctx.Float.val(1, ctx.Float.sort64());
@@ -362,6 +376,21 @@ export function promote(x: Arith, negativeZero?: Bool): FP {
     ? ctx.Float.val(Number(x.value()), sort)
     : (ctx.substitute(conversions(ctx).promote, [ctx.Int.const('value'), x]) as FP);
   return negativeZero ? ctx.If(negativeZero, ctx.Float.zero(sort, true), value) : value;
+}
+
+const maxTime = 8.64e15;
+/** Any binary64 value as a time value, which is NaN or an integer in range and not -0. */
+export function dateTime(x: FP): FloatTerm {
+  const { ctx } = x;
+  const valid = x.abs().le(maxTime).and(integer(x)).and(x.isZero().and(x.isNegative()).not());
+  return floating(ctx.If(valid, x, ctx.Float.NaN(ctx.Float.sort64())));
+}
+/** The time value of `new Date(x)` for a number, as TimeClip gives it (ECMA-262 §21.4.1.31). */
+export function timeClip(x: FP): FP {
+  const { ctx } = x;
+  const whole = math(ctx, 'trunc', [x])!;
+  const zero = ctx.Float.val(0, ctx.Float.sort64());
+  return ctx.If(x.abs().le(maxTime), ctx.If(whole.isZero(), zero, whole), ctx.Float.NaN(ctx.Float.sort64()));
 }
 
 export function fround(x: FP): FP {

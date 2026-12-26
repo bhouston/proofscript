@@ -52,6 +52,11 @@ function oneOf(type: string, value: Expr): Expr | undefined {
   const tests = membersOf(type).map((text): Expr | undefined => {
     if (/^(?:number|string|bigint|boolean)$/.test(text))
       return { kind: 'test', test: 'typeof', of: text, operand: value, loc };
+    if (text === 'Date') {
+      const object: Expr = { kind: 'test', test: 'typeof', of: 'object', operand: value, loc };
+      const right: Expr = { kind: 'test', test: 'instanceof', of: text, operand: value, loc };
+      return { kind: 'binary', op: '&&', left: object, right, loc };
+    }
     const values = text === 'null' ? [null] : text === 'undefined' ? [undefined] : listed(text);
     if (!values) return;
     const right: Expr = { kind: 'literal', value: values[0], floating: typeof values[0] === 'number', loc };

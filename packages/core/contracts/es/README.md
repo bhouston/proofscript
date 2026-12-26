@@ -93,7 +93,7 @@ A negative base has no guarantee, because a fractional exponent gives NaN. A zer
 
 ## Dates
 
-Pass a [Date](https://tc39.es/ecma262/multipage/numbers-and-dates.html#sec-properties-of-the-date-prototype-object) as a parameter in mixed mode. Every getter returns NaN for an invalid date, so check for it before you use the value. The guarantees below hold for local and UTC getters.
+Pass a [Date](https://tc39.es/ecma262/multipage/numbers-and-dates.html#sec-properties-of-the-date-prototype-object) as a parameter in mixed mode. Every getter returns NaN for an invalid date and for no other, so check for it before you use the value. The guarantees below hold for local and UTC getters.
 
 | Getter                         | Result when it is not NaN                                                                                                |
 | ------------------------------ | ------------------------------------------------------------------------------------------------------------------------ |
@@ -107,7 +107,7 @@ Pass a [Date](https://tc39.es/ecma262/multipage/numbers-and-dates.html#sec-prope
 | `getMilliseconds()`            | Between 0 and 999                                                                                                        |
 | `getTimezoneOffset()`          | Between −1,560 and 1,560, from the widest offsets in [RFC 9636](https://www.rfc-editor.org/rfc/rfc9636.html#section-3.2) |
 
-After a NaN check, a value marked as a whole number can be assigned to an `int`. Each call gives an unrelated result, so store it in a local. A NaN check on one getter says nothing about another. `Date.now()`, `new Date()` and the setters are unsupported.
+After a NaN check, a value marked as a whole number can be assigned to an `int`. `getTime()` and `valueOf()` give the same time value each time. Each call of another getter gives an unrelated result, so store it in a local. A NaN check on one getter also holds for the others of the same `Date`. See [Dates](../../../docs/docs/supported.md#dates) for `new Date(x)` and for what is unsupported.
 
 ## Buffers and views
 

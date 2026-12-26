@@ -186,12 +186,10 @@ test('evaluates both operands and keeps numeric refinements', async () => {
   expect(messages).toEqual(['Division by zero', 'Return type invariant failed: uint8']);
 });
 
-const optional = 'Only a bigint, number, boolean or string parameter can be optional';
+const optional = 'Only a bigint, number, boolean, string or plain object parameter can be optional';
 const first = 'Compare it with null or undefined first';
 test.each([
-  ['x: { readonly a: number } | null', 'number', 'return 0;', 'Expected bigint, number, boolean or string beside null'],
   ['x: number[] | undefined', 'number', 'return 0;', 'string beside undefined, found an array'],
-  ['x?: { readonly a: number }', 'number', 'return 0;', optional],
   ['x?: readonly number[]', 'number', 'return 0;', optional],
   ['x: number | null', 'readonly number[] | null', 'return null;', 'string beside null'],
   ['x: number | null', 'string', 'return `${x}`;', first],

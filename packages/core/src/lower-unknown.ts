@@ -15,7 +15,7 @@ const inner = (node: ts.Expression): ts.Expression =>
 const outer = (node: ts.Node): ts.Node => (ts.isParenthesizedExpression(node.parent) ? outer(node.parent) : node);
 
 /** A variable that the platform declares and no code of the project does. */
-function platformGlobal(node: ts.Node, checker: ts.TypeChecker): node is ts.Identifier {
+export function platformGlobal(node: ts.Node, checker: ts.TypeChecker): node is ts.Identifier {
   if (!ts.isIdentifier(node)) return false;
   const values = checker
     .getSymbolAtLocation(node)

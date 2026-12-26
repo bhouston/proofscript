@@ -257,7 +257,6 @@ test.each([
   ['x: string | number', 'number', 'return Number(x);', test1('Number(x)')],
   ['x: string | int', 'number', 'return 0;', 'Use a numeric annotation directly, without aliases or unions'],
   ['p: { a: uint8 | string }', 'number', "return p.a === '' ? 0 : 1;", 'Use a numeric annotation directly'],
-  ['x: string | Date', 'number', 'return 0;', 'Date is unsupported'],
   ['x: string | symbol', 'number', 'return 0;', 'Expected bigint, number, boolean or string'],
   ['x: number | `a${string}`', 'number', 'return 0;', here],
   ['x: number | { readonly a: number }', 'number', 'return 0;', 'Expected bigint, number, boolean or string'],
@@ -517,6 +516,35 @@ test.each([
 });
 
 const element = 'A field with different scalar types, such as string | number, is unsupported in an array of objects';
+test('a returned or compared element has no value for a field with different types', async () => {
+  const functions = `${classes}
+/** @ensures result === undefined || result.size > 1 */
+export function big(items: readonly Item[]): Item | undefined { return items.find((it) => it.size > 1); }
+/** @ensures result.length <= items.length */
+export function rest(items: readonly Item[]): readonly Item[] { return items.slice(1); }
+/** @ensures !result || Object.is(items[0].size, items[1].size) */
+export function same(items: readonly Item[]): boolean { return items.length > 1 && items[0] === items[1]; }
+`;
+  const verified = ['gapOf', 'valueOf', 'big', 'rest', 'same'];
+  expect(await check(functions)).toEqual({ verified, messages: [] });
+  for (const [ensures, body] of [
+    ['true', 'const hit = big(items); return hit !== undefined && hit.gap === 1;'],
+    ['true', 'const hit = big(items); if (!hit) return false; const { gap } = hit; return gap === 1;'],
+    ['true', 'const all = rest(items); return all.some((it) => it.gap === 1);'],
+    ['!result || items[0].gap === items[1].gap', 'return items.length > 1 && items[0] === items[1];'],
+  ])
+    expect(
+      await check(
+        `${functions}/** @ensures ${ensures} */\nexport function f(items: readonly Item[]): boolean { ${body} }`,
+      ),
+      body,
+    ).toEqual({ verified, messages: [element] });
+  const only = 'type Gap = { readonly gap: number | string };\n';
+  expect(await check(`${only}export function f(): Gap | undefined { return undefined; }`)).toEqual({
+    verified: [],
+    messages: [element],
+  });
+});
 test.each([
   [`return ${find}?.gap === 1;`, element],
   ['return items.some((it) => it.gap === 1);', element],
