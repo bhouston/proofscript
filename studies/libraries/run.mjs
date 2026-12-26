@@ -45,6 +45,7 @@ const edits = {
   linear: ['=> +t', '=> -t'],
   quadIn: ['t * t', 't'],
   quadOut: ['t * (2 - t)', 't * t'],
+  sign: ['x < 0', 'x > 0'],
   identity: ['return value;', 'return !value;'],
   eq: ['value === other', 'value !== other'],
   defaultTo: ['? defaultValue : value', '? value : defaultValue'],

@@ -168,6 +168,21 @@ function inherited(target: ts.Expression, checker: ts.TypeChecker) {
   return field && checker.getTypeOfSymbolAtLocation(field, target);
 }
 
+const textual = (type: ts.Type) =>
+  (type.isUnion() ? type.types : [type]).some(({ flags }) => flags & ts.TypeFlags.StringLike);
+
+/** The declared type of what an assignment writes. The type at the place itself is wider or narrower. */
+function targetType(node: ts.Expression, checker: ts.TypeChecker): ts.Type | undefined {
+  if (ts.isParenthesizedExpression(node) || ts.isNonNullExpression(node)) return targetType(node.expression, checker);
+  const symbol = checker.getSymbolAtLocation(ts.isPropertyAccessExpression(node) ? node.name : node);
+  if (symbol) return checker.getTypeOfSymbol(symbol);
+  if (!ts.isElementAccessExpression(node)) return;
+  const object = checker.getTypeAtLocation(node.expression);
+  const key = checker.getTypeAtLocation(node.argumentExpression);
+  const property = key.isStringLiteral() && checker.getPropertyOfType(object, key.value);
+  return property ? checker.getTypeOfSymbol(property) : checker.getIndexTypeOfType(object, ts.IndexKind.Number);
+}
+
 /**
  * The stores that can be wrong without a type error there. TypeScript keeps what a check says about a field, although
  * a call that follows can change the field, and it takes the declared result of a function for the one that it returns.
@@ -205,6 +220,16 @@ export function hiddenMisfits(file: ts.SourceFile, checker: ts.TypeChecker) {
   };
   const visit = (node: ts.Node): void => {
     ts.forEachChild(node, visit);
+    // TypeScript accepts `mode += 'x'` for any type of strings, also for `'on' | 'off'`.
+    if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.PlusEqualsToken) {
+      const type = targetType(node.left, checker);
+      if (type && !checker.isTypeAssignableTo(checker.getBaseTypeOfLiteralType(type), type) && textual(type))
+        found.push({
+          store: node.left,
+          message: `the result has the type string, not ${checker.typeToString(type)}`,
+          nullable: false,
+        });
+    }
     if (ts.isPropertyDeclaration(node) && node.initializer)
       store(node, node.initializer, checker.getTypeAtLocation(node));
     if (ts.isBinaryExpression(node) && changed(node.left)) {
