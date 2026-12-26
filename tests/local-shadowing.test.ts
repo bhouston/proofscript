@@ -109,16 +109,11 @@ export class Q {
 }
 ${rest}`;
 
-// The local value is not the built-in that its name suggests.
-test.each([
-  ['a key from Math', 'function other(q, Math, f) { q[Math.key()] = f; }'],
-  ['an object from new Map', 'function other(Map, k, f) { const m = new Map(); m[k] = f; }\nother(Q, "a", () => 2);'],
-  ['a key from Symbol', 'function other(Symbol) { return class extends Q { [Symbol.iterator]() { return 2; } }; }'],
-])('does not trust %s that a parameter replaces', async (_, rest) => {
-  expect((await check(method('const other = (Set) => Set;'))).verified).toEqual(['Q.a']);
+test('does not trust a key from a parameter that is named Symbol', async () => {
+  const rest = 'function other(Symbol) { return class extends Q { [Symbol.iterator]() { return 2; } }; }';
   const { verified, messages } = await check(method(rest));
   expect(verified).toEqual([]);
-  expect(messages[0]).toMatch(/^Q\.a (may be replaced|is overridden)/);
+  expect(messages[0]).toMatch(/^Q\.a is overridden/);
 });
 
 const holder = (rest: string) => `

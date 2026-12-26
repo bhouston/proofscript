@@ -210,10 +210,15 @@ export const inside = new Box().contains({ x: 1 });
 
 ## Changing built-ins, prototypes and methods at run time
 
-`Math.max = f`, `Array.prototype.every = f` and `Counter.prototype.get = f` replace code while the program runs.
+`Math.max = f`, `Array.prototype.every = f` and `Counter.prototype.next = f` replace code while the program runs.
 
-A proof about a call relies on the code that the call runs. If any other code can replace it, no proof about the call holds.
+A proof about a call relies on what the called method does. Any code anywhere in the program could change that, and to exclude it, a checker would have to follow every value in the program.
 
-RattleScript looks for such changes, also in code that is not checked, and rejects the functions and methods that [may depend on them](supported.md#code-that-is-not-checked). It does not find every change. The verification guide lists [what it assumes](verification.md#changes-that-the-search-does-not-find).
+RattleScript therefore does two things, in the default mode and with `--isolated`:
+
+- It rejects the statements that name what they change, such as those above, `Object.assign(Counter.prototype, methods)` and `Object.defineProperty(Math, 'max', { value: f })`. An error is reported for the functions and methods that [depend on the change](supported.md#code-that-is-not-checked).
+- It assumes that nothing else changes a built-in or a method, such as `target[key] = f` or a call of `mixin(Array, methods)`.
+
+The verification guide has [the complete list](verification.md#changes-to-built-ins-prototypes-and-methods). Markers such as `Vector.prototype.isVector = true` change no method and are accepted.
 
 Write a function with a name of its own, or a subclass.

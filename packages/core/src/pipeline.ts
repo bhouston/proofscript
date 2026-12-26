@@ -305,8 +305,6 @@ interface GroupResult {
   unmodeled: Set<string>;
   /** Files with classes whose methods other code may replace. */
   patchedClasses: string[];
-  /** Why objects may inherit more than the language says. */
-  inherited: string | undefined;
   /** Successful queries by function, if requested. */
   goals?: Map<string, ProofGoal[]>;
 }
@@ -325,7 +323,6 @@ async function checkGroup(
   const { sources, diagnostics, unmodeled, ...types } = checkTypes(files, loaded, library.verbatim, config.projected);
   const untrusted: Untrusted = config.projected ? types.untrusted : loaded.untrusted;
   let patchedClasses: string[] = [];
-  let inherited: string | undefined;
   const rejected = (): GroupResult => ({
     files,
     diagnostics,
@@ -340,7 +337,6 @@ async function checkGroup(
     throws: new Set(),
     unmodeled,
     patchedClasses,
-    inherited,
   });
   const lowerAll = (all: ts.SourceFile[], statementsOnly?: boolean) =>
     lower(
@@ -362,7 +358,7 @@ async function checkGroup(
       const all = files.flatMap((file) => program.getSourceFile(file) ?? []);
       const found = lowerAll(all, true);
       diagnostics.push(...found.diagnostics);
-      ({ patchedClasses, inherited } = found);
+      ({ patchedClasses } = found);
     }
     return rejected();
   }
@@ -374,7 +370,7 @@ async function checkGroup(
     }),
   );
   const { unsupported } = lowered;
-  ({ patchedClasses, inherited } = lowered);
+  ({ patchedClasses } = lowered);
   const signatures = new Map<string, CheckedSignature>(lowered.signatures);
   let { functions } = lowered;
   const methods = files.flatMap((file) => parsedSource(file)?.methods ?? []);
@@ -439,7 +435,6 @@ async function checkGroup(
     verified,
     throws: mayThrow(functions),
     patchedClasses,
-    inherited,
     unmodeled,
     goals,
   };
@@ -636,7 +631,6 @@ function classInputs(
   { program, checker, classFiles, untrusted, globals }: LoadedProgram,
   /** The files of the run. One that only type imports reach is not checked. */
   files: ReadonlySet<string>,
-  inherited: string | undefined,
 ) {
   const diagnostics: Diagnostic[] = [];
   const generated = new Map<string, { text: string; origin: (offset: number) => number; source: ts.SourceFile }>();
@@ -678,7 +672,7 @@ function classInputs(
     generated.set(file + '.js', { ...rewritten, source });
     roots.push(file + '.js');
   }
-  return { diagnostics, classes: { roots, generated, globals, distrusted, inherited } };
+  return { diagnostics, classes: { roots, generated, globals, distrusted } };
 }
 
 // Check classes with the isolated method checker and report positions in the
@@ -886,7 +880,6 @@ export async function analyze(
   const selected = classInputs(
     loaded,
     new Set(checked.groups.flatMap(({ files }) => files).filter((file) => !patched.has(file))),
-    checked.groups.find((group) => group.inherited)?.inherited,
   );
   diagnostics.push(...selected.diagnostics);
   if (selected.classes.roots.length) {
