@@ -46,6 +46,7 @@ import {
   isStaticMember,
   Methods,
   namedType,
+  sameFile,
   scalarDefault,
   stable,
 } from './methods.js';
@@ -332,12 +333,17 @@ function lowerWith(
     const numeric = !!(numericAnnotationName(element, checker) ?? jsdocNumericName(element));
     if (numeric) elementTypes.add(text);
     const scalar = numeric || scalars.has(element.kind);
+    const named = namedType(element);
     const objects =
-      readonly || ts.isArrayTypeNode(type)
-        ? 'For objects of a class C, write Array<C>'
-        : 'Objects need a class that can be found';
+      named && methods.foreign(named)
+        ? sameFile
+        : readonly || ts.isArrayTypeNode(type)
+          ? 'For objects of a class C, write Array<C>'
+          : 'Objects need a class that can be found';
+    const field =
+      element.kind === ts.SyntaxKind.NumberKeyword ? ', or as Array<number> to return a field of that type' : '';
     const problem = scalar
-      ? `Declare array results as readonly ${text}[]`
+      ? `Declare array results as readonly ${text}[]${field}`
       : `Arrays of ${text} are unsupported here. The elements can be numbers, strings, booleans, bigints or of a numeric type such as uint8. ${objects}`;
     return { declared, supported: !!declared || (scalar && (readonly || !!param)), problem };
   }

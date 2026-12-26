@@ -616,7 +616,8 @@ export class C {
   }
 }`,
     },
-    message: 'Cannot resolve Inner, so count may be an accessor',
+    message:
+      'Cannot resolve Inner, so count may be an accessor. In a TypeScript file, a method can only use a class of the same file',
   },
   {
     name: 'ts interface alias',
@@ -2787,7 +2788,8 @@ export class C {
   }
 }`,
     },
-    message: 'Cannot resolve D, so c may be an accessor',
+    message:
+      'Cannot resolve D, so c may be an accessor. In a TypeScript file, a method can only use a class of the same file',
   },
   {
     name: 'ts method interface',

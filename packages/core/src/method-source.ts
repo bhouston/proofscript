@@ -1,10 +1,13 @@
 import { resolve } from 'node:path';
 import ts from 'typescript';
-import { javascriptFile, methodFile, relativePath } from './extensions.js';
+import { javascriptFile, methodFile } from './extensions.js';
 import { methodContracts } from './jsdoc.js';
 import { withNumericTypes } from './jsdoc-numeric.js';
 import { libraryTypes, type Libraries } from './library.js';
+import { undoneChecks } from './undone-checks.js';
 import { locate } from './unsupported.js';
+
+const core = '@rattlescript/core';
 
 /** A file with the contract of each method in its body, and a checker that knows only this file. */
 interface MethodSource {
@@ -16,7 +19,7 @@ interface MethodSource {
   checker: ts.TypeChecker;
   /**
    * What does not fit where the code stores it, in the order of the file. Unlike `checker`, this knows the types of
-   * the files that relative imports reach.
+   * what the file imports.
    */
   misfits: () => readonly Misfit[];
 }
@@ -120,7 +123,7 @@ export class MethodSources {
         },
         resolveModuleNameLiterals: (literals, ...from) =>
           literals.map((literal) =>
-            literal.text === '@rattlescript/core' || (linked && relativePath(literal.text))
+            linked || literal.text === core
               ? host.resolveModuleNameLiterals!([literal], ...from)[0]!
               : { resolvedModule: undefined },
           ),
@@ -131,14 +134,24 @@ export class MethodSources {
     const checker = program.getTypeChecker();
     const findMisfits = () => {
       const { imports: modules } = source as ts.SourceFile & { imports: readonly ts.StringLiteralLike[] };
-      const linked = modules.some(({ text }) => relativePath(text)) ? programOf(true) : program;
+      const linked = modules.some(({ text }) => text !== core) ? programOf(true) : program;
       const types = linked.getTypeChecker();
-      return linked.getSemanticDiagnostics(source).flatMap(({ code, start, length, messageText }) => {
+      const errors = linked.getSemanticDiagnostics(source).flatMap(({ code, start, length, messageText }) => {
         if (!misfitCodes.has(code) || start === undefined) return [];
         const end = start + length!;
         const message = typeof messageText === 'string' ? messageText : messageText.messageText;
         return { start: origin(start), end: origin(end), message, provable: provable(source, start, end, types) };
       });
+      const undone = undoneChecks(source, types).map(({ store, by, message, nullable }): Misfit => {
+        const line = file.getLineAndCharacterOfPosition(origin(by.getStart())).line + 1;
+        return {
+          start: origin(store.getStart()),
+          end: origin(store.end),
+          message: `${message}, and the code that line ${line} runs can change it after a check. Copy it to a constant and check that`,
+          provable: nullable,
+        };
+      });
+      return [...errors, ...undone];
     };
     let misfits: Misfit[] | undefined;
     const found = { source, checker, misfits: () => (misfits ??= findMisfits()) };

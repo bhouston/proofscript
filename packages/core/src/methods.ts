@@ -95,6 +95,20 @@ function sameSpelling(a: ts.TypeNode, b: ts.TypeNode) {
   return spelling(a) === spelling(b) && String(hidden(a)) === String(hidden(b));
 }
 
+/** Whether an import gives something the name in the file. */
+function importsName(clause: ts.ImportClause | undefined, name: string) {
+  const bindings = clause?.namedBindings;
+  if (clause?.name?.text === name) return true;
+  if (!bindings) return false;
+  return ts.isNamespaceImport(bindings)
+    ? bindings.name.text === name
+    : bindings.elements.some((e) => e.name.text === name);
+}
+
+/** The module that a class of another file has in the JavaScript form of a TypeScript file. */
+export const foreignClass = 'class of another file';
+export const sameFile = 'In a TypeScript file, a method can only use a class of the same file';
+
 export function namedType(type: ts.TypeNode | undefined): ClassRef | undefined {
   if (
     type &&
@@ -970,8 +984,8 @@ export class Methods {
       if (type && (type.generic || this.imported(type) || this.bound(type)))
         throw new Error(
           key === 'length' && !type.generic
-            ? `${problem}. If ${type.name} is an array type, write it out, such as readonly number[]`
-            : problem,
+            ? `${problem}. If ${type.name} is an array type, write it out, such as ${type.field ? '' : 'readonly '}number[]`
+            : problem + (this.foreign(type) ? '. ' + sameFile : ''),
         );
       this.undeclared(type, key);
       if (type && !declaresData(type, key))
@@ -1121,26 +1135,29 @@ export class Methods {
     );
   }
 
+  /** Whether a TypeScript file imports the name of a class, which its JavaScript form does not resolve. */
+  foreign({ file, name }: ClassRef) {
+    return file.statements.some(
+      (node) =>
+        ts.isImportDeclaration(node) &&
+        ts.isStringLiteral(node.moduleSpecifier) &&
+        node.moduleSpecifier.text === foreignClass &&
+        importsName(node.importClause, name),
+    );
+  }
+
   // The name comes from another module, through an import or a JSDoc typedef.
   private imported({ file, name }: ClassRef) {
-    const binds = (clause: ts.ImportClause | undefined) => {
-      const bindings = clause?.namedBindings;
-      if (clause?.name?.text === name) return true;
-      if (!bindings) return false;
-      return ts.isNamespaceImport(bindings)
-        ? bindings.name.text === name
-        : bindings.elements.some((e) => e.name.text === name);
-    };
     return [...file.statements, file.endOfFileToken].some(
       (node) =>
-        (ts.isImportDeclaration(node) && binds(node.importClause)) ||
+        (ts.isImportDeclaration(node) && importsName(node.importClause, name)) ||
         node
           .getChildren(file)
           .filter(ts.isJSDoc)
           .flatMap((doc) => [...(doc.tags ?? [])])
           .some(
             (tag) =>
-              (ts.isJSDocImportTag(tag) && binds(tag.importClause)) ||
+              (ts.isJSDocImportTag(tag) && importsName(tag.importClause, name)) ||
               (ts.isJSDocTypedefTag(tag) && tag.name?.getText() === name && /\bimport\s*\(/.test(tag.getText())),
           ),
     );
