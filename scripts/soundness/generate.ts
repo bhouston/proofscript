@@ -584,6 +584,13 @@ export function generate(seed: number): Program {
       if (typed && chance(unsafe)) return `if (${xs}.length > 0) ${block([element], found + '!;\n')}`;
       return `if (${xs}.length > 0) {\n${found};\nif (${id}) ${block([element])}\n}`;
     }
+    if (!isolated && chance(0.3)) {
+      const found = `const ${id} = found(${xs}, ${pick([0, 1, 2])})`;
+      if (chance(0.5))
+        return `if (${xs}.length > 0) ${block([{ ...element, kind: 'recs' }], `const ${id} = kept(${xs});\n`)}`;
+      if (typed && chance(unsafe)) return `if (${xs}.length > 0) ${block([element], found + '!;\n')}`;
+      return `if (${xs}.length > 0) {\n${found};\nif (${id}) ${block([element])}\n}`;
+    }
     if (chance(0.3)) {
       const kept = pick([() => `filter(${visitor(1)})`, () => `slice(${pick(['', '1', '-1', '0, 1'])})`])();
       return `if (${xs}.length > 0) ${block([{ ...element, kind: 'recs' }], `const ${id} = ${xs}.${kept};\n`)}`;
@@ -858,7 +865,16 @@ export function generate(seed: number): Program {
       ['a', 'T'],
       ['x', 'T'],
     ];
-    prelude += declaration('pass<T>', params, 'T', [], ensures ? [ensures] : [], body!, extension) + '\n';
+    prelude +=
+      declaration(
+        'pass<T>',
+        params,
+        'T',
+        [],
+        ensures || extension === 'rts' ? [ensures || 'true'] : [],
+        body!,
+        extension,
+      ) + '\n';
     generic = true;
   }
   if (chance(0.06)) {
@@ -919,6 +935,40 @@ export function generate(seed: number): Program {
     inputs.push(input(id, kind));
   }
   const rows = listed ? name() : undefined;
+  if (rows && !isolated) {
+    // Functions that return an element or an array of them, with a contract, or without one for a call to run the body.
+    const rec = types.recs.slice(0, -2);
+    const all = `readonly ${types.recs}`;
+    const some = pick([
+      ['result === undefined || result.a > m', 'return rows.find((r) => r.a > m);'],
+      ['result === undefined || result.x === rows[0].x', 'if (rows.length > m) return rows[0];\nreturn undefined;'],
+      ['', 'return rows.length > m ? rows[rows.length - 1] : undefined;'],
+      ...(chance(unsafe) ? [['result !== undefined', 'return rows.find((r) => r.x === m);']] : []),
+    ]);
+    const many = pick([
+      ['result.every((r) => r.a > 0)', 'return rows.filter((r) => r.a > 0);'],
+      ['', 'return rows.slice(1);'],
+      [
+        'result.length <= rows.length',
+        'const some = rows.slice(0, 1);\nif (rows.length > 1) return some;\nreturn rows;',
+      ],
+      ...(chance(unsafe) ? [['result.length === rows.length', 'return rows.filter((r) => r.a > 0);']] : []),
+    ]);
+    for (const [id, params, result, [ensures, body]] of [
+      ['found', [['m', integer]], `${rec} | undefined`, some],
+      ['kept', [], all, many],
+    ] as [string, [string, string][], string, string[]][])
+      prelude +=
+        declaration(
+          id,
+          [['rows', all], ...params],
+          result,
+          [],
+          ensures || extension === 'rts' ? [ensures || 'true'] : [],
+          body!,
+          extension,
+        ) + '\n';
+  }
   if (rows) {
     const v: Variable = { name: rows, kind: 'recs', mutable: false };
     parameters.add(v);

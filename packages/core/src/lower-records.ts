@@ -166,14 +166,14 @@ export function recordValue(lowering: Lowering, node: ts.Expression, scope: Scop
 }
 
 /** Whether a path is an element itself, not an object that the element holds. */
-const isElement = ({ name }: RecordPath) => name.endsWith('[]');
+export const isElement = ({ name }: RecordPath) => name.endsWith('[]');
 
 /** Use the index of an element several times, but evaluate it once. */
 const withIndex = (lowering: Lowering, { index }: RecordPath, body: (index: Expr) => Typed) =>
   once(lowering, { sort: 'number', expr: index! }, ({ expr }) => body(expr));
 
 /** Whether an array has an element at the index of a path. */
-function inside({ name, sort, index }: RecordPath, loc: Location): Expr {
+export function inside({ name, sort, index }: RecordPath, loc: Location): Expr {
   const array = firstField({ name: name.slice(0, -2), sort }).name;
   const zero: Expr = { kind: 'literal', value: 0, loc };
   return {
@@ -201,7 +201,7 @@ export function hasElement(lowering: Lowering, node: ts.Expression, scope: Scope
 }
 
 /** A read that obliges the element around an object to exist. */
-const existing = ({ name, sort, index }: RecordPath, loc: Location) =>
+export const existing = ({ name, sort, index }: RecordPath, loc: Location) =>
   read(leaves(name, sort as Shape)[0]!.name, index, loc);
 
 /**

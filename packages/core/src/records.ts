@@ -11,8 +11,8 @@ import {
   scalarAnnotation,
   type Policy,
 } from './declared-sorts.js';
-import { isNullable, nullable, sortParts } from './ir.js';
-import type { Expr, Field, Location, Nullable, Param, Shape, Sort } from './ir.js';
+import { arrayOf, isNullable, nullable, sortParts } from './ir.js';
+import type { ArraySort, Expr, Field, Fn, Location, Nullable, Param, Shape, Sort } from './ir.js';
 import { numericAnnotationName } from './jsdoc-numeric.js';
 import { platformFile } from './library.js';
 import { dateHint, fail as unsupported, location, Unsupported } from './unsupported.js';
@@ -571,3 +571,14 @@ export function leaves(prefix: string, shape: Shape): (Param & { sort: Sort })[]
       : leaves(prefix + '.' + name, sort),
   );
 }
+
+/** The arrays of an array of records, one for each leaf field. */
+export const fieldArrays = (name: string, shape: Shape) =>
+  leaves(name + '[]', shape).map((field) => ({
+    ...field,
+    sort: arrayOf(field.sort as Exclude<Sort, 'object' | 'unknown'>),
+  }));
+
+/** The arrays that a result consists of, with what follows the name of the result in the name of each. */
+export const resultArrays = ({ arrayResult, recordResult }: Fn): { name: string; sort: ArraySort }[] =>
+  recordResult ? fieldArrays('', recordResult.sort) : arrayResult ? [{ name: '', sort: arrayResult }] : [];

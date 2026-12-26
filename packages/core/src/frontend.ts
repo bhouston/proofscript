@@ -65,6 +65,7 @@ import {
 } from './lower-records.js';
 import { arrayValue, iterate, push, recordCall, reduce, search } from './lower-arrays.js';
 import { assign, variables } from './lower-locals.js';
+import { literalResult, noElement, recordResult, resultPath, returnedRecords } from './record-results.js';
 import { forLoop, forOf, measure, whileLoop } from './lower-loops.js';
 import { functionCall, rangedParameters } from './lower-calls.js';
 import { tableRead, wholeTable } from './lower-tables.js';
@@ -583,26 +584,30 @@ function branch(lowering: Lowering, node: ts.Statement, scope: Scope): Stmt[] {
     : lowering.statement(node, inner);
 }
 
-function returned(lowering: Lowering, value: ts.Expression, scope: Scope, loc: Location): Stmt {
+function returned(lowering: Lowering, value: ts.Expression, scope: Scope, loc: Location): Stmt[] {
   const { fn } = lowering;
+  if (fn.recordResult) return returnedRecords(lowering, value, scope, fn.recordResult);
   if (fn.arrayResult) {
     const array = arrayValue(lowering, value, scope, executable, fn.arrayResult, true);
     if (!array)
       fail(value, 'Expected an array binding, a dense literal, map, filter, slice or an array-returning call');
-    return { loc, kind: 'return', expr: array.expr };
+    return [{ loc, kind: 'return', expr: array.expr }];
   }
   if (fn.fields) {
     const fields = recordValues(value, fn.fields, (e, sort) => lowering.expected(e, scope, executable, sort), fail);
-    return { loc, kind: 'return', expr: { kind: 'literal', loc, value: true }, fields };
+    return [{ loc, kind: 'return', expr: { kind: 'literal', loc, value: true }, fields }];
   }
-  return { loc, kind: 'return', expr: lowering.expected(value, scope, executable, fn.sort) };
+  return [{ loc, kind: 'return', expr: lowering.expected(value, scope, executable, fn.sort) }];
 }
 
 /** Whether a return without a value is one of the results that the type of the function admits. */
 const omits = ({ fn, nullable: allowed }: Lowering) =>
-  allowed && !fn.fields && !fn.arrayResult && (fn.sort === 'unknown' || sortParts(fn.sort).undefined);
+  fn.recordResult
+    ? fn.recordResult.optional
+    : allowed && !fn.fields && !fn.arrayResult && (fn.sort === 'unknown' || sortParts(fn.sort).undefined);
 
 function returnsNothing({ fn }: Lowering, loc: Location): Stmt {
+  if (fn.recordResult) return noElement(fn.recordResult, loc);
   return { kind: 'return', loc, expr: convert(nothing(undefined, loc), fn.sort, undefined!) };
 }
 
@@ -707,7 +712,7 @@ function statement(lowering: Lowering, node: ts.Statement, scope: Scope): Stmt[]
     if (returnsVoid && !node.expression) return [complete(loc)];
     if (!node.expression && omits(lowering)) return [returnsNothing(lowering, loc)];
     if (returnsVoid || !node.expression) fail(node, 'Return value does not match the function return type');
-    return [returned(lowering, node.expression, scope, loc)];
+    return returned(lowering, node.expression, scope, loc);
   }
   if (ts.isThrowStatement(node)) return [thrown(lowering, node, scope)];
   if (ts.isTryStatement(node)) return [attempt(lowering, node, scope)];
@@ -814,6 +819,11 @@ export function lowerBody(signature: Signature, environment: Environment) {
     const expr = type && numericRefinement(type, resultName + '.' + name, location(declaration.type!), false, sort);
     if (expr) fn.ensures.push({ result: resultName, expr, refinement: type });
   }
+  if (fn.recordResult)
+    for (const { name, sort, refinement: type } of leaves(resultName + '[]', fn.recordResult.sort)) {
+      const expr = type && numericRefinement(type, name, location(declaration), true, sort);
+      if (expr) fn.ensures.push({ result: resultName, expr, refinement: type });
+    }
   const implementation = declaration.body!;
   if (fn.spec) {
     if (!ts.isBlock(implementation)) fail(implementation, 'Expected a specification block');
@@ -861,7 +871,7 @@ export function lowerBody(signature: Signature, environment: Environment) {
   const locals = new Map(params);
   if (!ts.isBlock(implementation)) {
     if (returnsVoid) fail(implementation, 'Return value does not match the function return type');
-    fn.body.push(returned(lowering, implementation, locals, location(implementation)));
+    fn.body.push(...returned(lowering, implementation, locals, location(implementation)));
     return;
   }
   let inPrologue = true;
@@ -916,13 +926,25 @@ export function lowerBody(signature: Signature, environment: Environment) {
           const inner = new Map(params);
           const result = lowering.introduce(parameterName(param), inner);
           if (fn.fields) bindRecord(lowering, parameterName(param), fn.fields);
+          if (fn.recordResult)
+            lowering.recordParams.set(
+              checker.getSymbolAtLocation(param.name)!,
+              resultPath(result, fn.recordResult, param, inner),
+            );
           const resultType = checker.getTypeAtLocation(param);
           if (returnsVoid && !fn.lemma && !methods && mention(arg.body, param.name, checker))
             fail(call, 'Void functions have no result for ensures');
           // An unannotated callback can infer unknown. Its value here always
           // has the return sort of the function being verified.
           // The sort of a method comes from its @returns type.
-          if (!methods && !returnsVoid && !fn.fields && !fn.arrayResult && !(resultType.flags & ts.TypeFlags.Unknown)) {
+          if (
+            !methods &&
+            !returnsVoid &&
+            !fn.fields &&
+            !fn.arrayResult &&
+            !fn.recordResult &&
+            !(resultType.flags & ts.TypeFlags.Unknown)
+          ) {
             const [given, own] = [scalarSort(resultType, param, undefined, checker, lowering.policy), fn.sort].map(
               (sort) => sortParts(sort),
             );
@@ -939,7 +961,7 @@ export function lowerBody(signature: Signature, environment: Environment) {
             result,
             expr: lowering.expected(
               arg.body,
-              fn.fields || returnsVoid ? inner : inner.set(result, fn.arrayResult ?? fn.sort),
+              fn.fields || fn.recordResult || returnsVoid ? inner : inner.set(result, fn.arrayResult ?? fn.sort),
               methods ? postcondition : contract,
               'boolean',
             ),
@@ -1455,18 +1477,28 @@ export function lower(
         if (arrayResult && (proofOnly(node) || callback))
           fail(node, 'Array results require an executable first-order function');
         if (arrayResult && float64 && !numericPolicy.mixed) fail(node, 'Array results are unsupported in float64 mode');
+        const first = !(
+          uncallable ||
+          external ||
+          fields ||
+          arrayResult ||
+          callback ||
+          proofOnly(node) ||
+          (float64 && !numericPolicy.mixed)
+        );
+        const recordsResult = first
+          ? recordResult(node.type ?? ts.getJSDocReturnType(node), checker, numericPolicy)
+          : undefined;
         // TypeScript accepts any object here, but only inline type syntax declares record fields.
-        const returnTag = !node.type && !arrayResult && ts.getJSDocReturnTag(node);
+        const returnTag = !node.type && !arrayResult && !recordsResult && ts.getJSDocReturnTag(node);
         if (returnTag && result.getProperties().length && result.symbol?.flags & ts.SymbolFlags.TypeLiteral)
-          fail(
-            returnTag,
-            'JSDoc functions cannot return an object yet. TypeScript functions can: in a .ts file, declare the return type with readonly fields',
-          );
-        const sort = arrayResult
-          ? 'number'
-          : returnsVoid || fields
-            ? 'boolean'
-            : scalarSort(result, node, node.type ?? ts.getJSDocReturnType(node), checker, numericPolicy);
+          fail(returnTag, literalResult);
+        const sort =
+          arrayResult || recordsResult
+            ? 'number'
+            : returnsVoid || fields
+              ? 'boolean'
+              : scalarSort(result, node, node.type ?? ts.getJSDocReturnType(node), checker, numericPolicy);
         signatures.set(name, {
           declaration: node,
           policy: numericPolicy,
@@ -1479,6 +1511,7 @@ export function lower(
             ...(fields && { fields }),
             ...(records.length && { records }),
             ...(arrayResult && { arrayResult }),
+            ...(recordsResult && { recordResult: recordsResult }),
             ...(callback && { callback }),
             ...(callbackContext && { callbackContext }),
             ...(ranged.length && { inline: true }),

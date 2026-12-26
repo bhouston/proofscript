@@ -153,7 +153,7 @@ const unproved: Record<string, RegExp> = {
   callbacks: /found IncreasingBigInt|^Only direct calls to verified/,
   'growing-step': /found GrowingStep|^Only direct calls to verified/,
   // Functions in JavaScript cannot return a record.
-  halves: /^JSDoc functions cannot return an object|^Only direct calls to verified/,
+  halves: /^JSDoc functions cannot return a new object|^Only direct calls to verified/,
   inventory: /^TS2322/,
   // The type of a local variable is gone.
   samples: /invariant|Conversion|Expected/i,

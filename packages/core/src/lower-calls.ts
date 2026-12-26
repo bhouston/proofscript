@@ -459,6 +459,8 @@ export function functionCall(lowering: Lowering, node: ts.CallExpression, scope:
     return [value ? convert(value, sort, arg) : lowering.expected(arg, scope, mode, sort)];
   });
   if (target.fn.fields && !use.bind) fail(node, 'Bind a record call directly to a const');
+  if (target.fn.recordResult && !use.bind)
+    fail(node, 'Bind a call that returns objects of an array directly to a const, or return it');
   const result: Typed = {
     sort: sortOf(target.fn.sort),
     expr: {
@@ -467,7 +469,7 @@ export function functionCall(lowering: Lowering, node: ts.CallExpression, scope:
       name: target.fn.name,
       ...(types && { types }),
       args: [...args, ...unread],
-      ...(target.fn.fields && { bind: use.bind }),
+      ...((target.fn.fields ?? target.fn.recordResult) && { bind: use.bind }),
       ...(callback && { callback }),
     },
   };

@@ -510,6 +510,10 @@ export interface Fn {
   callbackContext?: string;
   // The result is a fresh readonly array. `sort` is then 'number' and stands for its length.
   arrayResult?: ArraySort;
+  // The result is an element of an array of records, which can be missing if it is `optional`, or an array of them. Each
+  // leaf field is an array of its own. `sort` is then 'number' and stands for their length, which is at most 1 for an
+  // element.
+  recordResult?: { sort: Shape; array?: true; optional?: boolean };
   // A concrete callback owes this proof even if it has no declared postcondition.
   growthObligation?: Location;
   spec?: boolean;
