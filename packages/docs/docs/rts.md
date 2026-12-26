@@ -23,7 +23,7 @@ rts build clamp.rts
 node --input-type=module -e "import { clamp } from './build/clamp.js'; console.log(clamp(12n, 0n, 10n))"
 ```
 
-`rts build` writes to a `build` folder in the current directory, or to the folder given with `--outDir`. The last command prints `10n`. Open `build/clamp.js` to see what ships. The contract is now a JSDoc comment, and the assertion is gone.
+`rts build` writes to a `build` folder in the current directory, or to the folder given with `--outDir`, and prints the path of each file it writes. The folder of a source does not matter: `rts build /tmp/e.rts` writes `build/e.js` here too. Two sources with the same name in one build are an error, but a later build replaces the files of an earlier one. The last command prints `10n`. Open `build/clamp.js` to see what ships. The contract is now a JSDoc comment, and the assertion is gone.
 
 ```js
 /**
@@ -340,9 +340,28 @@ export function advance(a: readonly bigint[], i: int): int
 }
 ```
 
-Pass the caller to `check` or `build`. RattleScript follows relative `.rts` imports, checks each dependency once and emits only the requested modules. The imports, proof declarations and lemma calls disappear from JavaScript and declaration files. A verification session rechecks dependent callers after a proof changes.
+Pass the caller to `check` or `build`. RattleScript follows relative `.rts` imports, checks each dependency once and emits only the requested modules and those whose [types they import](#share-types-between-native-modules). The imports, proof declarations and lemma calls disappear from JavaScript and declaration files. A verification session rechecks dependent callers after a proof changes.
 
 Files can [repeat function names](tsconfig.md), and an import can rename a function. Cycles, default and namespace imports, re-exports and importing executable functions are unsupported.
+
+### Share types between native modules
+
+A module can import a record type, an interface or an alias from another `.rts` file.
+
+```ts
+import type { Point } from './point.rts';
+
+export function next(p: Point): int
+  requires p.x < 9;
+  ensures result === p.x + 1;
+{
+  return p.x + 1;
+}
+```
+
+`import { type Point }` and `import type { Point as P }` work too. The import disappears from the JavaScript and stays in the `.d.ts` file, where it reads `import type { Point } from './point.js'`. `rts build` therefore also writes `point.js` and `point.d.ts`, even if you name only the module that uses the type. All outputs go to the same folder, so two modules in one build need different names. The JSDoc comments contain the definition of the type, with names such as `int`.
+
+A type cannot come from a `.ts` file. To give an imported type to the users of a module, declare an alias, as in `export type Position = Point`. A type that contains itself cannot be built.
 
 ### Prove mutually recursive calls
 
@@ -450,6 +469,7 @@ The guesses come from the loop index `i`, its limit, the locals the body assigns
 - `0 <= v`, `v === -1`, `v <= k * i` and `-(k * i) <= v` for each assigned integer `v`, where `k` is 1 or one of the first few integer constants in the contract. For `xs: readonly int[]` with `requires(forall(0, xs.length, (j) => 0 <= xs[j] && xs[j] <= 100))`, the guess `s <= 100 * i` proves that `s += xs[i]` cannot overflow.
 - `v <= k * (start - i)` and `-(k * (start - i)) <= v` as well in a loop that counts down, such as `for (let i = xs.length - 1; i >= 0; i--)` or `while (i--)`. Here `start` is the value of `i` on entry to the loop, after the first update in a condition such as `i--`. For a counter `r` that starts at zero and grows by at most one per iteration, this proves `r <= xs.length` after the loop.
 - `v` and `!v` for each assigned boolean.
+- The declared type of each assigned local or parameter that has a range or [lists its values](supported.md#literal-types), such as `uint8` or `'up' | 'down'`.
 - The [bounds from the start of the scan](#infer-bounds-and-progress-for-an-integer-scan), such as `start <= i`.
 
 This is the Houdini algorithm. The verifier assumes every remaining guess, checks each one on entry and across an iteration, and drops every guess that fails or is inconclusive. It repeats until a round drops nothing, then that final round checks every survivor exactly like an explicit invariant. A guess is never trusted unchecked, so a wrong guess costs time, not soundness. A loop gets at most 24 guesses and a function at most 8 rounds; over budget, all guesses are dropped. Inference is deterministic apart from the solver's wall-clock backstop.
@@ -535,7 +555,7 @@ The checker models a collection as the set of keys present, a value for each key
 
 ### Leave or skip an iteration with break and continue
 
-An unlabeled `break` or `continue` applies to the innermost `while`, counted `for` or `for...of` loop.
+An unlabeled `break` or `continue` applies to the innermost `while`, counted `for` or `for...of` loop. A `break` in a [`switch`](supported.md#switch) leaves only the `switch`.
 
 ```text
 let found = -1;
@@ -553,7 +573,7 @@ A `break` leaves the loop with the state at the `break`. The invariants need not
 
 A `continue` starts the next iteration, so like the end of the body it must preserve every invariant, including inferred bounds, and strictly decrease the measure. In a counted `for` loop the update runs first, and in `for...of` the hidden index advances first. A `continue` in a `while` loop that skips the increment fails the progress check. Failures on that path point at the `continue`.
 
-Labeled statements, `break` inside `switch` and jumps out of callbacks are rejected.
+Labeled statements and jumps out of callbacks are rejected.
 
 ### Give a scalar type an invariant
 

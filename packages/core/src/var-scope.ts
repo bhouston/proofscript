@@ -132,7 +132,7 @@ const emitted = (d: ts.Declaration) =>
  * say, and the rewritten contracts import `@rattlescript/core`. In TypeScript, this counts only imports and exports
  * that no compiler leaves out.
  */
-function isModule(file: ts.SourceFile, checker: ts.TypeChecker) {
+export function isModule(file: ts.SourceFile, checker: ts.TypeChecker) {
   if (/\.m[jt]s$/.test(file.fileName)) return true;
   const typed = !javascriptFile.test(file.fileName);
   const value = (name: ts.Node) => ts.isIdentifier(name) && declarationsOf(name, checker).some(emitted);

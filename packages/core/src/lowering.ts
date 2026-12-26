@@ -1,6 +1,16 @@
 import ts from 'typescript';
 import type { TrustedDeclaration } from './assumptions.js';
-import { declared, isAny, primitive, refuseFalsy, reliedOn, scalarAnnotation, type Policy } from './declared-sorts.js';
+import {
+  declared,
+  generic,
+  isAny,
+  literalValues,
+  primitive,
+  refuseFalsy,
+  reliedOn,
+  scalarAnnotation,
+  type Policy,
+} from './declared-sorts.js';
 import { elementSort, isArray, isCollection, isGeneric, isNullable, sortParts } from './ir.js';
 import type { Expr, Fn, Param, Scalar, Shape, Sort, Stmt } from './ir.js';
 import { numericAnnotationName } from './jsdoc-numeric.js';
@@ -56,6 +66,8 @@ export interface Use {
   bind?: string;
   /** An array result is bound to a const or returned. */
   array?: boolean;
+  /** Only whether the value is true matters. */
+  condition?: boolean;
 }
 
 // Recognize the local binding (including import aliases), never the spelling
@@ -229,6 +241,8 @@ export class Lowering {
   readonly nullable: boolean;
   /** How many loops enclose the statement. */
   loops = 0;
+  /** How many `switch` statements enclose the statement. */
+  switches = 0;
   /** The value of each `++` or `--` in a loop test, whose update is lowered as a statement before the test. */
   readonly updates = new Map<ts.Expression, Typed>();
   /** Constants whose initializer divides two safe integers, with the divisor. */
@@ -401,6 +415,41 @@ export class Lowering {
     return name ? this.signatures.get(name) : undefined;
   }
 
+  /** The values that a type, or the type of the elements, lists. A specification is defined for each value of the sort. */
+  listed(type: ts.TypeNode | undefined, array: boolean) {
+    if (!type || this.fn.spec) return;
+    const given = this.checker.getTypeFromTypeNode(type);
+    const value = array ? this.checker.getIndexTypeOfType(given, ts.IndexKind.Number) : given;
+    // A type parameter such as T extends 0 | 1 has at most the values of its constraint.
+    const known = value && (this.checker.getBaseConstraintOfType(value) ?? value);
+    return known && literalValues(this.checker.getNonNullableType(known));
+  }
+
+  /** Whether a value is an argument or the result of a checked function whose type lists the values it can have. */
+  provesValue(at: ts.Node) {
+    const { parent } = at;
+    const call = ts.isCallExpression(parent) && this.signatureOf(parent.expression);
+    if (call) {
+      const parameter =
+        call.declaration.parameters[(parent as ts.CallExpression).arguments.indexOf(at as ts.Expression)];
+      const type = parameter && (parameter.type ?? ts.getJSDocType(parameter));
+      const input = call.fn.params.find(({ name }) => name === parameter?.name.getText());
+      return !call.fn.spec && !!input && this.restricts(type, input.sort);
+    }
+    const { declaration } = this;
+    const returned = ts.isReturnStatement(parent) ? ts.findAncestor(at, ts.isFunctionLike) : parent;
+    return (
+      returned === declaration && this.restricts(declaration.type ?? ts.getJSDocReturnType(declaration), this.fn.sort)
+    );
+  }
+
+  restricts(type: ts.TypeNode | undefined, sort: Param['sort']) {
+    // TypeScript can find a narrower type for a type parameter than the constraint, which is all that the solver proves.
+    if (!type || generic(this.checker.getTypeFromTypeNode(type)) || isArray(sort)) return false;
+    const values = this.listed(type, false);
+    return !!values && !!numericRefinement(values, '', this.fn.loc, false, sort as Sort);
+  }
+
   // A scalar refinement is a named predicate. Translate it into ordinary
   // obligations so calls, local writes and returns all use the same solver.
   obligation(
@@ -432,17 +481,16 @@ export class Lowering {
     const array = inner && ts.isArrayTypeNode(inner) ? inner : undefined;
     const numericType =
       numericAnnotationName(array ? scalarAnnotation(array.elementType) : type, this.checker) ??
-      // Only the calls and the writes of methods are checked against a literal union.
-      (this.fn.heap && listedValues(type));
+      (this.fn.heap ? listedValues(type) : this.listed(type, isArray(sort)));
     if (numericType) {
       const expr = numericRefinement(
         numericType,
         name,
         location(at),
-        !!array,
-        isArray(sort) ? elementSort(sort) : undefined,
+        isArray(sort) || !!array,
+        isArray(sort) ? elementSort(sort) : (sort as Sort | undefined),
       );
-      if (expr) return { expr, refinement: array ? numericType + '[]' : numericType };
+      if (expr) return { expr, refinement: isArray(sort) || array ? numericType + '[]' : numericType };
     }
     if (!type || !ts.isTypeReferenceNode(type) || !ts.isIdentifier(type.typeName)) return;
     // A constant or function can share the name of the alias.
@@ -467,16 +515,17 @@ export class Lowering {
   expression(node: ts.Expression, scope: Scope, mode: Mode, use: Use = {}): Typed {
     const value = this.lowerExpression(this, node, scope, mode, use);
     if (!this.nullable || use.statement || use.array || this.proofContext(mode)) return value;
+    const proved = (at: ts.Node) => this.provesValue(at);
     const type = this.checker.getTypeAtLocation(node);
     const { flags } = type;
     // A wrong type predicate can lead here. TypeScript accepts such a value for every type and leaves it out of a union.
     // A value of a type parameter stays opaque.
-    if (flags & ts.TypeFlags.Never && !isGeneric(sortParts(value.sort).base) && reliedOn(node, this.checker))
+    if (flags & ts.TypeFlags.Never && !isGeneric(sortParts(value.sort).base) && reliedOn(node, this.checker, proved))
       fail(
         node,
         'TypeScript finds that no value can get here, which the checker does not prove. If that is right, write a throw here',
       );
-    refuseFalsy(node, this.checker, sortParts(value.sort).base === 'number');
+    refuseFalsy(node, this.checker, sortParts(value.sort).base === 'number', proved);
     // TypeScript accepts it for a type such as 0 | 1, but no sort does.
     if (isAny(type) && value.sort !== 'unknown') return { sort: 'unknown', expr: convert(value, 'unknown', node) };
     return value;
@@ -499,7 +548,7 @@ export class Lowering {
     if (ts.isParenthesizedExpression(node)) return this.condition(node.expression, scope, mode);
     const op = ts.isBinaryExpression(node) ? node.operatorToken.getText() : '';
     if (!ts.isBinaryExpression(node) || !/^(?:&&|\|\|)$/.test(op))
-      return truth(this.expression(node, scope, mode), node, fail);
+      return truth(this.expression(node, scope, mode, { condition: true }), node, fail);
     const [left, right] = [node.left, node.right].map((side) => this.condition(side, scope, mode));
     return { kind: 'binary', op, left: left!, right: right!, loc: location(node) };
   }

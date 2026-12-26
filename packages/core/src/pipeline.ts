@@ -1,5 +1,6 @@
 import { basename, isAbsolute, join, relative, resolve } from 'node:path';
 import ts from 'typescript';
+import { hasContractTag } from './contract-expression.js';
 import { declarationIndex, collectAssumptions, numericAssumptions, type Assumptions } from './assumptions.js';
 import type { ProofTape } from './certificates.js';
 import type { ProofPass } from './incremental.js';
@@ -25,7 +26,7 @@ import { methodReplay } from './method-replay.js';
 import { regressionCase, replayPath } from './regression.js';
 import type { ProofGoal } from './answer.js';
 import { mayThrow, solve } from './engine.js';
-import { contractClass, hasContractTag } from './methods.js';
+import { contractClass } from './methods.js';
 import { foreignInstance } from './class-types.js';
 import { classesAsJavaScript } from './ts-classes.js';
 import { leaveCallers } from './isolated.js';
@@ -169,6 +170,8 @@ const errorText = ({ file, start, length }: ts.Diagnostic) => file?.text.slice(s
 function typeError(error: ts.Diagnostic, imported?: ReadonlySet<string>): Diagnostic {
   const found = diagnostic(error);
   const name = errorText(error);
+  if (error.code === 2367 && /[^!=][!=]=[^=]/.test(name))
+    found.message += ' If the types differ, convert one value first and use === or !==';
   if (undefinedName(error) && imported?.has(name))
     found.message = `${name} is imported, and isolated functions cannot use imports. Try checking this file without --isolated`;
   return found;
@@ -670,8 +673,7 @@ function classInputs(
     }
     if ('unsupported' in rewritten) {
       const { line, character } = source.getLineAndCharacterOfPosition(rewritten.unsupported.getStart());
-      const message = 'Optional members and parameter properties are unsupported in checked classes';
-      diagnostics.push({ file, line: line + 1, column: character + 1, message });
+      diagnostics.push({ file, line: line + 1, column: character + 1, message: rewritten.message });
       continue;
     }
     generated.set(file + '.js', { ...rewritten, source });
@@ -795,7 +797,9 @@ function emitOutputs(
       else guard(source, output, parsed, true);
       outputs.push(output);
     }
-  for (const path of files) {
+  // The loop also reaches the modules that it adds for their types.
+  const requested = new Set(files);
+  for (const path of requested) {
     const parsed = native.get(path);
     if (!parsed) continue;
     const source = program.getSourceFile(path)!;
@@ -803,14 +807,12 @@ function emitOutputs(
     const policy = (fn: ts.FunctionDeclaration) => signatures.get(names.get(fn)!)!.policy;
     let output: Output;
     try {
-      output = {
-        source: path.slice(0, -3),
-        name: basename(path, '.rts.ts'),
-        ...emit(source, checker, { parsed, policy }),
-      };
+      const { imported, ...text } = emit(source, checker, { parsed, policy });
+      output = { source: path.slice(0, -3), name: basename(path, '.rts.ts'), ...text };
+      for (const file of imported) requested.add(file + '.ts');
     } catch (e) {
       if (!(e instanceof Inexpressible)) throw e;
-      diagnostics.push(parsed.original({ ...e.loc, message: e.message }));
+      diagnostics.push(native.get(resolve(e.loc.file))!.original({ ...e.loc, message: e.message }));
       continue;
     }
     if (checkedExports) guard(source, output, parsed, false);

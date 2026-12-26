@@ -8,7 +8,16 @@ import { external } from './lower-objects.js';
 import { convert, type Lowering, type Mode } from './lowering.js';
 import { integer } from './lower-strings.js';
 import { namedConstant } from './module-scope.js';
-import { binary as scalarBinary, common, numeric, opaque, parameterName, untested, type Typed } from './scalar.js';
+import {
+  binary as scalarBinary,
+  common,
+  numeric,
+  opaque,
+  parameterName,
+  truth,
+  untested,
+  type Typed,
+} from './scalar.js';
 import { fail, location } from './unsupported.js';
 
 // `Number.EPSILON` and other constants. Returns undefined for one without a meaning in this mode.
@@ -45,17 +54,21 @@ export function numberConstant(lowering: Lowering, node: ts.PropertyAccessExpres
   }
 }
 
-/** `Number(x)` of a bigint and `BigInt(x)` of a number. Returns undefined for a call of anything but these built-ins. */
+/** `Number(x)`, `BigInt(x)` and `Boolean(x)`. Returns undefined for a call of anything but these built-ins. */
 export function conversion(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode): Typed | undefined {
   if (!ts.isCallExpression(node) || !ts.isIdentifier(node.expression)) return;
   const method = node.expression.text;
-  if (method !== 'Number' && method !== 'BigInt') return;
+  if (method !== 'Number' && method !== 'BigInt' && method !== 'Boolean') return;
   if (!builtIn(lowering.checker.getSymbolAtLocation(node.expression)?.valueDeclaration)) return;
   const [arg] = node.arguments;
   if (node.questionDotToken || node.arguments.length !== 1 || ts.isSpreadElement(arg!))
     return fail(node, `Expected ${method}(x) with one argument`);
-  const { sort, expr } = lowering.expression(arg!, scope, mode);
+  const value = lowering.expression(arg!, scope, mode);
+  const { sort, expr } = value;
+  if (method === 'Boolean') return { sort: 'boolean', expr: truth(value, arg!, fail) };
   if (sort === 'unknown') fail(node, untested(`${method}(x)`));
+  // A value of the type stays as it is, also NaN and -0.
+  if (method === 'Number' ? numeric(sort) : sort === 'bigint') return value;
   if (method === 'Number' ? sort !== 'bigint' : !numeric(sort)) {
     const { base } = sortParts(sort);
     const way = isNullable(sort)
@@ -64,9 +77,7 @@ export function conversion(lowering: Lowering, node: ts.Expression, scope: Scope
         ? `Write x ? ${method === 'Number' ? '1 : 0' : '1n : 0n'}`
         : base === 'string'
           ? 'Convert the string in the code that calls the function, and pass the result'
-          : numeric(sort) || sort === 'bigint'
-            ? 'The value has this type already'
-            : `It needs a ${method === 'Number' ? 'bigint' : 'number'}`;
+          : `It needs a ${method === 'Number' ? 'bigint' : 'number'}`;
     fail(node, `${method}(${numeric(sort) ? 'number' : parameterName(sort)}) is unsupported. ${way}`);
   }
   const call: Expr = { kind: 'math', loc: location(node), method, args: [expr] };

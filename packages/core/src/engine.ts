@@ -80,6 +80,7 @@ import {
   isGeneric,
   isMixed,
   isNullable,
+  nullable,
   sortParts,
   sourceNames,
   statements,
@@ -1904,6 +1905,10 @@ class Execution {
               if (comparison) return bool(comparison);
             }
           }
+          // x % 1 === 0 is a test of x, which needs no subtraction.
+          const [rest, other] = a.zeroCondition ? [a, b] : [b, a];
+          if (rest.zeroCondition && (e.op === '===' || e.op === '!==') && fp.constant(other.z) === 0)
+            return bool(e.op === '===' ? rest.zeroCondition : rest.zeroCondition.not());
           const own = equalsSource(e.op, a, b);
           if (own) return bool(own);
           // Structural equality lets the solver propagate literal inputs.
@@ -2270,14 +2275,27 @@ class Execution {
             throw new Unsupported(loc, `String method ${e.method} is unsupported in a quantifier or an array callback`);
           lemma(fact);
         };
+        // The part of a split is undefined in these cases. The frontend obliges it to be there where that matters.
+        const missing: Bool[] = [];
         const result = stringOperation(
           this.ctx,
           e.method,
           args,
-          (message, violation) => this.queries.push({ loc, message, formula: path.and(violation) }),
+          (message, violation) => {
+            if (e.method === 'split') missing.push(violation);
+            else this.queries.push({ loc, message, formula: path.and(violation) });
+          },
           define,
           lemma,
         );
+        if (missing.length)
+          return {
+            sort: 'nullable',
+            type: nullable('string', { null: false, undefined: true }) as Nullable,
+            null: this.ctx.Bool.val(false),
+            undefined: this.ctx.Or(...missing),
+            value: result,
+          };
         if (e.method === 'toLowerCase' || e.method === 'toUpperCase') {
           this.cased.set(result.z.id(), {
             source: args[0]!.z as Seq,
@@ -2604,6 +2622,17 @@ class Execution {
         path = this.attempt(stmt, env, path, exits);
         continue;
       }
+      if (stmt.kind === 'switch') {
+        const left: Leave[] = [];
+        this.jumps.push({ break: left, continue: this.jumps.at(-1)?.continue ?? [] });
+        try {
+          path = this.block(stmt.body, env, path, exits);
+        } finally {
+          this.jumps.pop();
+        }
+        path = this.meet(env, [{ path, env, loc: stmt.loc }, ...left]);
+        continue;
+      }
       path = this.begin(stmt, env, path);
       if (stmt.kind === 'if') {
         const value = this.expr(stmt.test, env, path);
@@ -2868,11 +2897,13 @@ class Execution {
     // Nothing is proved about an expanded function on its own, so each call must run its body.
     if (fn.expanded && previous)
       throw new Unsupported(loc, 'Recursion through ' + declaredName(fn.name) + ' is unsupported');
+    // A result type alone, such as `-1 | 0 | 1`, says too little about the result, so callers use the body too.
+    const refined = fn.ensures.length > 0 && fn.ensures.every((post) => post.refinement);
     // Measured functions keep their induction boundary.
     const inline =
       call &&
       !fn.expanded &&
-      (fn.inline || (this.options.inlineCalls && this.callDepth === 1)) &&
+      (fn.inline || refined || (this.options.inlineCalls && this.callDepth === 1)) &&
       !fn.decreases &&
       !fn.lemma &&
       !fn.trusted;
@@ -3142,12 +3173,20 @@ class Execution {
         fields.map(([field, value]) => [field, this.expr(value, new Map(), path)]),
       );
     this.invariants = fn.invariants ?? [];
+    // Z3 can take millions of steps to find a value that is equal to its own binary32 rounding. There always is
+    // one, so nothing says so about a float32 input that the function does not read. Look for reads here and not in
+    // the terms: any more work in this context changes how Z3 searches, and can end a proof at its limit.
+    const read = new Set<string>();
+    dependencies(fn, (e) => {
+      if (e.kind === 'var') read.add(e.name);
+      if (e.kind === 'external') for (const field of e.spec.fields) read.add(e.receiver + '.' + field);
+    });
     const lengths = new Map<string, Arith>();
     const args = fn.params.map(({ name, sort, range, class: type }, i): AnyTerm | Coll => {
       const symbol = 'p' + i;
       if (isMixed(sort)) {
         const { term, domain } = this.arbitrary(sort, symbol);
-        narrow(domain);
+        if (read.has(name) || sortParts(sort).base !== 'float32') narrow(domain);
         return term;
       }
       if (sort === 'object' && this.heap) return fn.constructs && !i ? this.heap.make() : this.heap.object(name, type);
@@ -3158,7 +3197,7 @@ class Execution {
       }
       if (sort === 'float64' || sort === 'float32') {
         const z = this.ctx.Float.const(symbol, this.ctx.Float.sort64());
-        if (sort === 'float32') narrow(z.eq(fp.fround(z)));
+        if (sort === 'float32' && read.has(name)) narrow(z.eq(fp.fround(z)));
         return { ...fp.floating(z), binary32: sort === 'float32' };
       }
       if (sort === 'boolean') return bool(this.ctx.Bool.const(symbol));
@@ -3244,7 +3283,7 @@ const calledIn = (body: Stmt[]) => dependencies({ requires: [], ensures: [], bod
 function escaping(body: Stmt[]): Stmt[] {
   return body.flatMap((s): Stmt[] => {
     if (s.kind === 'try') return escaping([...(s.catch ?? s.body), ...(s.finally ?? [])]);
-    if (s.kind === 'while') return [{ ...s, body: escaping(s.body) }];
+    if (s.kind === 'while' || s.kind === 'switch') return [{ ...s, body: escaping(s.body) }];
     return s.kind === 'if' ? [{ ...s, yes: escaping(s.yes), else: escaping(s.else) }] : [s];
   });
 }

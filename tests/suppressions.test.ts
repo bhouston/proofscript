@@ -193,6 +193,83 @@ test('a derived class with a hidden error can break its base class', async () =>
   const { verified, problems } = await check({ 'a.ts': cls('A') + derived + cls('B') });
   expect(verified).toEqual(['B.get']);
   expect(problems).toContain('a.ts:9 A');
+  for (const [names, base] of [
+    ['{ A }', 'A'],
+    ['* as m', 'm.A'],
+  ] as const) {
+    const other = `import ${names} from './a.js';\n` + derived.replace('extends A', 'extends ' + base);
+    expect((await check({ 'a.ts': cls('A'), 'b.ts': other })).problems, base).toContain('b.ts:3 A');
+  }
+});
+
+test.each([
+  ['another class', 'class C extends A {}\n', 'C'],
+  ['two classes', 'class B extends A {}\nclass C extends B {}\n', 'C'],
+  ['a constant', 'const C = A;\n', 'C'],
+  ['parentheses', '', '(A)'],
+  ['a cast', '', '(A as any)'],
+  ['a choice', '', '(1 > 0 ? A : A)'],
+  ['a class expression', '', '(class extends A {})'],
+  ['a generic class', 'class C<T> extends A { t?: T }\n', 'C<string>'],
+])('a hidden error in a derived class reaches a base class behind %s', async (_, between, base) => {
+  const derived = `export class D extends ${base} {\n  // @ts-ignore\n  x: string = 'a';\n}\n`;
+  const { verified, problems } = await check({ 'a.ts': cls('A') + between + derived });
+  expect(verified).toEqual([]);
+  expect(problems).toContainEqual(expect.stringMatching(/^a\.ts:\d+ A$/));
+  // An unrelated class is not affected.
+  const other = await check({ 'a.ts': cls('A') + 'class O { x = 1; }\n' + derived.replace(base, 'O') });
+  expect(other.verified).toEqual(['A.get']);
+});
+
+const guards = `function assertNumber(x: unknown): asserts x is number {\n// @ts-ignore\nx = 'a' * 0;\n}
+function isNumber(x: unknown): x is number {\n// @ts-ignore\nreturn 'a' * 0;\n}\n`;
+const k = 'const k: number | string = JSON.parse("5");\n';
+const o = 'const o: { k: number | string } = JSON.parse("{}");\n';
+const pair = 'const o: [number | string, 1] = JSON.parse("[]");\n';
+
+test.each([
+  ['an assertion', k + 'assertNumber(k);\nconst j = k;'],
+  ['a test', k + 'if (!isNumber(k)) throw 0;\nconst j = k;'],
+  ['a constant with the result of a test', k + 'const ok = isNumber(k);\nif (!ok) throw 0;\nconst j = k;'],
+  ['a function that runs at once', k + 'const z: number = (() => { assertNumber(k); return 1; })();\nconst j = k;'],
+  ['a static block', k + 'class Z { static { assertNumber(k); } }\nconst j = k;'],
+  ['any', 'const k: any = "5";\nassertNumber(k);\nconst j = k;'],
+  ['a property', o + 'assertNumber(o.k);\nconst j = o.k;'],
+  ['a quoted name', o + 'assertNumber(o.k);\nconst j = o["k"];'],
+  ['a name in a constant', o + 'const u = "k";\nassertNumber(o[u]);\nconst j = o[u];'],
+  ['a pattern', o + 'assertNumber(o.k);\nconst { k: j } = o;'],
+  ['an element', pair + 'assertNumber(o[0]);\nconst j = o[0];'],
+  ['an array pattern', pair + 'assertNumber(o[0]);\nconst [j] = o;'],
+  ['a call', k + 'assertNumber(k);\nconst id = <T>(x: T): T => x;\nconst j = id(k);'],
+  ['a type', k + 'assertNumber(k);\ntype T = typeof k;\ndeclare const j: T;'],
+  ['a shorthand property', k + 'assertNumber(k);\nconst w = { k };', 'typeof w.k'],
+])('a hidden error can narrow the type of a variable: %s', async (_, code, type = 'typeof j') => {
+  // `n` can be the text '5' at run time, and then the result is '51'.
+  const f = `/** @requires n >= 1 && n <= 9\n * @ensures result <= 10 */\nexport function f(n: ${type}): number { return n + 1; }\n`;
+  const { verified, problems } = await check({ 'a.ts': `${guards}${code}\n${f}` });
+  expect(verified).not.toContain('f');
+  expect(problems).toContainEqual(expect.stringMatching(/^a\.ts:\d+ f$/));
+});
+
+test('a narrowed variable is trusted if no code that runs in its file has a hidden error', async () => {
+  const bad = "function bad(): number {\n// @ts-ignore\nreturn 'x';\n}\n";
+  const f =
+    'export const j = k;\n/** @ensures Object.is(result, n) */\nexport function f(n: typeof j): number { return n; }\n';
+  expect((await check({ 'a.ts': `${bad}const k: number | string = 5;\n${f}` })).verified).toEqual(['f']);
+});
+
+test.each([
+  ['the initializer of a constant', 'const k: number | string = 5;\nconst j = k;', 'typeof j'],
+  [
+    'one of several members',
+    'const o: Record<"a" | "b", number> = { a: 1, b: 2 };\nconst g = (u: "a" | "b") => o[u];',
+    'ReturnType<typeof g>',
+  ],
+  ['a type of a namespace', 'namespace N { export type T = number; export const v = 1; }', 'N.T'],
+])('a hidden error in another statement does not matter for %s', async (_, code, type) => {
+  const bad = "// @ts-ignore\nconst bad: number = 'x';\n";
+  const f = `/** @ensures Object.is(result, n) */\nexport function f(n: ${type}): number { return n; }\n`;
+  expect((await check({ 'a.ts': `${bad}${code}\n${f}` })).verified).toContain('f');
 });
 
 test('a hidden error can make the type of a parameter wrong', async () => {
@@ -203,6 +280,110 @@ test('a hidden error can make the type of a parameter wrong', async () => {
   const text = cls('A').replace(/}\n$/, user) + put;
   expect((await check({ 'a.ts': text })).verified).toEqual(['A.get', 'A.use']);
   expect((await check({ 'a.ts': text + evil })).verified).not.toContain('A.use');
+});
+
+// `f` reads one field of an object whose type leads to the code under test.
+const reads = (code: string, type = 'V') =>
+  `${code}\ninterface S { readonly gap: number; readonly q: ${type} }\n/** @ensures Object.is(result, s.gap) */\nexport function f(s: S): number { return s.gap; }\n`;
+const error = '{\n// @ts-ignore\nreturn "x" * 1;\n}';
+
+test.each([
+  ['a method', `class V { m(): number ${error}\n}`],
+  ['a getter', `class V { get m(): number ${error}\n}`],
+  ['a setter', 'class V { set m(a: number) {\n// @ts-ignore\nthis.z = a;\n}\n}'],
+  ['a constructor', 'class V { q: number;\nconstructor() {\nthis.q = 1;\n// @ts-ignore\nthis.q = "x";\n}\n}'],
+  ['a field with a declared type', 'class V { q: number[] = [\n// @ts-ignore\n"x",\n];\n}'],
+  ['an arrow function in a field', `class V { q = (a: number): number => ${error};\n}`],
+  ['a function that a method calls', `function g(): number ${error}\nclass V { m(): number { return g(); } }`],
+  ['a function in typeof', `function g(): number ${error}`, 'ReturnType<typeof g>'],
+  ['a constant in typeof', `const g: () => number = (): number => ${error};`, 'ReturnType<typeof g>'],
+])('a hidden error in the code of %s does not make its declared type wrong', async (_, code, type?: string) => {
+  expect((await check({ 'a.ts': reads(code, type) })).verified).toContain('f');
+});
+
+test.each([
+  ['the result of a method', `class V { m() ${error}\n}`],
+  ['the result of a getter', `class V { get m() ${error}\n}`],
+  ['the result of an arrow function in a field', `class V { q = () => ${error};\n}`],
+  ['the value of a field', 'class V { q = [\n// @ts-ignore\n"x" * 1,\n];\n}'],
+  ['a field that the constructor sets', 'class V { q;\nconstructor() {\n// @ts-ignore\nthis.q = "x" * 1;\n}\n}'],
+  ['a static block', 'class V { static q;\nstatic {\n// @ts-ignore\nthis.q = "x" * 1;\n}\n}'],
+  ['a base class', '// @ts-ignore\nclass V extends Missing {\nx = 1;\n}'],
+  ['a subclass', `class B { m() ${error}\n}\nclass V extends B {}`],
+  ['the type of a field', 'class V {\n// @ts-ignore\nx: Missing = 1;\n}'],
+  ['a constraint', 'class V<\n// @ts-ignore\nT extends Missing> { x = 1; }', 'V<number>'],
+  ['a type argument', 'interface B<T> { x: T }\nclass V implements\n// @ts-ignore\nB<Missing> { x = 1; }'],
+  ['a parameter', 'class V { m(\n// @ts-ignore\na: Missing): void {} }'],
+  ['code on the line of a declaration', 'class V {\n// @ts-ignore\nm(): number { return "x"; }\n}'],
+  ['the result of a function', `function g() ${error}`, 'ReturnType<typeof g>'],
+  ['a constant', 'const k = [\n// @ts-ignore\n"x" * 1,\n];', 'typeof k'],
+  ['a type parameter', `function g() ${error}\nconst id = <T>(x: T): T => x;\nconst k = id(g());`, 'typeof k'],
+  ['the member of a union', 'const k: number | string = (\n// @ts-ignore\n1 as Missing\n);', 'typeof k'],
+  ['a pattern', 'const { k }: { k: number | string } = {\n// @ts-ignore\nk: 1 as Missing,\n};', 'typeof k'],
+  ['a class expression', `const C = class { m() ${error}\n};`, 'InstanceType<typeof C>'],
+  ['a computed name', `function g() ${error}\nconst K = g();`, '{ [K]: number }'],
+  ['an enum', 'enum V {\n// @ts-ignore\nA = "x" * 1,\n}'],
+])('a hidden error can make an inferred or declared type wrong: %s', async (_, code, type?: string) => {
+  const { verified, problems } = await check({ 'a.ts': reads(code, type) });
+  expect(verified).not.toContain('f');
+  expect(problems).toContainEqual(expect.stringMatching(/^a\.ts:\d+ f$/));
+});
+
+test('TypeScript infers the type of a JavaScript class from the constructor', async () => {
+  const js = 'export class V {\nconstructor() {\n// @ts-ignore\nthis.q = "x" * 1;\n}\n}\n';
+  const files = { 'v.js': js, 'a.ts': reads("import type { V } from './v.js';") };
+  expect((await check(files)).problems).toContain('v.js:3 f');
+});
+
+test('a value from a class with a hidden error is not trusted, only its type', async () => {
+  const code = `class V { x: number = 1;\nget m(): number ${error}\nstatic s(): number ${error}\n}\n`;
+  const rejected = [
+    '(v: V): number { return v.m; }',
+    '({ m }: V): number { return m; }',
+    '(v: V): number { const { m } = v; return m; }',
+    '(v: V): number { const { m: n } = v; return n; }',
+    "(v: V): number { return v['m']; }",
+    "(v: Pick<V, 'm'>): number { return v.m; }",
+    '(): number { return V.s(); }',
+    '(): number { return new V().x; }',
+  ];
+  for (const f of rejected)
+    expect((await check({ 'a.ts': code + 'export function f' + f })).problems, f).toContain('a.ts:3 f');
+  // Only the contract reads the getter.
+  const contract =
+    '/** @requires v.m > 0\n * @ensures result === 1 */\nexport function f(v: V): number { return 1; }\n';
+  expect((await check({ 'a.ts': code + contract })).problems).toContain('a.ts:3 f');
+});
+
+test('a class with contracts is rejected if any type that it names leads to a hidden error', async () => {
+  // At run time `v` is the text '11', so no contract about a number holds.
+  const b =
+    'export class B {\n  x: number = 1;\n  get v(): number {\n    // @ts-ignore\n    return this.x + "1";\n  }\n}\n';
+  const a = (type: string, path: string) =>
+    `export class A {\n  n: number = 0;\n  /** @requires ${path} === 1\n   * @ensures result === ${path} */\n  r(b: ${type}): number { return 1; }\n}\n`;
+  for (const [between, type, path] of [
+    ['', 'B', 'b.v'],
+    ['type C = B;\n', 'C', 'b.v'],
+    ['interface C { b: B }\n', 'C', 'b.b.v'],
+    ['class C {\n  b: B = new B();\n}\n', 'C', 'b.b.v'],
+    ['class C {\n  b: B;\n  constructor(b: B) { this.b = b; }\n}\n', 'C', 'b.b.v'],
+  ] as const) {
+    const { verified, problems } = await check({ 'a.ts': b + between + a(type, path) });
+    expect(verified, between).toEqual([]);
+    expect(problems, between).toContain('a.ts:4 A');
+  }
+});
+
+test('a hidden error in a derived class does not affect the types of the package of its base class', async () => {
+  const files = {
+    'node_modules/lib/package.json': '{ "name": "lib", "version": "1.0.0", "types": "index.d.ts" }',
+    'node_modules/lib/index.d.ts':
+      'declare namespace N { class C { x: number } interface I { readonly gap: number } }\nexport = N;\n',
+    'b.ts': "import { C } from 'lib';\nexport class D extends C {\n// @ts-ignore\nx: string = 'a';\n}\n",
+    'a.ts':
+      "import type { I } from 'lib';\n/** @ensures Object.is(result, i.gap) */\nexport function f(i: I): number { return i.gap; }\n",
+  };
+  expect((await check(files, {}, ['a.ts', 'b.ts'])).verified).toEqual(['f']);
 });
 
 test.each([

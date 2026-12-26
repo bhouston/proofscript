@@ -277,6 +277,8 @@ export function toText(value: Typed, node: ts.Node, fail: (node: ts.Node, messag
   return { loc, kind: 'string', method: 'String', args: [operand] };
 }
 
+const kindOf = (base: Sort) => (numeric(base) ? 'number' : base);
+
 /** Type and lower `a op b`; shared by binary expressions and desugared compound assignments. */
 export function binary(
   node: ts.Node,
@@ -294,6 +296,13 @@ export function binary(
   const loose = /^[!]?==?$/.test(operator) && operator.length === 2 && [a, b].some(({ sort }) => !sortParts(sort).base);
   if ([a, b].some(({ sort }) => sort === 'unknown') && !loose && operator !== '===' && operator !== '!==')
     fail(node, untested(operator));
+  const [one, two] = [a, b].map(({ sort }) => sortParts(sort).base);
+  if ((operator === '==' || operator === '!=') && one && two && one !== two && !(numeric(one) && numeric(two)))
+    if (![one, two].some((base) => isGeneric(base) || base === 'unknown'))
+      fail(
+        node,
+        `${operator} between ${kindOf(one)} and ${kindOf(two)} is unsupported, because it converts a value. Convert it yourself, and use ${operator}=`,
+      );
   if ((operator === '&&' || operator === '||') && (a.sort !== 'boolean' || b.sort !== 'boolean')) {
     const { base, ...nil } = sortParts(a.sort);
     if (a.sort === 'object' || b.sort === 'object') fail(node, references);
@@ -355,8 +364,11 @@ export function binary(
   if (op !== '===' && op !== '!==' && (op === '&&' || op === '||') !== (sort === 'boolean')) {
     fail(node, `Invalid operands for ${op}`);
   }
-  if (op === '%' && numeric(sort) && sort !== 'number')
-    fail(node, `Unsupported ${a.sort === 'float64' || b.sort === 'float64' ? 'float64' : 'float32'} remainder`);
+  const byOne = a.sort !== 'number' && b.expr.kind === 'literal' && b.expr.value === 1;
+  if (op === '%' && numeric(sort) && sort !== 'number' && !byOne) {
+    const type = a.sort === 'float64' || b.sort === 'float64' ? 'float64' : 'float32';
+    fail(node, `Unsupported ${type} remainder. Only the literal 1 can divide a floating-point number, as in x % 1`);
+  }
   if (op === '/' && sort === 'number' && !mixed) fail(node, 'Unsupported division or remainder on numbers. Use bigint');
   if (sort === 'float32' || (op === '/' && sort === 'number')) sort = 'float64';
   const left = convert(a, sort, leftNode, fail),

@@ -78,11 +78,11 @@ test.each([
   [`global.String = () => 'x';`, 'Shadowed intrinsics'],
   [`global['String'] = () => 'x';`, 'Shadowed intrinsics'],
   [`Object.defineProperty(global, 'String', { value: () => 'x' });`, 'Shadowed intrinsics'],
-  [`(0, eval)('Array.prototype.slice = () => []');`, 'eval may replace'],
-  [`const e = eval; e('Array.prototype.slice = () => []');`, 'eval may replace'],
-  [`Function('Array.prototype.slice = () => []')();`, 'Function may replace'],
-  [`new Function('Array.prototype.slice = () => []')();`, 'Function may replace'],
-  [`const F = Function; F('Array.prototype.slice = () => []')();`, 'Function may replace'],
+  [`(0, eval)('Array.prototype.slice = () => []');`, 'eval is unsupported'],
+  [`const e = eval; e('Array.prototype.slice = () => []');`, 'eval is unsupported'],
+  [`Function('Array.prototype.slice = () => []')();`, 'Function is unsupported'],
+  [`new Function('Array.prototype.slice = () => []')();`, 'Function is unsupported'],
+  [`const F = Function; F('Array.prototype.slice = () => []')();`, 'Function is unsupported'],
 ])('rejects a file with %s', async (patch, message) => {
   const { verified, messages } = await check(patch, 'return xs.slice();');
   expect(verified).toEqual([]);

@@ -110,6 +110,38 @@ If the project needs a built-in type of a later version, TypeScript reports the 
 
 A `@ts-ignore` or `@ts-expect-error` comment hides a type error, so a type near it can be wrong. RattleScript rejects a function that contains such a comment or a line that it affects. It also rejects a function that uses such code, directly or through other functions, types, constants, classes and imports. The error points at the comment. The other functions of the file are checked.
 
+A function that only names a type can still be checked if the error is in the code behind the type:
+
+```ts
+export class View {
+  size: number = 1;
+  update(size: string): void {
+    // @ts-expect-error the text is not checked
+    this.size = size;
+  }
+}
+
+interface State {
+  readonly gap: number;
+  readonly view: View;
+}
+
+/** @ensures Object.is(result, state.gap) */
+export function selectGap(state: State): number {
+  return state.gap;
+}
+```
+
+RattleScript reports the class, and verifies `selectGap`, because the body of `update` cannot change the type `View`. As for every parameter, callers must pass an object of the declared type. The function is rejected if it calls a method of `View`, reads a member of it or creates one. So is a function with a type that names a member, such as `View['size']` or `ReturnType<View['update']>`.
+
+The function is also rejected if the comment affects a line outside such a body, or code from which TypeScript infers a type. To avoid that, declare the result of each method and function, and the type of each field and constant. This is not enough in these places:
+
+- In a JavaScript file, TypeScript can find the type of a class in any body.
+- For a constant with a declared union, `typeof` can give the one member that its value has. `boolean`, an enum and `T | undefined` are unions too.
+- A call such as `assertNumber(limit)` or a test such as `if (!isNumber(limit)) throw error` can give `limit` a narrower type in the code after it. That code then depends on every statement of its file that runs when the module loads.
+
+A class is rejected if a class that derives from it, directly or through others, contains a hidden error. A class with contracts is rejected if any type that it names leads to one.
+
 The comment stops more than that in these places:
 
 - On a constant with an operator or a call, on a re-export or on a relative import, it stops every file that is [checked together](#which-files-are-checked) with this one.

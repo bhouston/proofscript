@@ -57,6 +57,23 @@ function tested(lowering: Lowering, op: string, value: ts.Expression, scope: Sco
   return convert(given, 'unknown', value);
 }
 
+/** The value of `switch (typeof x)`, or of a local that keeps a typeof, and the test of a case. */
+export function typeofSwitch(lowering: Lowering, node: ts.Expression, scope: Scope) {
+  const at = inner(node);
+  const stored = storedTypeof(at, lowering.checker);
+  if (!ts.isTypeOfExpression(at) && !(stored && scope.has(stored.name))) return;
+  return {
+    expr: ts.isTypeOfExpression(at)
+      ? tested(lowering, 'typeof', at.expression, scope, executable)
+      : ({ kind: 'var', name: stored!.name, loc: location(at) } as Expr),
+    is(operand: Expr, label: ts.Expression): Expr {
+      const answer = inner(label);
+      if (!ts.isStringLiteral(answer) || answer.text === 'null' || !tags.includes(answer.text)) fail(label, typeofHint);
+      return { kind: 'test', test: 'typeof', of: answer.text, operand, loc: location(label) };
+    },
+  };
+}
+
 /** `typeof x === 'number'`, `x instanceof Date`, `Array.isArray(x)`, `x as number` and a cast in a comment. */
 export function typeTest(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode): Typed | undefined {
   const { checker } = lowering;

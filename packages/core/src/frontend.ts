@@ -16,8 +16,8 @@ import {
 import { genericStep } from './callback-context.js';
 // oxlint-disable-next-line import/no-cycle -- the verifier stages call each other; breaking the cycle needs a redesign
 import { commonJs, commonJsUnsupported, standardCalls } from './isolated.js';
-import { contractClass, hasContractTag, inert } from './methods.js';
-import { moduleWrites, usesEval } from './module-writes.js';
+import { contractClass, inert } from './methods.js';
+import { moduleWrites, replacesDeclarations } from './module-writes.js';
 import {
   assignments,
   builtinUse,
@@ -61,7 +61,8 @@ import {
   presence,
   whole,
 } from './lower-objects.js';
-import { text } from './lower-strings.js';
+import { splitPart, text } from './lower-strings.js';
+import { namesOf } from './scopes.js';
 import { collectionRead, collectionUpdate } from './lower-collections.js';
 import { bindRecord, changedRecord, checkDefaults, missingBinding, ofRecord, recordValue } from './lower-records.js';
 import { arrayValue, iterate, push, recordCall, reduce, search } from './lower-arrays.js';
@@ -70,8 +71,10 @@ import { forLoop, forOf, measure, whileLoop } from './lower-loops.js';
 import { functionCall, rangedParameters } from './lower-calls.js';
 import { tableRead, wholeTable } from './lower-tables.js';
 import { conversion, mathCall, numberConstant } from './lower-math.js';
+import { switchStatement } from './lower-switch.js';
 import { known, typeTest } from './lower-unknown.js';
-import { fail, findJsx, jsxUnsupported, location, Unsupported } from './unsupported.js';
+import { refuseFeatures } from './refused-features.js';
+import { fail, findJsx, jsxUnsupported, location, replacesNames, Unsupported } from './unsupported.js';
 import { tableOf } from './constant-tables.js';
 import {
   arrowBinding,
@@ -127,9 +130,10 @@ import { libraryTypes, platformFile, type Libraries } from './library.js';
 // oxlint-disable-next-line import/no-cycle -- the verifier stages call each other; breaking the cycle needs a redesign
 import { importProblem, type LibraryImport, type LibraryImports, type LibraryUse } from './library-imports.js';
 import { literalDeclaration, topLevel, type Untrusted } from './untrusted.js';
-import { checkVars } from './var-scope.js';
+import { checkVars, isModule } from './var-scope.js';
 import { basename } from 'node:path';
 import ts from 'typescript';
+import { hasContractTag } from './contract-expression.js';
 
 /** Whether code has a clause of a contract. */
 export const contracted = (node: ts.Node, checker: ts.TypeChecker): boolean =>
@@ -230,6 +234,9 @@ function narrowed(lowering: Lowering, node: ts.Expression, value: Typed, message
   return base ? narrowTo(value, nullable(base, admits), message) : value;
 }
 
+/** A read that gives undefined if there is nothing to read, although its type may not say so. */
+const maybeMissing = (...read: Parameters<typeof tableRead>) => tableRead(...read) ?? splitPart(...read);
+
 /**
  * Whether the code around an expression has a meaning for undefined. TypeScript leaves it out of the type of `T[key]`,
  * and so of a local with this value, but code can still test for it.
@@ -239,11 +246,21 @@ function takesUndefined(lowering: Lowering, node: ts.Expression): boolean {
   if (ts.isParenthesizedExpression(parent)) return takesUndefined(lowering, parent);
   if (ts.isBinaryExpression(parent)) {
     const op = parent.operatorToken.getText();
-    return /^([!=]==?|\?\?|&&|\|\|)$/.test(op) && (parent.left === node || /^[!=]/.test(op));
+    if (!/^([!=]==?|\?\?|&&|\|\|)$/.test(op)) return false;
+    return parent.left === node || /^[!=]/.test(op) || takesUndefined(lowering, parent);
   }
   if (ts.isReturnStatement(parent) || parent === lowering.declaration) return sortParts(lowering.fn.sort).undefined;
+  if (ts.isVariableDeclaration(parent)) {
+    if (parent.type || ts.getJSDocType(parent) || !ts.isIdentifier(parent.name)) return false;
+    // Without a test, the place to report is the one that reads the value.
+    const symbol = lowering.checker.getSymbolAtLocation(parent.name);
+    const uses = namesOf(node.getSourceFile()).get(parent.name.text) ?? [];
+    return uses.some(
+      (use) =>
+        use.pos > parent.end && lowering.checker.getSymbolAtLocation(use) === symbol && takesUndefined(lowering, use),
+    );
+  }
   return (
-    (ts.isVariableDeclaration(parent) && !parent.type && !ts.getJSDocType(parent)) ||
     (ts.isPrefixUnaryExpression(parent) && parent.operator === ts.SyntaxKind.ExclamationToken) ||
     (ts.isConditionalExpression(parent) && parent.condition === node) ||
     ((ts.isIfStatement(parent) || ts.isWhileStatement(parent)) && parent.expression === node)
@@ -264,6 +281,27 @@ function coalesce(node: ts.BinaryExpression, left: Typed, right: Typed): Typed {
   };
   return { sort, expr };
 }
+
+/**
+ * Whether an expression names an array, a Map or a Set. It is true as a condition and equals neither null nor undefined.
+ * A record is left out, because TypeScript accepts the false value '' for a type such as { length: number }.
+ */
+function neverMissing(lowering: Lowering, node: ts.Expression, scope: Scope): boolean {
+  if (ts.isParenthesizedExpression(node)) return neverMissing(lowering, node.expression, scope);
+  if (!ts.isIdentifier(node)) return false;
+  const { checker, recordParams } = lowering;
+  const nil = nilOf(checker.getTypeAtLocation(node));
+  if (nil.null || nil.undefined) return false;
+  const sort = scope.get(lowering.irName(node));
+  return isArray(sort) || isCollection(sort) || !!recordParams.get(checker.getSymbolAtLocation(node)!)?.array;
+}
+
+/** Whether a name is the global undefined, which has no declaration. */
+const isUndefined = ({ checker }: Lowering, node: ts.Expression, scope: Scope) =>
+  ts.isIdentifier(node) &&
+  node.text === 'undefined' &&
+  !checker.getSymbolAtLocation(node)?.declarations?.length &&
+  !scope.has('#undefined');
 
 function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode, use: Use): Typed {
   const { checker, constants, functions, mixed, float64, ghosts, records, methods } = lowering;
@@ -302,29 +340,22 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
       const other = lowering.expected(inner.right, scope, mode, value.sort);
       return { sort: value.sort, expr: { kind: 'conditional', test, yes: value.expr, else: other, loc } };
     }
-    const entry = tableRead(lowering, call, scope, mode);
+    const entry = maybeMissing(lowering, call, scope, mode);
     if (entry && isNullable(entry.sort))
       return ts.isNonNullExpression(inner)
         ? narrowTo(entry, sortParts(entry.sort).base ?? entry.sort, `${call.getText()} can be undefined`)
         : coalesce(inner, entry, lowering.expression(inner.right, scope, mode));
   }
-  const entry = tableRead(lowering, node, scope, mode);
+  const entry = maybeMissing(lowering, node, scope, mode);
   if (entry) {
     const missing = `${node.getText()} can be undefined`;
-    // A method has no undefined values, so the key must be present there.
+    // A method has no undefined values, so the value must be present there.
     if (!lowering.nullable) return narrowTo(entry, sortParts(entry.sort).base ?? entry.sort, missing);
     return takesUndefined(lowering, node) ? entry : narrowed(lowering, node, entry, missing);
   }
   if (lowering.nullable) {
     if (node.kind === ts.SyntaxKind.NullKeyword) return nothing(null, loc);
-    // The global has no declaration.
-    if (
-      ts.isIdentifier(node) &&
-      node.text === 'undefined' &&
-      !checker.getSymbolAtLocation(node)?.declarations?.length &&
-      !scope.has('#undefined')
-    )
-      return nothing(undefined, loc);
+    if (isUndefined(lowering, node, scope)) return nothing(undefined, loc);
     if (ts.isNonNullExpression(node)) {
       const value = lowering.expression(node.expression, scope, mode);
       if (value.sort === 'unknown') fail(node, untested('!'));
@@ -347,7 +378,23 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
     if (value.sort === 'object') fail(node, 'Nullish coalescing of objects is unsupported');
     return value;
   }
+  const always = (value: boolean): Typed => ({ sort: 'boolean', expr: { kind: 'literal', value, loc } });
+  if (use.condition && neverMissing(lowering, node, scope)) return always(true);
+  if (
+    ts.isBinaryExpression(node) &&
+    node.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken &&
+    neverMissing(lowering, node.left, scope)
+  )
+    return lowering.expression(node.right, scope, mode);
   if (ts.isBinaryExpression(node) && /^[!=]==?$/.test(node.operatorToken.getText())) {
+    const differs = node.operatorToken.getText()[0] === '!';
+    const missing = (side: ts.Expression) =>
+      side.kind === ts.SyntaxKind.NullKeyword || isUndefined(lowering, side, scope);
+    if (
+      (missing(node.right) && neverMissing(lowering, node.left, scope)) ||
+      (missing(node.left) && neverMissing(lowering, node.right, scope))
+    )
+      return always(differs);
     const nil = (side: ts.Expression) => side.kind === ts.SyntaxKind.NullKeyword;
     const present = nil(node.right)
       ? presence(lowering, node.left)
@@ -357,7 +404,7 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
     if (present)
       return {
         sort: 'boolean',
-        expr: node.operatorToken.getText()[0] === '!' ? present : { kind: 'unary', op: '!', operand: present, loc },
+        expr: differs ? present : { kind: 'unary', op: '!', operand: present, loc },
       };
   }
   const tested = lowering.nullable ? typeTest(lowering, node, scope, mode) : undefined;
@@ -634,7 +681,7 @@ function statement(lowering: Lowering, node: ts.Statement, scope: Scope): Stmt[]
   if (ts.isLabeledStatement(node)) fail(node, 'Labeled statements, break and continue are unsupported');
   if (ts.isBreakStatement(node) || ts.isContinueStatement(node)) {
     const jump = ts.isBreakStatement(node) ? 'break' : 'continue';
-    if (!lowering.loops) fail(node, `Unsupported ${jump} outside a loop`);
+    if (!lowering.loops && !(jump === 'break' && lowering.switches)) fail(node, `Unsupported ${jump} outside a loop`);
     return [{ loc, kind: jump }];
   }
   if (ts.isForInStatement(node))
@@ -647,6 +694,7 @@ function statement(lowering: Lowering, node: ts.Statement, scope: Scope): Stmt[]
   }
   if (ts.isThrowStatement(node)) return [thrown(lowering, node, scope)];
   if (ts.isTryStatement(node)) return [attempt(lowering, node, scope)];
+  if (ts.isSwitchStatement(node) && !methods) return switchStatement(lowering, node, scope);
   // A plain block runs once. Its own scope keeps shadowing locals apart.
   if (ts.isBlock(node))
     return [
@@ -961,11 +1009,11 @@ export function lower(
       if (!(e instanceof Unsupported)) throw e;
       for (const type of libraryTypes(e.node, checker)) unmodeled.add(type);
       // The author of the project can act on the import, not on the library.
-      diagnostics.push(
-        external
-          ? { ...location(external.use.node), message: importProblem(external.use, e.message, e.node) }
-          : { ...location(e.node), message: e.message },
-      );
+      const found = external
+        ? { ...location(external.use.node), message: importProblem(external.use, e.message, e.node) }
+        : { ...location(e.node), message: e.message };
+      // Code such as `eval` stops the check of its function and then that of the file.
+      if (!diagnostics.some((d) => JSON.stringify(d) === JSON.stringify(found))) diagnostics.push(found);
       if (owner === undefined) fatal = true;
       else if (owner) unsupported.add(owner);
     }
@@ -1467,6 +1515,7 @@ export function lower(
       // In TypeScript code the type annotations decide, not the JSDoc types.
       const lost = javascriptFile.test(entry.declaration.getSourceFile().fileName) && lostType(entry.declaration);
       if (lost) fail(lost.node, lost.message);
+      refuseFeatures(entry.declaration, checker);
       if (!projected && !entry.fn.trusted) checkClaims(entry.declaration, checker);
       lowerBody(entry, environment);
     }, externals.get(entry.declaration));
@@ -1493,6 +1542,7 @@ export function lower(
   // Classes that the code passes on, and the first built-in object or prototype that it can change under another name.
   const passed = new Map<ts.Node, ts.Node>();
   let hidden: ts.Node | undefined;
+  const script = sources.some((file) => !isModule(file, checker));
   // The names of the functions are only looked at if a file was rejected, so any of them can have such code.
   for (const file of projected ? [] : new Set([...(statementsOnly ? sources : unread), ...loaded]))
     try {
@@ -1507,9 +1557,8 @@ export function lower(
         if (!cls) hidden ??= node;
         else if (!passed.has(cls)) passed.set(cls, node);
       });
-      const found = file.text.includes('eval') && usesEval(file);
-      // It can also replace the functions of the module.
-      if (found) attempt(() => fail(found, 'eval may replace any declaration of the module'));
+      const found = replacesDeclarations(file, script);
+      if (found) attempt(() => fail(found, replacesNames(found)));
       const { properties, foreign } = moduleWrites(file);
       for (const name of properties) replaced.add(name);
       written.set(file, foreign);

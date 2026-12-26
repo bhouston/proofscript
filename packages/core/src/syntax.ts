@@ -335,7 +335,10 @@ export function parse(file: string, input: string): Parsed | Diagnostic {
     const path = ts.isStringLiteral(specifier) ? specifier.text : '';
     // A package has contracts in its declarations. See library-imports.ts.
     if (/^[^./]/.test(path) && path !== '@rattlescript/core') continue;
-    if (!/^\.\.?\/.+\.rts$/.test(path)) return error(0, 'Expected a relative .rts proof import');
+    if (!/^\.\.?\/.+\.rts$/.test(path)) {
+      const at = specifier.getStart(generated);
+      return error(origin(at)?.start ?? at, 'Expected an import from a package or a relative .rts file');
+    }
     imports.push(path);
   }
   // The edit before a rewritten position, and the position in the input.

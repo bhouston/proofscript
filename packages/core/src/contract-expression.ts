@@ -239,3 +239,7 @@ export function contractEdits(text: string, base = 0, declaresImplies = false) {
   if (!declaresImplies) edits.push(...implicationEdits(text, base));
   return edits.toSorted((a, b) => a.start - b.start);
 }
+
+/** Whether a declaration has a contract, also in a comment inside it. */
+export const hasContractTag = (node: ts.Node) =>
+  /@(?:requires|ensures|invariant|snapshot|reads|writes|preserves)\b/.test(node.getFullText());
