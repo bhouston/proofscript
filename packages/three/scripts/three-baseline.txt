@@ -8,7 +8,6 @@ animation/AnimationAction.js#AnimationAction.stopWarping
 animation/AnimationAction.js#AnimationAction.syncWith
 animation/KeyframeTrack.js#KeyframeTrack.getValueSize
 audio/Audio.js#Audio.getDetune
-audio/Audio.js#Audio.getPlaybackRate
 audio/Audio.js#Audio.getVolume
 audio/Audio.js#Audio.onEnded
 audio/Audio.js#Audio.setLoopEnd
@@ -524,6 +523,7 @@ utils.js#arrayNeedsUint32
 rejected: animation/AnimationAction.js#AnimationAction.startAt
 rejected: animation/PropertyMixer.js#PropertyMixer._lerp
 rejected: animation/PropertyMixer.js#PropertyMixer._lerpAdditive
+rejected: audio/Audio.js#Audio.getPlaybackRate
 rejected: nodes/accessors/BufferAttributeNode.js#BufferAttributeNode.setInstanced
 rejected: nodes/accessors/BufferNode.js#BufferNode.clearUpdateRanges
 rejected: nodes/accessors/BuiltinNode.js#BuiltinNode.isCacheable

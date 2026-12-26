@@ -1291,11 +1291,9 @@ export class Methods {
       .filter(({ object }) => this.mayHold(object, cls) === true)
       .map((place) => {
         const value = placeValue(place);
-        const origins = value
-          ? this.origins(value)
-          : place.pattern
-            ? this.evident(place.node as ts.Expression, true)
-            : [];
+        const target = place.pattern ? this.evident(place.node as ts.Expression, true) : [];
+        const origins = value ? this.origins(value) : target;
+        if (value) origins.push(...this.absent(value, origins));
         return { value, origins, text: value?.getText() ?? 'what a pattern or a loop assigns' };
       });
   }
@@ -1500,17 +1498,22 @@ export class Methods {
     return this.sourcesOf(node, seen).flatMap((origin) => {
       const { types, cls, literal } = origin;
       if (!types) return cls || literal ? origin : this.evident(node).map((own) => ({ ...own, inferred: true }));
-      const found =
-        types.every((type) => this.kindOf(type)) && certain(types).length === types.length ? [] : this.evident(node);
-      // A check may have excluded null. TypeScript knows, unless the type has a name of another file.
-      const absent = types.filter((type) => typeof type === 'string');
-      const unknown = found.some((own) => !own.types && !own.literal) && !usedElsewhere(node);
-      return [
-        origin,
-        ...found.filter((own) => own.types ?? own.literal),
-        ...(unknown ? absent.map((type) => ({ types: [type] })) : []),
-      ];
+      if (types.every((type) => this.kindOf(type))) return origin;
+      return [origin, ...this.evident(node).filter((own) => own.types ?? own.literal)];
     });
+  }
+
+  // The null and undefined of a declared type that a stored value may still be. A check may have excluded them, which
+  // TypeScript knows, unless the type has a name of another file.
+  private absent(value: ts.Expression, origins: Origin[]): Origin[] {
+    const nothing = origins.flatMap(({ types }) => types?.filter((type) => typeof type === 'string') ?? []);
+    if (!nothing.length) return [];
+    const found = this.evident(value);
+    if (found.every((own) => own.types ?? own.literal))
+      return found.filter((own) => own.types?.every((type) => typeof type === 'string'));
+    const parent = ts.isIdentifier(value) ? bindingOf(value)?.parent : undefined;
+    const direct = !arms(value) && (!parent || ts.isParameter(parent)) && !usedElsewhere(value);
+    return direct ? nothing.map((type) => ({ types: [type] })) : [];
   }
 
   // `seen` stops at a value that depends on itself.
@@ -1710,6 +1713,10 @@ export class Methods {
       return this.origins(node.expression, seen).flatMap(({ types }) =>
         (types ?? ['null' as const]).map((type) => {
           const element = typeof type === 'string' ? undefined : elementType(type);
+          // TypeScript reads `Array<number, string>` as an array of numbers.
+          const tuple =
+            typeof type !== 'string' && ts.isTypeReferenceNode(type) && (type.typeArguments?.length ?? 0) > 1;
+          if (tuple && this.kindOf(type) === 'Array') return { types: [], inferred: true };
           return element ? typed(element) : {};
         }),
       );

@@ -411,7 +411,7 @@ RattleScript rejects a file when a name may not mean what its declaration says. 
 
   - A value whose type cannot be told, as in `this.count = value` with an untyped `value`, or a type that the file does not declare and that is not read as a number.
   - A `number` in a field with a narrower numeric type, such as `int`.
-  - A value of type `Point | null`, if `Point` comes from another file and the method uses the value more than once. It may have checked for `null`.
+  - A value of type `Point | null`, if `Point` comes from another file, unless a method stores a parameter or a result directly and uses it nowhere else. The method may have checked for `null`.
   - A value stored through an object whose class is unknown, as in `data.count = names`.
 
 - A field of type `(Once|Repeat)` that is read as a number, unless each name is a constant with a numeric value, or a type for numbers. The constants can be in the same file or in a file that it imports with a relative path. Import them with `import`, or with `/** @import { Once, Repeat } from './constants.js' */` if only comments use them.
