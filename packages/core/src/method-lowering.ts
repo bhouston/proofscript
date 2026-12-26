@@ -88,6 +88,8 @@ export interface LoweredMethod {
   /** The code of the method and its callees. */
   texts: string[];
   functions: Fn[];
+  /** The method and all code that it runs: methods, constructors, getters and helper functions. */
+  callees: ts.Node[];
   returnsVoid: boolean;
   /** How the method reads numbers. Integer literals are integers if a numeric type is in use. */
   policy: Policy;
@@ -247,6 +249,7 @@ function lowerWith(
   const invariants: NonNullable<Fn['invariants']> = [];
   const globals: NonNullable<Fn['globals']> = [];
   const scratch = new Scratch();
+  const expandedGetters = new Set<ts.Node>();
   /** The callees that need not be the standard methods with their names. */
   const own = new Set<ts.Node>();
   /** The fields that a write gives another object, so a path through one need not lead to the object at entry. */
@@ -858,6 +861,7 @@ function lowerWith(
           `Getter ${object.object!.type!.name}.${node.name.text} is not a single return of an expression over fields, so it cannot be expanded`,
         );
       getters.add(getter);
+      expandedGetters.add(getter);
       lowering.hiddenCalls++;
       try {
         return on(object, new Map(), () => lower(value));
@@ -1698,6 +1702,7 @@ function lowerWith(
       return ts.isFunctionDeclaration(method) ? text : `class C {${text}}`;
     }),
     functions: bodies.map(({ fn }) => fn),
+    callees: [...bodies.map(({ method }) => method), ...expandedGetters],
     returnsVoid: ts.isConstructorDeclaration(root) || isVoid(root),
     accesses,
   };

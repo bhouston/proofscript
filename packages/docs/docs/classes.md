@@ -34,6 +34,35 @@ For a class with an `@invariant`, no constructor and no base class, RattleScript
 
 `--isolated` checks only annotated functions and methods in JavaScript files, and treats each file as a projection of those declarations. It assumes that every existing instance satisfies its class invariants, so it does not check field initializers, and checks a constructor only if it has a contract such as `@requires`. A method without a contract can break an invariant there unnoticed. Use it for files that would otherwise fail the ordinary checker, such as Three.js sources.
 
+### When a method is rejected
+
+A method or accessor that RattleScript cannot check is reported, and the others in the file are still checked. With `--isolated`, this holds for functions too, also after a TypeScript error in one of them. A method that calls a rejected one, directly or through other methods, is rejected with `Unverified callee`. The same goes for reading a rejected getter, creating an object with a rejected constructor and calling a function whose code RattleScript cannot check.
+
+The code of a rejected method still counts. If it may replace a method, the methods that use that one are rejected, and if it plainly stores a string in a field, as in `this.count = 'a'`, so are the methods that read the field as a number. These problems reject the whole file: `eval`, code that may replace a built-in object such as `Math`, CommonJS, a contract tag on a function with a mistake or in a place where nothing reads it, a syntax error, a class that is assigned or declared again, and a rejected member of a class with an [invariant about an array of records](#check-interleaved-views-and-update-ranges).
+
+The other methods still assume that each field holds a value of its declared type and that the class `@invariant` holds. RattleScript does not check that a rejected method, or one without a contract, respects this:
+
+```js
+class Point {}
+export class Node {
+  constructor() {
+    /** @type {Point} */
+    this.point = new Point();
+  }
+  /** @ensures result */
+  has() {
+    return this.point !== null;
+  }
+  /** @ensures result === this */
+  clear() {
+    this.point = null; // Expected the declared class
+    return this;
+  }
+}
+```
+
+RattleScript verifies `has` and reports `clear`, but `has` returns `false` after `clear`. A verified method is therefore only as good as the rest of its class: fix or remove every reported problem before you rely on it. If `clear` may store `null`, declare the field as `{Point | null}`.
+
 ### Objects of a class
 
 Where a type names a class, RattleScript takes the value to be an object that this class or a subclass made with `new`. TypeScript also accepts an object literal with the same members, whose methods can do something else:

@@ -1324,8 +1324,8 @@ export class Methods {
 
   // Whether the declared type or the class of a value is certainly outside the
   // declared type of its field. A literal is no instance of a class, even if it
-  // has the same members. Projections judge null, undefined and a literal in a
-  // field of any other type where they read or write the field.
+  // has the same members. Projections judge null and undefined in a field for an
+  // object where they read the field.
   private clashes(declared: Member[], { types, cls, literal }: Origin): boolean {
     const kinds = declared.map((m) => this.kindOf(m));
     if (!kinds.every(Boolean)) return false;
@@ -1335,7 +1335,7 @@ export class Methods {
         typeof k === 'string' || typeof kind === 'string' ? k === kind : this.related(kind, k as ts.ClassDeclaration),
       );
     if (cls) return outside(cls);
-    if (literal) return !isAbsent(literal) && this.namesObject(declared) && outside(literalKind(literal) ?? 'object');
+    if (literal) return !(isAbsent(literal) && this.namesObject(declared)) && outside(literalKind(literal) ?? 'object');
     const element = (type: Member) => (typeof type === 'string' ? undefined : elementType(type));
     const elements = declared.map(element).filter((type) => !!type);
     return !!types?.some((type) => {
