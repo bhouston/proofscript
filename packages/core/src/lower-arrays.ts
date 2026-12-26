@@ -428,10 +428,13 @@ export function count(lowering: Lowering, node: ts.Expression, scope: Scope, mod
   const call = counted(node);
   if (!call) return;
   const { expression: object, name: method } = call.expression;
-  if (!ts.isIdentifier(object)) return;
-  const path = recordPath(lowering, object, scope, mode);
-  const records = path?.array ? path : undefined;
-  const name = records ? firstField(records).name : lowering.irName(object);
+  const source = receiver(lowering, object, scope, mode);
+  if (!source) {
+    if (lowering.checker.isArrayType(lowering.checker.getTypeAtLocation(object)))
+      fail(object, 'Give this array a name to read more of it, as in const kept = xs.filter(...)');
+    return;
+  }
+  const { name, records } = source;
   const sort = scope.get(name);
   if (!isArray(sort)) return;
   const array =
@@ -439,6 +442,27 @@ export function count(lowering: Lowering, node: ts.Expression, scope: Scope, mod
       ? sliced(lowering, call, name, scope, mode)
       : iterate(lowering, call, scope, mode, name, sort, 'filter', undefined, records).expr;
   return { sort: 'number', expr: { kind: 'count', array, loc: location(node) } };
+}
+
+interface Source {
+  name: string;
+  records?: RecordPath;
+}
+/** Gives an array without a name one. Undefined for an expression that is no array. See `chained`. */
+export type Naming = (node: ts.Expression) => Source | undefined;
+
+/** The array that a method runs on. */
+function receiver(
+  lowering: Lowering,
+  node: ts.Expression,
+  scope: Scope,
+  mode: Mode,
+  naming?: Naming,
+): Source | undefined {
+  if (ts.isParenthesizedExpression(node)) return receiver(lowering, node.expression, scope, mode, naming);
+  if (!ts.isIdentifier(node)) return naming?.(node);
+  const path = recordPath(lowering, node, scope, mode);
+  return path?.array ? { name: firstField(path).name, records: path } : { name: lowering.irName(node) };
 }
 
 // Array-valued expressions: a binding, a dense literal, a literal with spreads, map, filter, slice or a call to a
@@ -450,6 +474,7 @@ export function arrayValue(
   mode: Mode,
   target?: ArraySort,
   returning = false,
+  naming?: Naming,
 ): { sort: ArraySort; expr: Expr } | undefined {
   const { mutable } = lowering;
   let node = original;
@@ -486,12 +511,11 @@ export function arrayValue(
     !node.questionDotToken &&
     ts.isPropertyAccessExpression(node.expression) &&
     !node.expression.questionDotToken &&
-    ts.isIdentifier(node.expression.expression) &&
     ['map', 'filter', 'slice'].includes(node.expression.name.text)
   ) {
-    const path = recordPath(lowering, node.expression.expression, scope, mode);
-    const records = path?.array ? path : undefined;
-    const name = records ? firstField(records).name : lowering.irName(node.expression.expression);
+    const source = receiver(lowering, node.expression.expression, scope, mode, naming);
+    if (!source) return;
+    const { name, records } = source;
     const method = node.expression.name.text;
     const sort = scope.get(name);
     if (!isArray(sort)) return;
