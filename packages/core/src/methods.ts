@@ -1390,8 +1390,7 @@ export class Methods {
         // The solver knows the contract, as in `@requires value !== null`.
         const [first] = hasContract(node) ? wrong.filter(({ provable }) => !provable) : wrong;
         if (!first || this.mayHold(object, cls) !== true) continue;
-        const line = file.getLineAndCharacterOfPosition(node.getStart()).line + 1;
-        return `Field ${key} is given a value of another type in line ${line}: ${first.message}`;
+        return `Field ${key} is given a value of another type in ${this.place(node)}: ${first.message}`;
       }
     }
   }
@@ -1404,13 +1403,19 @@ export class Methods {
     return [...this.filesOf(cls)].flatMap((file) => placesOf(file).get(key) ?? []);
   }
 
+  // The line of a node, for a message about the checked file.
+  private place(node: ts.Node) {
+    const file = node.getSourceFile();
+    const line =
+      this.checked?.line(file, node.getStart()) ?? file.getLineAndCharacterOfPosition(node.getStart()).line + 1;
+    return `line ${line}` + (this.roots.includes(file) ? '' : ` of ${shortName(file)}`);
+  }
+
   // How to settle that the class of a receiver is unknown.
   private resolveReceiver(node: ts.Node, object: ts.Expression) {
-    const file = node.getSourceFile();
-    const { line } = file.getLineAndCharacterOfPosition(node.getStart());
     const name = object.getText();
     return (
-      `The assignment to ${node.getText()} in line ${line + 1} may reach this field, because the class of ${name} is unknown. ` +
+      `The assignment to ${node.getText()} in ${this.place(node)} may reach this field, because the class of ${name} is unknown. ` +
       (name === 'this' ? 'Use an arrow function here' : `Declare the type of ${name} with a class that can be found`)
     );
   }

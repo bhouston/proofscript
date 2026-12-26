@@ -3,6 +3,7 @@ import ts from 'typescript';
 import { javascriptFile, methodFile } from './extensions.js';
 import { methodContracts } from './jsdoc.js';
 import { withNumericTypes } from './jsdoc-numeric.js';
+import type { ClassInputs } from './load-program.js';
 import { libraryTypes, type Libraries } from './library.js';
 import { undoneChecks } from './undone-checks.js';
 import { locate } from './unsupported.js';
@@ -82,8 +83,15 @@ export class MethodSources {
     private readonly declarations: (path: string) => ts.SourceFile | undefined,
     readonly libs: () => Libraries,
     /** The JavaScript forms of TypeScript files, which exist only in memory. */
-    readonly generated: ReadonlyMap<string, { text: string }> = new Map(),
+    readonly generated: ClassInputs['generated'] = new Map(),
   ) {}
+
+  /** The line in the file that the user wrote, also for the JavaScript form of a TypeScript file. */
+  line(file: ts.SourceFile, position: number) {
+    const form = this.generated.get(resolve(file.fileName));
+    const [source, at] = form ? [form.source, form.origin(position)] : [file, position];
+    return source.getLineAndCharacterOfPosition(at).line + 1;
+  }
 
   /** Record the library types that rejected code uses. */
   reject(node: ts.Node) {
@@ -145,7 +153,7 @@ export class MethodSources {
         return { start: origin(start), end: origin(end), message, provable: provable(source, start, end, types) };
       });
       const undone = undoneChecks(source, types).map(({ store, by, message, nullable }): Misfit => {
-        const line = file.getLineAndCharacterOfPosition(origin(by.getStart())).line + 1;
+        const line = this.line(file, origin(by.getStart()));
         return {
           start: origin(store.getStart()),
           end: origin(store.end),

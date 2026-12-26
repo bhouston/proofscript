@@ -270,3 +270,29 @@ Object.defineProperty(Point.prototype, 'x', { get() { return n++; } });`,
   expect(verified).toEqual([]);
   expect(messages).toContainEqual(expect.stringMatching(message));
 });
+
+test('names the line of the TypeScript file, and another file', async () => {
+  const cls = (name: string, post = '') => `export class ${name} {
+  f: number = 0;
+  k: number | null = null;
+  t(): void {}
+  s(): void {
+    if (this.k !== null) { this.t(); this.f = this.k; }
+  }
+  ${post}
+}`;
+  const read = '/** @ensures Object.is(result, this.f) */\n  m(): number { return this.f; }';
+  const undone = 'this.k has the type number | null, and the code that line 6 runs can change it after a check';
+  const own = await check({ 'a.ts': cls('A', read) });
+  expect(own.messages).toEqual([
+    expect.stringContaining(`Field f is given a value of another type in line 6: ${undone}`),
+  ]);
+  const other = await check({
+    'a.ts': user("import { B } from './b.js';", 'Object.is(result, b.f)', 'b: B): number', 'return b.f;'),
+    'b.ts': cls('B'),
+  });
+  expect(other.verified).toEqual([]);
+  expect(other.messages).toContainEqual(
+    expect.stringContaining(`Field f is given a value of another type in line 6 of b.ts: ${undone}`),
+  );
+});
