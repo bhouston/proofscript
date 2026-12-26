@@ -82,10 +82,11 @@ export class MethodSources {
     private readonly declarations: (path: string) => ts.SourceFile | undefined,
     readonly libs: () => Libraries,
     /**
-     * Whether a type that nothing declares can be a class in a file of that name. In an ordinary run TypeScript has
-     * found every type, so such a name is one of the global scope.
+     * The JavaScript forms of TypeScript files, which exist only in memory. An ordinary run has this map, also if it is
+     * empty, and TypeScript has found every type there. An isolated run has none, and a type that nothing declares can be
+     * a class in a file of that name.
      */
-    readonly siblings = true,
+    readonly generated?: ReadonlyMap<string, { text: string }>,
   ) {}
 
   /** Record the library types that rejected code uses. */
