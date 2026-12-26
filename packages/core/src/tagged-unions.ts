@@ -127,7 +127,12 @@ export function claimsNever(node: ts.Statement, checker: ts.TypeChecker): boolea
     return node.declarationList.declarations.some(
       (d) => d.initializer && (never(d.type ?? ts.getJSDocType(d), checker) || saysNever(d.initializer, checker)),
     );
-  if (ts.isReturnStatement(node) && node.expression && ruledOut(node.expression, checker)) return true;
+  if (ts.isReturnStatement(node) && node.expression && ruledOut(node.expression, checker)) {
+    // A value that fits the result can be returned as it is, with a better message if it is undefined.
+    const symbol = checker.getSymbolAtLocation(node.expression);
+    const result = checker.getContextualType(node.expression);
+    if (!symbol || !result || !checker.isTypeAssignableTo(checker.getTypeOfSymbol(symbol), result)) return true;
+  }
   return (
     (ts.isExpressionStatement(node) || ts.isReturnStatement(node) || ts.isThrowStatement(node)) &&
     !!node.expression &&
