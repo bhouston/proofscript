@@ -309,9 +309,9 @@ function g({ a = 1n }: P): bigint { return a; }
 /** @ensures true */
 function fails(x: bigint): bigint { if (x > 0n) throw new Error('no'); return x; }
 /** @ensures true */
-export function f(p: { a?: bigint; c: bigint }, q: { b: bigint }, x: bigint): bigint { return VALUE; }`;
+export function f(p: { a?: bigint; b?: bigint; c: bigint }, q: { b: bigint }, x: bigint): bigint { return VALUE; }`;
 test.each([
-  ['an optional field of the caller', 'g(p)', 'Expected bigint, got bigint|undefined'],
+  ['an optional field of the caller', 'g(p)', 'p.a can be undefined'],
   // The object behind q can have a field `a` that its type does not mention.
   ['a type without the field', 'g(q)', 'needs a field a of a supported type'],
   ['undefined', 'g({ a: undefined })', 'Expected bigint, got undefined'],

@@ -1,6 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import ts from 'typescript';
 import { afterAll, expect, test } from 'vitest';
 import { compile, reviewContracts, verify, verifyWithTests, type Options } from '../packages/core/src/verify.js';
 
@@ -375,6 +376,130 @@ for (let i = 0; i < xs.length; i++) { ${body} } return best;`;
     export function loses(xs: readonly int[]): int | null { ${loop('best! > 3', 'best = null;')} }`);
   expect(verified).toEqual(['states', 'keeps']);
   expect(messages).toEqual(['Assertion failed', 'x can be null', 'best can be null']);
+});
+
+const looped = (type: string, start: string, invariant: string, body: string, end = 'x', test = 'i < 3') =>
+  `export function f(n: int) {
+  let x: ${type} = ${start};
+  let y: int | null = 1;
+  /**
+   * @invariant 0 <= i && i <= 3 && ${invariant}
+   * @decreases 3 - i
+   */
+  for (let i: int = 0; ${test}; i++) { ${body} }
+  return ${end};
+}`;
+const ensured = (ensures: string, text: string) =>
+  `/** @ensures ${ensures} */\n${text.replace('(n: int)', '(n: int): int')}`;
+const maybe = 'int | undefined';
+
+test.each([
+  ['a comparison of the value', 'result >= 1', maybe, '1', 'x >= 1', 'x = 2;'],
+  ['the values it can have', 'result <= 2', maybe, '1', '(x === 1 || x === 2)', 'x = 2;'],
+  ['a comparison with undefined', 'true', maybe, '1', 'x !== undefined', 'x = 2;'],
+  ['a comparison with null', 'true', 'int | null', '1', 'x !== null', 'x = 2;'],
+  ['a repaired value', 'result >= 1', maybe, '1', 'x >= 1', 'x = undefined; if (i === n) { x = 5; continue; } x = 2;'],
+  [
+    'a break without the value',
+    'result >= 0',
+    maybe,
+    '1',
+    'x >= 1',
+    'if (i === n) { x = undefined; break; } x = 2;',
+    'x ?? 0',
+  ],
+  ['two locals', 'result > 1', maybe, '1', 'x >= 1 && x <= 3 && y >= 1 && y <= 3', 'x = 3; y = 2;', 'x + y'],
+  [
+    'a missing value',
+    'result === 0',
+    maybe,
+    'undefined',
+    'x === undefined',
+    'x = undefined;',
+    'x === undefined ? 0 : 1',
+  ],
+  // TypeScript gives x the type that it has after the test, but the invariant holds before the test too.
+  [
+    'the test of the loop',
+    'true',
+    maybe,
+    'n',
+    '(x === undefined || x === n)',
+    'if (i === 1) x = undefined;',
+    'x ?? 0',
+    'x !== undefined && i < 3',
+  ],
+])('an invariant keeps %s', async (_, ensures, type, start, invariant, body, end?: string, loopTest?: string) => {
+  const text = ensured(ensures, looped(type, start, invariant, body, end, loopTest));
+  expect(await check(text)).toMatchObject({ verified: ['f'], messages: [] });
+});
+
+// Each function returns null or undefined for the argument 1.
+test.each([
+  [maybe, '1', 'x >= 1', 'if (i === n) { x = undefined; break; } x = 2;', 'x can be undefined'],
+  [
+    maybe,
+    '1',
+    'x !== undefined',
+    'x = 2; if (i >= n) { x = undefined; continue; }',
+    'Loop invariant not preserved at continue',
+  ],
+  [maybe, '1', 'x === 1', 'x = undefined;', 'Loop invariant not preserved'],
+  [maybe, '1', 'x! >= 1', 'x = undefined;', 'x can be undefined'],
+  [maybe, '1', '(i === 3 || x! >= 1)', 'x = i === 2 ? undefined : 2;', 'x can be undefined'],
+  ['int | null | undefined', '1', 'x !== undefined', 'x = null;', 'The value can be null'],
+  ['int | null | undefined', '1', 'x !== null', 'x = undefined;', 'The value can be undefined'],
+  // TypeScript narrows x in the invariant, which is also checked before the test.
+  [maybe, 'n > 5 ? 1 : undefined', 'x >= 1', '', 'x can be undefined', 'x !== undefined && i < 3'],
+])(
+  'an invariant about %s = %s does not hide a missing value: %s, %s',
+  async (type, start, invariant, body, message, loopTest?: string) => {
+    const source = looped(type, start, invariant, body, 'x!', loopTest);
+    const { verified, messages } = await check(ensured('true', source));
+    expect(verified).toEqual([]);
+    expect(messages).toEqual([message]);
+    const { outputText } = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022 } });
+    const f = new Function(`${outputText.replace('export ', '')} return f;`)();
+    expect(f(1) ?? null).toBeNull();
+  },
+);
+
+test.each([
+  '(x && y) > 0',
+  '-(x && y) < 0',
+  '((x && y) && y) > 0',
+  '((x && y) || 1) > 0',
+  '(x || 1) > 0',
+  '(x ?? 1) > 0',
+  '(b ? x : 1) > 0',
+  'Math.abs(x && y) > 0',
+  "`${b ? i && 1 : 2}` !== 'a'",
+  '(i && 1) + 1 > 0 && xs[i && 0] > 0',
+  'flag && b',
+])('a clause uses the value of %s after a test', async (claim) => {
+  const f = (test: string) =>
+    check(`/** @requires ${test}x !== undefined && ${claim} */
+export function f(x: number | null | undefined, y: number, b: boolean, i: int | null, flag: boolean | null, xs: readonly int[]): number { return y; }`);
+  expect(await f('i !== null && i === 0 && xs.length > 0 && flag !== null && x !== null && ')).toMatchObject({
+    verified: ['f'],
+    messages: [],
+  });
+});
+
+test('an operator in an invariant does not hide a missing value', async () => {
+  const text = (body: string) => ensured('true', looped(maybe, '1', 'x !== undefined && (x && 5) > 0', body, 'x!'));
+  expect(await check(text('x = 2;'))).toMatchObject({ verified: ['f'], messages: [] });
+  expect((await check(text('x = 2; if (i >= n) x = undefined;'))).messages).toEqual(['Loop invariant not preserved']);
+  expect((await check(text('x = 2; if (i >= n) { x = undefined; break; }'))).messages).toEqual(['x can be undefined']);
+});
+
+test('an assertion about a narrowed local reads its real value', async () => {
+  const assertion = (claim: string) =>
+    check(`export function f(n: int): int { let x: int | undefined = n; x = undefined;
+/** @assert ${claim} */
+return 1; }`);
+  expect(await assertion('x === undefined')).toMatchObject({ verified: ['f'], messages: [] });
+  expect((await assertion('x !== undefined')).messages).toEqual(['Assertion failed']);
 });
 
 test('array methods take only values that are there', async () => {
