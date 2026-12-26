@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
-import { compile, verify, verifyWithTests } from '../packages/core/src/verify.js';
+import { compile, reviewContracts, verify, verifyWithTests } from '../packages/core/src/verify.js';
 
 const dir = mkdtempSync(join(tmpdir(), 'rattlescript-dates-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
@@ -246,6 +246,22 @@ export function f(x: number, ns: readonly number[]): boolean {
   return same;
 }`;
   expect(await check(source)).toEqual({ verified: ['f'], messages: [] });
+});
+
+// A review does not look for loop invariants again, so it needs those that the proof found.
+test('a review keeps what the proof found out about a loop', async () => {
+  const source = `/** @requires Number.isSafeInteger(x)
+ * @ensures result > 0 */
+export function f(x: number): number {
+  const d = new Date(0);
+  d.setTime(5);
+  let s = 0;
+  for (let i = 0; i < 3; i++) s = s - 1;
+  return x > 5 ? 1 : 2;
+}`;
+  const { review, diagnostics } = await reviewContracts(save({ 'a.ts': source }));
+  expect(diagnostics).toEqual([]);
+  expect(review.find(({ replacement }) => replacement === '1')).toMatchObject({ status: 'allowed' });
 });
 
 test('a setter in a loop, with integers', async () => {

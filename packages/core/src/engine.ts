@@ -3813,10 +3813,11 @@ async function solveAlone(
     }
   };
   // Without an answer about integers, or with a guess about a loop that they lost, ask again about binary64 values.
-  const either = async (fn: Fn, run: () => Promise<ProofDiagnostic | undefined>) => {
+  // Only a run that looks for loop invariants can find the guesses again.
+  const either = async (run: () => Promise<ProofDiagnostic | undefined>, body: Stmt[] = []) => {
     const first = await run();
     const guesses: Expr[] = [];
-    forEachLoop(fn.body, (loop) => guesses.push(...(loop.candidates ?? [])));
+    forEachLoop(body, (loop) => guesses.push(...(loop.candidates ?? [])));
     if (!first || !used || certify || (first.counterexample && !guesses.some((c) => dropped.has(c)))) return first;
     for (const guess of guesses) dropped.delete(guess);
     integers = false;
@@ -3916,7 +3917,7 @@ async function solveAlone(
           // The callers of an expanded function run its body, but a callback is never run there.
           if (fn.trusted || (fn.expanded && !fn.growthObligation)) continue;
           let items: ProofGoal[] | undefined;
-          const diagnostic = await either(fn, () => prove(fn, (items = evidence && [])));
+          const diagnostic = await either(() => prove(fn, (items = evidence && [])), fn.body);
           if (diagnostic) return diagnostic;
           if (items) goals.set(fn.name, items);
         }
@@ -3947,7 +3948,7 @@ async function solveAlone(
       if (fn.trusted || raises.has(fn.name) || (options.methodNames && declaredName(fn.name).includes('$'))) continue;
       const cases = await reviewFunction(fn, async (variant) => {
         try {
-          return await either(variant, async () => (await execute(variant, options)).diagnostic);
+          return await either(async () => (await execute(variant, options)).diagnostic);
         } catch (error) {
           if (!(error instanceof Unsupported)) throw error;
           return { ...error.loc, message: error.message };
