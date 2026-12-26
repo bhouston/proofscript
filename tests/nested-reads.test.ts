@@ -267,7 +267,7 @@ test('counts stores to a field that the class never mentions, or declares with a
 test.each([
   ['stored null', outer('', 'null')],
   ['stored undefined', outer('', 'input ? undefined : null')],
-  ['no value', 'export class Outer {\n  data;' + read('this.data.count')],
+  ['initial undefined', 'export class Outer {\n  data = undefined;' + read('this.data.count')],
 ])('rejects a nested read from a field with no object at hand: %s', async (_, source) => {
   const { verified, diagnostics } = await check(source);
   expect(verified).toEqual([]);

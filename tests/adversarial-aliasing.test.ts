@@ -32,6 +32,8 @@ const js = (expr: string) => expr.replace(/old\((\w+)\.(\w+)\)/g, 'old["$1"].$2'
 
 describe('alias-sensitive field updates', () => {
   const source = (contract: string, body: string) => `class Point {
+  x = 0;
+  y = 0;
   /**
    * @param {Point} a
    * @param {Point} b
@@ -161,6 +163,8 @@ describe('alias-sensitive field updates', () => {
 describe('field permissions and @preserves', () => {
   const span = `/** @invariant this.lo <= this.hi */
 class Span {
+  lo = 0;
+  hi = 0;
   /** @param {number} lo
    * @param {number} hi
    * @requires lo <= hi
@@ -268,6 +272,7 @@ class Span {
 describe('notifications', () => {
   const preserving = '@requires preservesState( this.notify )';
   const source = (notify = 'notify() {}', grant = preserving) => `class Vector {
+  x = 0;
   ${notify}
   /** @param {number} n
    * ${grant}

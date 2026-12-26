@@ -13,6 +13,8 @@ function check(contract: string, body: string) {
   writeFileSync(
     path,
     `class Point {
+    x = 0;
+    y = 0;
     /**
      * @param {Point} a
      * @param {Point} b

@@ -6,6 +6,9 @@ import { suggestProperties, verify } from '../../core/src/verify.js';
 import { threeSuggesters } from '../src/suggesters.js';
 
 const box = `class Vector3 {
+  x = 0;
+  y = 0;
+  z = 0;
   /** @param {Vector3} v
    * @return {Vector3}
    * @ensures result === this

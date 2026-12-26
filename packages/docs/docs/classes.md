@@ -63,9 +63,9 @@ export class Node {
 
 If `clear` may store `null`, declare the field as `{Point | null}`. In a method with a contract, the solver proves that a value that can be `null`, or that has to be one of several literals, fits the field.
 
-These count too: `mode += 'x'` for a field of type `'on' | 'off'`, a store under a key of type `K extends keyof T`, and a field without a value that the constructor does not set (TS2564). A field without a declaration has to be declared if a pattern or a loop sets it, as in `[this.x] = xs`.
+These count too: `mode += 'x'` for a field of type `'on' | 'off'`, and a store under a key of type `K extends keyof T`. A field without a declaration has to be declared if a pattern or a loop sets it, as in `[this.x] = xs`.
 
-The error has to stand at the store, or where a variable that the value comes from gets its own value, as in `const o: { n: number } = { n: 'a' }; const { n } = o; p.x = n;`. In the constructor of a derived class in JavaScript, the value has to fit the type that the base class gives the field. If the value is the result of a function or a getter, as in `this.x = size()`, each `return` of that function has to fit its declared type, and so does the result of a function that it returns. An array that a constant takes from a field, as in `const list = p.list; list[0] = 'a'`, counts as the field, except that a caller is trusted if the value is a parameter with several types and one of them fits: `list[0] = n` is accepted with `@param {number} [n]` and with `@param {number | Point} n`. RattleScript does not follow a value through an argument or a field of a result: `set(p, 'a')` with `function set(p, v) { p.x = v; }`, and `p.x = make().n`, leave the methods that read `x` verified. So do a store through a setter that keeps the value in another field, and a store in a file that is not part of the run, such as one that only `await import('./store.js')` loads. With `--isolated`, a declared field that nothing sets is not found either. Fix each type error, and with `--isolated` run `tsc` with `checkJs` too, since that mode does not report errors in code without a contract.
+The error has to stand at the store, or where a variable that the value comes from gets its own value, as in `const o: { n: number } = { n: 'a' }; const { n } = o; p.x = n;`. In the constructor of a derived class in JavaScript, the value has to fit the type that the base class gives the field. If the value is the result of a function or a getter, as in `this.x = size()`, each `return` of that function has to fit its declared type, and so does the result of a function that it returns. An array that a constant takes from a field, as in `const list = p.list; list[0] = 'a'`, counts as the field, except that a caller is trusted if the value is a parameter with several types and one of them fits: `list[0] = n` is accepted with `@param {number} [n]` and with `@param {number | Point} n`. RattleScript does not follow a value through an argument or a field of a result: `set(p, 'a')` with `function set(p, v) { p.x = v; }`, and `p.x = make().n`, leave the methods that read `x` verified. So do a store through a setter that keeps the value in another field, and a store in a file that is not part of the run, such as one that only `await import('./store.js')` loads. Fix each type error, and with `--isolated` run `tsc` with `checkJs` too, since that mode does not report errors in code without a contract.
 
 What TypeScript accepts is assumed to fit. Examples are a value of type `any`, such as an untyped parameter or a value from a package without type declarations, a read past the end of an array, a cast, `x!`, and a `number` in an `int` field. A verified method is therefore only as good as the rest of its class: fix or remove every reported problem before you rely on it.
 
@@ -175,7 +175,24 @@ RattleScript looks for the common forms of this mistake. It follows the code tha
 
 If it finds a field that can be read before it is set, everything that relies on the class, a base class of it or one of its objects is rejected with `` `start` is read before the constructor sets it ``. Move `this.start = start` to the top, or give the field an initial value. If a value can be missing, add `undefined` to the type of the field.
 
-A read that only tests the value is accepted, as in `if (this.cache === undefined)`. With `--isolated`, RattleScript looks at the classes with contracts and at those whose members they use, in the checked file and the files that it imports.
+A method can also read a field that the constructor leaves without a value:
+
+```ts
+export class Timer {
+  start!: number; // set only in begin()
+  begin(now: number): void {
+    this.start = now;
+  }
+  /** @ensures Object.is(result, now - this.start) */
+  elapsed(now: number): number {
+    return now - this.start; // NaN before begin()
+  }
+}
+```
+
+RattleScript rejects a method if its code or its contract reads a field that some path through the constructor may not set, as here, with an assignment only in an `if`, or in a subclass that declares the field again: `start can be undefined in a new Timer`. This includes a `@requires` about the field. The other methods are checked, also one that only sets it, such as `begin`. If a statement of a method outside of `if` and loops stores the field, its `@ensures` and the code below that statement can read it. Give the field an initial value, or set it on every path, for example in each arm of an `if`. RattleScript follows statements of the constructor, `super(...)`, and methods and setters called on `this`. It does not count a value that a callback, a helper function or a pattern such as `[this.x] = pair` stores. If you add `undefined` to its type instead, a method can store the field and [compare it with `undefined`](#clear-a-cache-or-reset-an-optional-field), but not calculate with it.
+
+In a constructor, a read that only tests the value is accepted, as in `if (this.cache === undefined)`. With `--isolated`, RattleScript looks at the classes with contracts and at those whose members they use, in the checked file and the files that it imports. There, a field that the class neither declares nor sets with `this.x = value` is an input, which you can [check in a test](#check-field-assumptions-in-library-tests).
 
 **Other ways to read a field early are not found,** and a proof can then rely on a field that is `undefined`. Examples are:
 

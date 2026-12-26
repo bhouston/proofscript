@@ -24,6 +24,7 @@ const source = `class Light {
    * @ensures Object.is(this.width,old(this.width))
    */
   set power(p) { this.intensity = p / Math.PI; }
+  constructor() { this.intensity = 1; this.width = 1; }
 }`;
 test('getter and setter of the same name have independent contracts', async () => {
   expect(await check(source)).toEqual({ verified: ['Light.get.power', 'Light.set.power'], diagnostics: [] });
@@ -40,6 +41,7 @@ test('guards overflow using a numeric local and retains entry values', async () 
   * @ensures Object.is(this.x,old(this.x)+p)
   */
  set power(p){this.x=this.x+p;}
+ constructor(){this.x=0;}
  }`;
   expect((await check(text)).diagnostics).toEqual([]);
   expect((await check(text.replace('this.x*(2*0.25)', 'a*0.25'))).diagnostics[0]?.message).toBe('Postcondition failed');
@@ -483,6 +485,7 @@ const material = `class Material {
     if (this._alphaTest > 0 !== value > 0) this.version++;
     this._alphaTest = value;
   }
+  constructor() { this._alphaTest = 0; this.version = 0; }
 }`;
 const increment = 'if (this._alphaTest > 0 !== value > 0) this.version++;';
 
@@ -582,7 +585,7 @@ test('a setter in the safe-integer mode', async () => {
   const run = (body: string, claim: string) => {
     writeFileSync(
       path,
-      `class C {\n  /** @param {number} v\n   * @requires this.version > 0 && this.version < 9\n   * @ensures ${claim} */\n  set x(v) { this.n = v; ${body} }\n}`,
+      `class C {\n  /** @param {number} v\n   * @requires this.version > 0 && this.version < 9\n   * @ensures ${claim} */\n  set x(v) { this.n = v; ${body} }\n  constructor() { this.n = 0; this.version = 1; }\n}`,
     );
     return verify([path], { isolated: true, numericMode: 'safe-integer' });
   };

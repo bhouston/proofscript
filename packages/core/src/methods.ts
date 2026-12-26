@@ -1128,6 +1128,8 @@ export class Methods {
         ts.isNewExpression(node) && ts.isIdentifier(node.expression)
           ? { file: node.getSourceFile(), name: node.expression.text }
           : namedType(declared);
+      const problem = type && this.unset(type, key);
+      if (problem) throw new Error(problem);
       const plain = ts.isObjectLiteralExpression(node)
         ? // A spread copies values. A computed key or a prototype may add an accessor.
           node.properties.every(
@@ -1365,6 +1367,12 @@ export class Methods {
       x === y ||
       (x.name?.text === y.name?.text && resolve(x.getSourceFile().fileName) === resolve(y.getSourceFile().fileName))
     );
+  }
+
+  /** Why a field can have no value in a new object, although its type does not say so. */
+  unset(type: ClassRef, key: string) {
+    const cls = this.classDeclaration(type);
+    return cls && this.checked?.unsetField?.(cls.getSourceFile().fileName, cls.name!.text, key);
   }
 
   // A field holds null or undefined only if its declaration says so.

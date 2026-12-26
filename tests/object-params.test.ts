@@ -796,3 +796,43 @@ export function i({ a }: { a: number; b: uint8 }): number { return b; }`;
   expect(messages(report)).toEqual(['Postcondition failed']);
   expect((await verify([save(source)])).verified).toEqual([]);
 });
+
+test('a type can name an imported constant whose value is unknown', async () => {
+  const lib = save(`import type { uint8 } from '@rattlescript/core';
+const slices = [(state: { gap: number; name: 'a' | 'b' }) => state];
+export const reducer = slices[0]!;
+export const byte = Number('5') as uint8;`);
+  const name = `./${lib.split('/').at(-1)!.slice(0, -3)}`;
+  const file = save(`import { reducer, byte } from '${name}';
+type State = { props: ReturnType<typeof reducer> };
+/** @ensures Object.is(result, state.props.gap) */
+export function selectGap(state: State): number { return state.props.gap; }
+/** @ensures result === 'a' */
+export function selectName(state: State): string { return state.props.name; }
+/** @ensures result <= 255 */
+export function range(p: { x: typeof byte; y: number }): number { return p.x; }
+/** @ensures true */
+export function value(): number { return byte; }`);
+  const report = await verify([file]);
+  expect(report.verified).toEqual(['selectGap']);
+  expect(messages(report)).toEqual([
+    expect.stringContaining('byte is an imported constant whose value is unknown'),
+    expect.stringContaining('without aliases'),
+    'Postcondition failed',
+  ]);
+});
+
+test.each([
+  ["export const start: { gap: number } = { gap: 'x' };", "(typeof start)['gap']"],
+  ["export const [start] = [(): { gap: number } => ({ gap: 'x' })];", "ReturnType<typeof start>['gap']"],
+  ['export const start: { gap: number } = { gap: 1 };', "(typeof start)['gap']", 'f'],
+  ['export const [start] = [(): { gap: number } => ({ gap: 1 })];', "ReturnType<typeof start>['gap']", 'f'],
+])('an error in %s matters to the type %s', async (lib, type, ...verified) => {
+  const name = `./${save(lib).split('/').at(-1)!.slice(0, -3)}`;
+  const file = save(`import type { start } from '${name}';
+/** @ensures typeof result === 'number' */
+export function f(p: { v: ${type}; w: string }): number { return p.v; }`);
+  const report = await verify([file]);
+  expect(report.verified).toEqual(verified);
+  expect(messages(report)).toEqual(verified.length ? [] : [expect.stringMatching(/^TS2322 /)]);
+});

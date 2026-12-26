@@ -122,7 +122,6 @@ test.each([
   ['a value that a later statement replaces', declared + '-1;\n    this.n = 1;', undefined],
   ['a constant that breaks it', declared + '-1;', 'The constructor of Floor does not establish the class invariant'],
   ['an unknown argument', declared + 'v;', 'The constructor of Floor does not establish the class invariant'],
-  ['a field that it leaves out', 'if (v > 0) {\n      ' + declared + '1;\n    }', 'The field n can have no value here'],
 ])(
   'a constructor with %s is checked against the class invariant',
   async (_, body, message) => {
@@ -137,6 +136,21 @@ test.each([
   },
   60_000,
 );
+
+test('a constructor that may not set a field is reported, and no method can read the field', async () => {
+  const file = save(floor('if (v > 0) {\n      ' + declared + '1;\n    }', 'v'));
+  const unset = expect.stringContaining('n can be undefined in a new Floor');
+  const report = await verify([file]);
+  expect(report.diagnostics.map((d) => d.message)).toEqual([
+    expect.stringMatching(/^Cannot check the constructor\. n can be undefined in a new Floor/),
+    unset,
+  ]);
+  expect(report.verified).toEqual(['Base.one']);
+  expect(await verify([file], { isolated: true })).toMatchObject({
+    verified: ['Base.one'],
+    diagnostics: [{ message: unset }],
+  });
+});
 
 test('a constructor must keep the invariant of an argument', async () => {
   const code = floor(declared + 'other.n;', 'other').replace('{number} v', '{Floor} other');
