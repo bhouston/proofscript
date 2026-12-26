@@ -761,7 +761,9 @@ function emitOutputs(
       else guard(source, output, parsed, true);
       outputs.push(output);
     }
-  for (const path of files) {
+  // The loop also reaches the modules that it adds for their types.
+  const requested = new Set(files);
+  for (const path of requested) {
     const parsed = native.get(path);
     if (!parsed) continue;
     const source = program.getSourceFile(path)!;
@@ -769,14 +771,12 @@ function emitOutputs(
     const policy = (fn: ts.FunctionDeclaration) => signatures.get(names.get(fn)!)!.policy;
     let output: Output;
     try {
-      output = {
-        source: path.slice(0, -3),
-        name: basename(path, '.rts.ts'),
-        ...emit(source, checker, { parsed, policy }),
-      };
+      const { imported, ...text } = emit(source, checker, { parsed, policy });
+      output = { source: path.slice(0, -3), name: basename(path, '.rts.ts'), ...text };
+      for (const file of imported) requested.add(file + '.ts');
     } catch (e) {
       if (!(e instanceof Inexpressible)) throw e;
-      diagnostics.push(parsed.original({ ...e.loc, message: e.message }));
+      diagnostics.push(native.get(resolve(e.loc.file))!.original({ ...e.loc, message: e.message }));
       continue;
     }
     if (checkedExports) guard(source, output, parsed, false);
