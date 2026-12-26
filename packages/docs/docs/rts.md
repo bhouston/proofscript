@@ -240,13 +240,23 @@ export function priceOf(items: readonly Item[], tag: string, limit: int): int {
 }
 ```
 
+The contract of a function that returns an element can read its fields too:
+
+```ts
+/** @ensures result === undefined ? items.every((item) => item.tag !== tag) : result.tag === tag */
+export function byTag(items: readonly Item[], tag: string): Item | undefined {
+  return items.find((item) => item.tag === tag);
+}
+```
+
 - Read a field with `items[i].price` or `items[i].min.x`. The index must be valid, as for every array.
 - An element can have a name in `const item = items[i]`, in `for (const item of items)`, in `for (const [i, item] of items.entries())` and as the parameter of a callback. A pattern works in the same places, as in `for (const { price, tag: name } of items)`, without defaults and rest elements.
 - `every`, `some`, `find`, `findIndex` and `reduce` take callbacks over records. `map` does too if the callback returns a number or a bigint.
 - `const cheap = items.filter((item) => item.price < 10)` and `const rest = items.slice(1)` make a new array of the same records, with all of these uses. The result needs a `const` of its own.
 - The result of `find` can be `undefined`. Test it as in `if (hit)` or `hit === undefined`, or read a scalar field with `hit?.price`. `items[i] === undefined` says whether the index is outside the array.
 - Pass the array, or an element such as `items[i]`, to another checked function. For the array, both functions must declare each field with the same type.
-- An element is only a way to its fields. Comparing two elements, storing one with `let`, and returning an element or the array are rejected. So are `includes`, `indexOf`, spread and changes to the result of `filter` or `slice`. To return a match, return its index.
+- A function can return an element, as in `Item` or `Item | undefined`, or an array of elements, as in `readonly Item[]` or `Item[]`. The value is an element, `undefined`, the array, a `filter` or `slice` of it, or a call of another such function, also in `test ? items[0] : undefined`. Bind the call to a `const`, or return it. Each field needs the same type in the result as in the array. A new object needs an [inline result type](#verify-a-record-result).
+- An element is only a way to its fields. Comparing two elements and storing one with `let` are rejected. So are `includes`, `indexOf`, spread and changes to the result of `filter` or `slice`.
 - An element cannot be a condition if TypeScript accepts `''` or `0` for its type, as for `{ length: number }`. Compare it with `undefined`.
 - Elements that can be `null`, reading an array in a field of an element, generic functions, functions of a package and class methods are rejected too.
 

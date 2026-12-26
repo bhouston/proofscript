@@ -22,7 +22,7 @@ RattleScript is the version in this repository. The other revisions are [LemmaSc
 | Gap in RattleScript                                              | Tools that do it                                                     | Issue                                                       |
 | ---------------------------------------------------------------- | -------------------------------------------------------------------- | ----------------------------------------------------------- |
 | `null` for records, `?.`, and methods                            | LemmaScript                                                          | [#525](https://github.com/bhouston/rattlescript/issues/525) |
-| Storing, comparing and returning the objects in an array         | LemmaScript, RefScript, and Theorem, formver-ts and esverify in part | [#598](https://github.com/bhouston/rattlescript/issues/598) |
+| Storing and comparing the objects in an array                    | LemmaScript, RefScript, and Theorem, formver-ts and esverify in part | [#598](https://github.com/bhouston/rattlescript/issues/598) |
 | Writes to object parameters                                      | Theorem, RefScript                                                   | [#490](https://github.com/bhouston/rattlescript/issues/490) |
 | Tagged union parameters and `switch`                             | LemmaScript, Theorem, formver-ts. RefScript has unions               | [#492](https://github.com/bhouston/rattlescript/issues/492) |
 | Fields and callbacks on a type parameter                         | LemmaScript, Theorem, formver-ts, RefScript                          | [#392](https://github.com/bhouston/rattlescript/issues/392) |
