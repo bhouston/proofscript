@@ -282,6 +282,8 @@ export function toText(value: Typed, node: ts.Node, fail: (node: ts.Node, messag
   return { loc, kind: 'string', method: 'String', args: [operand] };
 }
 
+const kindOf = (base: Sort) => (numeric(base) ? 'number' : base);
+
 /** Type and lower `a op b`; shared by binary expressions and desugared compound assignments. */
 export function binary(
   node: ts.Node,
@@ -299,6 +301,13 @@ export function binary(
   const loose = /^[!]?==?$/.test(operator) && operator.length === 2 && [a, b].some(({ sort }) => !sortParts(sort).base);
   if ([a, b].some(({ sort }) => sort === 'unknown') && !loose && operator !== '===' && operator !== '!==')
     fail(node, untested(operator));
+  const [one, two] = [a, b].map(({ sort }) => sortParts(sort).base);
+  if ((operator === '==' || operator === '!=') && one && two && one !== two && !(numeric(one) && numeric(two)))
+    if (![one, two].some((base) => isGeneric(base) || base === 'unknown'))
+      fail(
+        node,
+        `${operator} between ${kindOf(one)} and ${kindOf(two)} is unsupported, because it converts a value. Convert it yourself, and use ${operator}=`,
+      );
   if ((operator === '&&' || operator === '||') && (a.sort !== 'boolean' || b.sort !== 'boolean')) {
     const { base, ...nil } = sortParts(a.sort);
     if (a.sort === 'object' || b.sort === 'object') fail(node, references);

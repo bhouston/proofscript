@@ -50,6 +50,20 @@ test('refined fields, arguments and results share the mixed numeric rules', asyn
   );
 });
 
+test('a float32 field that only a library contract reads keeps its precision', async () => {
+  // No float32 is equal to 0.1.
+  const pack = (type: string) => `interface Meter {
+    readonly value: ${type};
+    /** @requires this.value !== 0.1 */
+    read(): float64;
+  }`;
+  const source = 'function read(m: Meter): float64 {return m.read();}';
+  expect((await check(source, pack('float32'))).verified).toEqual(['read']);
+  expect((await check(source, pack('float64'))).diagnostics.map((d) => d.message)).toEqual([
+    'Precondition failed calling Meter.read',
+  ]);
+});
+
 test('checks integer boundaries, narrower clauses, typed index signatures and negative search keys', async () => {
   const report = await check(`
     function search(a: Uint32Array): int ensures result === -1; {return a.indexOf(-1);}
