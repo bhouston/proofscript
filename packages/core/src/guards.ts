@@ -55,6 +55,12 @@ const hidesRecords = (e: Expr, names: (string | undefined)[]): boolean =>
   (e.kind === 'index' && e.name.includes('[]') && names.some((n) => n && sourceNames(n) === arrayName(e.name))) ||
   children(e).some((child) => hidesRecords(child, names));
 
+/** A name as a guard writes it. The names with # are those of the result and of the position in `numericRefinement`. */
+const written = (name: string) =>
+  sourceNames(name)
+    .replace(/^#return\b/, returned)
+    .replace(/^#element$/, '__rattlescript_i');
+
 // Emit only the executable fragment. In particular, a verified specification
 // call cannot be retained because its definition is erased from the module.
 function predicate(e: Expr): string | undefined {
@@ -67,12 +73,19 @@ function predicate(e: Expr): string | undefined {
       if (typeof e.value === 'string') return JSON.stringify(e.value);
       return String(e.value) + (typeof e.value === 'bigint' ? 'n' : '');
     case 'var':
-      return sourceNames(e.name);
+      return written(e.name);
     case 'length':
-      return sourceNames(arrayName(e.name)) + '.length';
+      return written(arrayName(e.name)) + '.length';
     case 'index': {
       const i = predicate(e.index);
-      return i && elementName(sourceNames(e.name), i);
+      return i && elementName(written(e.name), i);
+    }
+    case 'quantifier': {
+      // The type of the elements of an array. The checks before this one have found that each is there.
+      const body = e.name === '#element' && e.upper.kind === 'length' && predicate(e.body);
+      if (!body) return;
+      const array = written(arrayName((e.upper as Expr & { kind: 'length' }).name));
+      return `globalThis.Array.prototype.every.call(${array}, (__rattlescript_cell, __rattlescript_i) => ${body})`;
     }
     case 'convert':
       return predicate(e.operand);
@@ -319,7 +332,7 @@ export function guardExports(
       ...fn.ensures.map(({ expr, refinement, result }) =>
         clause(expr, 'postcondition', (text) =>
           refinement
-            ? (payload.length ? `!${returned}.ok || ` : '') + text.replaceAll(result, returned)
+            ? (payload.length ? `!${returned}.ok || ` : '') + text
             : `((${sourceNames(result)}) => ${text})(${returned})`,
         ),
       ),
