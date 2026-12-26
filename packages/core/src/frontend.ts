@@ -1839,6 +1839,14 @@ export function lower(
   const assigned = new Map<string, ts.Node>();
   const written = new Map<ts.SourceFile, Unsupported | ModuleWrites>();
   const script = sources.some((file) => !isModule(file, checker));
+  // The bodies that a report lists as trusted. A function that was rejected is code like any other.
+  const trustedBodies = new Set<ts.Node>(
+    statementsOnly
+      ? sources.flatMap((file) => file.statements.flatMap((node) => trustedBody(node) ?? []))
+      : [...signatures.values()].flatMap(({ fn, declaration }) =>
+          assumed.has(fn.name) && !unsupported.has(fn.name) ? declaration.body! : [],
+        ),
+  );
   // The names of the functions are only looked at if a file was rejected, so any of them can have such code.
   for (const file of projected ? [] : new Set([...(statementsOnly ? sources : unread), ...loaded]))
     try {
@@ -1849,10 +1857,11 @@ export function lower(
         const name = declaration && names.get(declaration);
         if (name) assigned.set(name, id);
       });
-      const found = replacesDeclarations(file, script);
+      const found = replacesDeclarations(file, script, trustedBodies);
       if (found) attempt(() => fail(found, replacesNames(found)));
       const writes = moduleWrites(file);
       for (const name of writes.properties) replaced.add(name);
+      for (const [body, problem] of writes.refused) if (!trustedBodies.has(body)) unknown ??= problem;
       written.set(file, writes);
     } catch (e) {
       if (!(e instanceof Unsupported)) throw e;

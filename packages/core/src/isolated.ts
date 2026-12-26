@@ -19,15 +19,7 @@ import { tableOf, tableProblem } from './constant-tables.js';
 import { viewClause } from './lower-views.js';
 import { Methods, reserved, stable, isStaticMember } from './methods.js';
 import { contractCalls, moduleWrites } from './module-writes.js';
-import {
-  bodyClause,
-  bodyComments,
-  bodyTags,
-  forEachRead,
-  strayTag,
-  trustedBody,
-  hasContractTag,
-} from './contract-expression.js';
+import { bodyClause, bodyComments, bodyTags, strayTag, trustedBody, hasContractTag } from './contract-expression.js';
 import type { Diagnostic, ProofDiagnostic } from './ir.js';
 import { constArrow, type CheckedFunction } from './module-scope.js';
 import type { Parsed } from './syntax.js';
@@ -256,7 +248,8 @@ function calleeName(node: ts.Node) {
 function useOf(node: ts.Node, test: (statement: ts.Node) => boolean): ts.Identifier | undefined {
   const property = ts.isPropertyAccessExpression(node.parent) && node.parent.name === node;
   if (ts.isIdentifier(node) && !property && bindingsOf(node).some((name) => test(topLevel(name)))) return node;
-  return forEachRead(node, (child) => useOf(child, test));
+  const body = trustedBody(node);
+  return ts.forEachChild(node, (child) => (child === body ? undefined : useOf(child, test)));
 }
 
 /** Leave out the statements that use one that is left out, directly or through others. */

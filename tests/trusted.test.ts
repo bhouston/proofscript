@@ -226,6 +226,19 @@ test('code that gives the function another value is reported', async () => {
   expect((await check(one + use)).verified).toEqual(['f']);
 });
 
+test('the body of a function that is not trusted after all can change a built-in object', async () => {
+  const code = (type: string) => `/** @trusted
+ * @ensures true */
+export function patch(x: ${type}): number { eval(''); Math.abs = () => 5; return 1; }
+/** @ensures result === 1 */
+export function f(): number { return Math.abs(-1); }
+export class Part { x = 1; }
+`;
+  expect(await check(code('number'))).toMatchObject({ verified: ['f'], trusted: ['patch'], problems: [] });
+  // An array that it can change is an error.
+  expect(await check(code('number[]'))).toMatchObject({ verified: [] });
+});
+
 test('a method cannot run a trusted body', async () => {
   const code = `/** @trusted
  * @returns {number}

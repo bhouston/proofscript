@@ -278,12 +278,6 @@ export function readParts(fn: ts.FunctionLikeDeclaration): ts.Node[] {
   return [...(fn.typeParameters ?? []), ...fn.parameters, ...(fn.type ? [fn.type] : []), ...clauses];
 }
 
-/** Visit the children of a node, without the body of a trusted function. */
-export function forEachRead<T>(node: ts.Node, visit: (child: ts.Node) => T | undefined): T | undefined {
-  const body = trustedBody(node);
-  return ts.forEachChild(node, (child) => (child === body ? undefined : visit(child)));
-}
-
 /** Whether a declaration has a contract, also in a comment inside it. */
 export const hasContractTag = (node: ts.Node) =>
   /@(?:requires|ensures|invariant|snapshot|reads|writes|preserves)\b/.test(node.getFullText());
