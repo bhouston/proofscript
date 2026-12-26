@@ -1,5 +1,5 @@
 import ts from 'typescript';
-import { isClassField } from './class-fields.js';
+import { ambient, isClassField } from './class-fields.js';
 import { unwrap } from './constant-tables.js';
 import { hasContractTag } from './contract-expression.js';
 import { nilOf } from './declared-sorts.js';
@@ -42,6 +42,9 @@ const runsCallback =
 /** Built-in functions that read the fields of an argument. */
 const readsArgument =
   /^(Object\.(values|entries|assign|getOwnPropertyDescriptors?)|Reflect\.get|JSON\.stringify|Array\.from|structuredClone|Number|String)$/;
+
+/** Whether a type leaves out undefined. The type any is trusted, as in a store. */
+const hasValue = (type: ts.Type) => !!(type.flags & ts.TypeFlags.Any) || !nilOf(type).undefined;
 
 /** A class and its base classes, up to one that is built in or cannot be told. */
 function lineage(cls: ts.ClassLikeDeclaration, checker: ts.TypeChecker) {
@@ -91,6 +94,9 @@ function tested(node: ts.Node): boolean {
   const { kind } = parent.operatorToken;
   if (equal.includes(kind) || unequal.includes(kind)) return true;
   if (kind === AmpersandAmpersandToken) return tested(parent);
+  // `this.x ??= 1`
+  if (kind === ts.SyntaxKind.BarBarEqualsToken || kind === ts.SyntaxKind.QuestionQuestionEqualsToken)
+    return parent.left === node;
   return (kind === BarBarToken || kind === QuestionQuestionToken) && (parent.left === node || tested(parent));
 }
 
@@ -132,8 +138,9 @@ function earlyRead(
   for (const property of instance ? checker.getPropertiesOfType(instance) : []) {
     const d = property.valueDeclaration;
     if (!d || !isClassField(d) || property.flags & ts.SymbolFlags.Optional) continue;
-    // A base class that is not in the chain is trusted to set its fields.
-    if (!chain.includes(ts.findAncestor(d, ts.isClassLike)!)) continue;
+    // A base class that is not in the chain is trusted to set its fields, and so is one without a source.
+    const owner = ts.findAncestor(d, ts.isClassLike)!;
+    if (!chain.includes(owner) || ambient(owner)) continue;
     const given = ts.isBinaryExpression(d) ? ts.getJSDocType(d) : (d.type ?? ts.getJSDocType(d));
     const declared = given && checker.getTypeFromTypeNode(given);
     if (declared && (declared.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown) || nilOf(declared).undefined)) continue;
@@ -166,10 +173,17 @@ function earlyRead(
     if (!code || hasContractTag(code)) found ??= { node, key };
   };
   const readAll = (node: ts.Node) => fields.forEach((key) => read(node, key));
-  const member = (key: string, from = 0) => {
+  /** The member with a name, and of an accessor pair the getter, unless that is skipped. */
+  const member = (key: string, from = 0, skip = ts.SyntaxKind.SetAccessor) => {
     for (const at of chain.slice(from))
       for (const m of at.members)
-        if (m.name && !isStaticMember(m) && memberKey(m.name) === key && !(ts.isMethodDeclaration(m) && !m.body))
+        if (
+          m.name &&
+          m.kind !== skip &&
+          !isStaticMember(m) &&
+          memberKey(m.name) === key &&
+          !(ts.isMethodDeclaration(m) && !m.body)
+        )
           return m;
   };
   const keyOf = (node: ts.PropertyAccessExpression | ts.ElementAccessExpression) => {
@@ -277,11 +291,13 @@ function earlyRead(
   /** Run code with its arguments. */
   function run({ code, self }: Run, args: (Known | undefined)[]) {
     if (!set || found || running.has(code)) return;
-    if (![...fields].some((key) => !set!.has(key))) return;
+    if (![...fields, ...held.keys()].some(missing)) return;
     // Other code does not have the object.
     if (!self && !args.some(Boolean) && !within(code)) return;
     const id = [
       ...[...set].filter((key) => typeof key === 'string'),
+      '',
+      ...[...held.keys()].filter(missing).map((symbol) => symbol.valueDeclaration?.pos),
       '',
       ...args.map((a) => (typeof a === 'object' ? a.code.pos : a)),
     ].join();
@@ -291,6 +307,7 @@ function earlyRead(
       return;
     }
     running.add(code);
+    const start = copy(set);
     const outer = [exits, breaks] as const;
     exits = [];
     breaks = [];
@@ -304,6 +321,9 @@ function earlyRead(
     });
     visit(code.body, self);
     set = exits.reduce(both, set);
+    // The rest of an async function or a generator runs later.
+    if (ts.getCombinedModifierFlags(code) & ts.ModifierFlags.Async || ('asteriskToken' in code && code.asteriskToken))
+      set = both(start, set);
     [exits, breaks] = outer;
     running.delete(code);
     done.set(code, (done.get(code) ?? new Map()).set(id, { fields: copy(set) }));
@@ -322,6 +342,7 @@ function earlyRead(
     if (ts.isPrefixUnaryExpression(node) && node.operator === ExclamationToken) assume(node.operand, !holds, self);
     else if (ts.isIdentifier(node) && holds) {
       const symbol = resolveSymbol(node, checker);
+      if (symbol && missing(symbol)) set?.add(held.get(symbol)!);
       if (symbol) set?.add(symbol);
     } else if (isAccess(node) && holds && known(node.expression, self) === 'object')
       set?.add(missingField(node, self) ?? '');
@@ -335,6 +356,9 @@ function earlyRead(
       const strict = kind === EqualsEqualsEqualsToken || kind === ExclamationEqualsEqualsToken;
       if (nil === 'undefined' || (nil === ts.SyntaxKind.NullKeyword && !strict))
         if ((holds ? unequal : equal).includes(kind)) assume(node.left, true, self);
+      // `this.x === value` holds only for a value. A type `any` says nothing about it.
+      const other = checker.getTypeAtLocation(right);
+      if ((holds ? equal : unequal).includes(kind) && strict && !nilOf(other).undefined) assume(node.left, true, self);
     }
   }
 
@@ -403,11 +427,15 @@ function earlyRead(
 
   function assign(target: ts.Expression, self: boolean, value?: Known) {
     const node = unwrap(target);
-    if (isAccess(node) && known(node.expression, self) === 'object') {
+    const above =
+      isAccess(node) && node.expression.kind === ts.SyntaxKind.SuperKeyword
+        ? chain.indexOf(ts.findAncestor(node, ts.isClassLike)!) + 1
+        : 0;
+    if (isAccess(node) && (above || known(node.expression, self) === 'object')) {
       if (ts.isElementAccessExpression(node)) visit(node.argumentExpression, self);
       const key = keyOf(node);
       if (key === undefined) return;
-      const m = member(key);
+      const m = member(key, above, ts.SyntaxKind.GetAccessor);
       if (m && ts.isSetAccessorDeclaration(m) && hasBody(m)) run({ code: m, self: true }, [value]);
       else {
         set?.add(key);
@@ -518,12 +546,17 @@ function earlyRead(
     if (!ts.isIdentifier(object) || (object.text !== 'Object' && object.text !== 'Reflect')) return false;
     if (name === 'defineProperty' && args[1] && ts.isStringLiteralLike(args[1])) set?.add(args[1].text);
     else if (name === 'assign' || name === 'defineProperties') {
-      for (const arg of args.slice(1))
-        if (ts.isObjectLiteralExpression(arg))
-          for (const p of arg.properties) {
-            const key = p.name && memberKey(p.name);
-            if (key !== undefined) set?.add(key);
-          }
+      for (const type of args.slice(1).map((arg) => checker.getTypeAtLocation(arg))) {
+        // Options without a type are trusted to have every field, as in a store under a calculated key.
+        if (type.flags & ts.TypeFlags.Any) fields.forEach((key) => set?.add(key));
+        for (const p of checker.getPropertiesOfType(type))
+          if (
+            p.flags & ts.SymbolFlags.Property &&
+            !(p.flags & ts.SymbolFlags.Optional) &&
+            hasValue(checker.getTypeOfSymbol(p))
+          )
+            set?.add(p.name);
+      }
     } else return false;
     return true;
   }
@@ -533,6 +566,11 @@ function earlyRead(
     breaks.push({ states });
     const before = copy(set);
     code();
+    // The next round starts with what this one leaves in a variable.
+    const after = set;
+    set = states.reduce(both, both(before, set));
+    code();
+    set = both(after, set);
     breaks.pop();
     set = states.reduce(both, once ? set : (both(before, set) ?? before));
   }
@@ -549,7 +587,7 @@ function earlyRead(
       if (converts || ts.isTemplateSpan(parent) || ts.isForOfStatement(parent)) readAll(node);
       return;
     }
-    if (ts.isTypeNode(node) || isFunctionValue(node) || ts.isFunctionDeclaration(node) || ts.isClassLike(node)) return;
+    if (ts.isTypeNode(node) || ts.isFunctionLike(node) || ts.isClassLike(node)) return;
     const next = (child: ts.Node | undefined) => child && visit(child, self);
     if (ts.isCallExpression(node) || ts.isNewExpression(node)) {
       if (ts.isCallExpression(node) && ts.isOptionalChain(node)) maybe(() => call(node, self));
@@ -586,7 +624,7 @@ function earlyRead(
       } else if (lazyStore.includes(op)) {
         next(node.left);
         maybe(() => next(node.right));
-        assign(node.left, self);
+        if (op !== ts.SyntaxKind.AmpersandAmpersandEqualsToken) assign(node.left, self);
       } else if (op >= ts.SyntaxKind.FirstAssignment && op <= ts.SyntaxKind.LastAssignment) {
         next(node.left);
         next(node.right);
@@ -662,7 +700,7 @@ function earlyRead(
       }
       breaks.pop();
       if (clauses.some(ts.isDefaultClause)) set = states.reduce(both, end);
-      else set = before;
+      else set = both(before, states.reduce(both, end));
     } else if (ts.isTryStatement(node)) {
       const before = copy(set);
       next(node.tryBlock);
@@ -676,7 +714,7 @@ function earlyRead(
         const after = set;
         set = copy(before);
         next(node.finallyBlock);
-        set = after && set && new Set([...after, ...set]);
+        set = after && set && new Set([...after, ...[...set].filter((key) => !before!.has(key))]);
       }
     } else if (ts.isReturnStatement(node)) {
       next(node.expression);
@@ -690,10 +728,14 @@ function earlyRead(
         states.push(copy(set));
       set = undefined;
     } else if (ts.isTaggedTemplateExpression(node)) {
-      ts.forEachChild(node, next);
+      // The tag gets each value as an argument. Nothing turns one into a string.
+      next(node.tag);
+      const values = ts.isTemplateExpression(node.template)
+        ? node.template.templateSpans.map(({ expression }) => expression)
+        : [];
+      for (const value of values) if (known(value, self) !== 'object') next(value);
       const tag = known(node.tag, self);
-      const spans = ts.isTemplateExpression(node.template) ? node.template.templateSpans : [];
-      if (typeof tag === 'object') run(tag, [undefined, ...spans.map(({ expression }) => known(expression, self))]);
+      if (typeof tag === 'object') run(tag, [undefined, ...values.map((value) => known(value, self))]);
     } else if (ts.isLabeledStatement(node)) loop(() => next(node.statement), true);
     else if (ts.isDeleteExpression(node)) {
       const target = unwrap(node.expression);

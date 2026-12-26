@@ -109,6 +109,126 @@ describe.each([false, true])('isolated: %s', (isolated) => {
   });
 });
 
+// Each verifies if `x` is set at the top.
+const S = 'const s = this;';
+const some =
+  '/** @returns {{ x?: number }} */ function some(/** @type {number} */ a) { return a > 5 ? { x: a } : {}; }';
+const twins: [name: string, body: string, members?: string, before?: string][] = [
+  ['an object method that returns', `${S} const o = { m() { return 1; } }; this.y = s.x; o.m(); this.x = a;`],
+  ['an object method that sets it later', `${S} const o = { m() { s.x = 1; } }; this.y = s.x; o.m(); this.x = a;`],
+  [
+    'a setter after its getter',
+    'this.y = 0; this.v = 1; this.x = a;',
+    'get v() { return 1; } set v(/** @type {number} */ n) { this.y = this.x; }',
+  ],
+  [
+    'a getter after its setter',
+    'this.y = this.v; this.x = a;',
+    'set v(/** @type {number} */ n) {} get v() { return this.x; }',
+  ],
+  ['a switch without default', `${S} let t = 0; switch (a) { case 1: t = s.x; } this.y = t; this.x = a;`],
+  ['finally', `${S} let t = 0; try { t = s.x; } finally { a++; } this.y = t; this.x = a;`],
+  [
+    'the second round of a loop',
+    `${S} let t = 0; this.y = 0; for (let i = 0; i < 2; i++) { this.y = t; t = s.x; } this.x = a;`,
+  ],
+  [
+    'the second round after continue',
+    `${S} let t = 0; this.y = 0; for (let i = 0; i < 2; i++) { this.y = t; t = s.x; if (a) continue; } this.x = a;`,
+  ],
+  [
+    'a function that runs again',
+    `${S} let t = 0; this.y = 0; const g = () => { this.y = t; }; g(); t = s.x; g(); this.x = a;`,
+  ],
+  [
+    'a function that runs when each field is set',
+    `${S} this.y = 0; const t = s.x; this.x = a; const g = () => { this.y = t; }; g();`,
+  ],
+  ['an async method', 'this.init(); this.y = this.x; this.x = a;', 'async init() { await null; this.x = 1; }'],
+  ['a generator', 'this.init(); this.y = this.x; this.x = a;', '*init() { this.x = 1; }'],
+  [
+    'a tagged template',
+    'this.y = tag`${this}`; this.x = a;',
+    '',
+    '/** @param {TemplateStringsArray} _ @param {C} c */ function tag(_, c) { return c.x; }',
+  ],
+  ['Object.assign with an optional field', 'Object.assign(this, some(a)); this.y = this.x; this.x = a;', '', some],
+];
+
+describe.each([false, true])('with a twin that sets the field first, isolated: %s', (isolated) => {
+  test.each(twins)('%s', async (_, body, members, before) => {
+    const bad = await check(js(body, members, before), { isolated });
+    expect(bad.verified).toEqual([]);
+    expect(bad.diagnostics.map((d) => d.message).join('\n')).toMatch(early);
+    const good = await check(js('this.x = a; ' + body, members, before), { isolated });
+    expect(good.verified, JSON.stringify(good.diagnostics)).toEqual(['C.read']);
+  });
+
+  const fields = '/** @type {number} */\nx;\n/** @type {number} */\ny;';
+  // The second constructor differs only in a read that can give undefined.
+  test.each<[name: string, good: string, bad: string, members?: string, before?: string]>([
+    [
+      'an object method that runs later',
+      `${S} const o = { m() { return s.x; } }; this.x = a; this.y = o.m();`,
+      `${S} const o = { m() { return s.x; } }; this.y = o.m(); this.x = a;`,
+    ],
+    [
+      'a setter that returns early for the same value',
+      'this.v = a; this.y = this.x;',
+      'this.y = this.x; this.v = a;',
+      'get v() { return this.x; } set v(/** @type {number} */ n) { if (this.x === n) return; this.x = n; }',
+    ],
+    [
+      'a setter that reads the old value first',
+      'this.v = a; this.y = this.x;',
+      'this.y = this.x; this.v = a;',
+      'get v() { return this.x; } set v(/** @type {number} */ n) { const old = this.x; if (old === n) return; this.x = n; }',
+    ],
+    ['??=', 'this.x ??= a; this.y = this.x;', 'this.x &&= a; this.y = this.x;'],
+    ['||=', 'this.x ||= a; this.y = this.x;', 'this.y = this.x; this.x ||= a;'],
+    [
+      'Object.assign with a typed object',
+      'Object.assign(this, some(a)); this.y = this.x;',
+      'this.y = this.x; Object.assign(this, some(a));',
+      '',
+      'const some = (/** @type {number} */ x) => ({ x });',
+    ],
+    [
+      'Object.assign with options of any type',
+      'Object.assign(this, some); this.y = this.x;',
+      'this.y = this.x; Object.assign(this, some);',
+      '',
+      '/** @type {any} */\nconst some = JSON.parse(\'{"x":1}\');',
+    ],
+  ])('accepts %s', async (_, good, bad, members = '', before = '') => {
+    const report = await check(js(good, `${fields} ${members}`, before), { isolated });
+    expect(report.verified, JSON.stringify(report.diagnostics)).toEqual(['C.read']);
+    const rejected = await check(js(bad, `${fields} ${members}`, before), { isolated });
+    expect(rejected.verified).toEqual([]);
+    expect(rejected.diagnostics.map((d) => d.message).join('\n')).toMatch(early);
+  });
+});
+
+test('trusts the fields of a class without a source, and follows a store through super', async () => {
+  const contract = '/** @ensures result === true */';
+  const source = (base: string, body: string) => `${base}
+export class C extends B {
+  y: number;
+  constructor() { super(); ${body} }
+}
+${contract}
+export function f(c: C): boolean { return typeof c.y === 'number'; }`;
+  const read = 'this.y = this.x;';
+  const declared = await check(source('declare class B { x: number; constructor(); }', read), { ext: 'ts' });
+  expect(declared.verified, JSON.stringify(declared.diagnostics)).toEqual(['f']);
+  const written = 'class B { x!: number; set v(n: number) { this.x = n; } }';
+  const missing = await check(source(written, `const s = this; this.y = s.x;`), { ext: 'ts' });
+  expect(missing.verified).toEqual([]);
+  expect(missing.diagnostics.map((d) => d.message).join('\n')).toMatch(early);
+  const stored = await check(source(written, `super.v = 1; const s = this; this.y = s.x;`), { ext: 'ts' });
+  expect(stored.verified, JSON.stringify(stored.diagnostics)).toEqual(['f']);
+});
+
 const inTypeScript = (body: string) => `export class C {
   x: number;
   y: number;

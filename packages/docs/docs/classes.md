@@ -162,11 +162,27 @@ export class Span {
 }
 ```
 
-RattleScript follows the code that `new` runs: base classes, class fields in their order, the constructor, and the methods, getters, callbacks and functions that they call. If a field can be read before it is set, everything that relies on the class, a base class of it or one of its objects is rejected with `` `start` is read before the constructor sets it ``. Move `this.start = start` to the top, or give the field an initial value. If a value can be missing, add `undefined` to the type of the field.
+RattleScript looks for the common forms of this mistake. It follows the code that `new` runs, in its order:
+
+- base classes, class fields and the constructor
+- the methods, getters and setters that they use through `this`, `super` or a local name for `this`
+- functions that they call by name, with `this` or an object that holds it as an argument
+- local functions, and callbacks of built-in methods such as `forEach`
+
+If it finds a field that can be read before it is set, everything that relies on the class, a base class of it or one of its objects is rejected with `` `start` is read before the constructor sets it ``. Move `this.start = start` to the top, or give the field an initial value. If a value can be missing, add `undefined` to the type of the field.
 
 A read that only tests the value is accepted, as in `if (this.cache === undefined)`. With `--isolated`, RattleScript looks at the classes with contracts and at those whose members they use, in the checked file and the files that it imports.
 
-It does not find a read under a key that is only known at run time, in code without a source such as a package with only a `.d.ts` file, or through an object that already existed, as in `parent.child = this; parent.update()`. Pass `this` to such code when each field is set.
+**Other ways to read a field early are not found,** and a proof can then rely on a field that is `undefined`. Examples are:
+
+- a function that gets `this` as an argument of `bind` or `apply`, or that comes from a list, a pattern or `import * as`
+- `this` in a list, a `Map`, a static field or a variable of the module
+- a local name that is `this` only in some cases, or that gets another value later
+- a pattern such as `({ start: this.next } = this)`
+- a key that is only known at run time
+- code without a source, such as a package with only a `.d.ts` file. Its classes are trusted to set their fields.
+
+Set each field at the top of the constructor, before `this` goes to other code.
 
 ### `throw` in a method
 
