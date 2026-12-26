@@ -76,7 +76,15 @@ function connectedFiles(
   const edges = new Map<string, Set<string>>();
   const types = new Set<string>();
   function* imports(file: string) {
-    for (const node of program.getSourceFile(file)?.statements ?? []) {
+    const source = program.getSourceFile(file);
+    const written = [
+      ...(source?.statements ?? []),
+      // `@import` tags, and types such as `import('./b.js').T`. TypeScript lists every specifier that it resolves.
+      ...((source as { imports?: ts.StringLiteralLike[] } | undefined)?.imports ?? [])
+        .map(({ parent }) => parent)
+        .filter((node) => ts.isJSDocImportTag(node) || ts.isLiteralTypeNode(node)),
+    ];
+    for (const node of written) {
       const specifier = moduleSpecifier(node);
       const target = specifier && checker.getSymbolAtLocation(specifier)?.declarations?.find(ts.isSourceFile);
       if (!target || (!relativePath(specifier.text) && !aliased(target))) continue;
@@ -848,20 +856,23 @@ function emitOutputs(
   return { outputs, diagnostics };
 }
 
-// Contracts in the files that are only read for their types. Nothing that runs depends on them.
-function unreadContracts({ loaded, groups, types }: NonNullable<Checked['checked']>) {
+// Contracts in the files that are only read for their types. Nothing that runs depends on them. TypeScript reads a
+// declaration file in place of the JavaScript next to it, which a checked method can still use.
+function unreadContracts({ loaded, groups, types }: NonNullable<Checked['checked']>, used: ReadonlySet<string>) {
   const { program, native } = loaded;
   const checker = program.getTypeChecker();
   const read = new Set(groups.flatMap((group) => group.files));
-  return types.flatMap((path) => {
-    const source = read.has(path) ? undefined : program.getSourceFile(path);
-    if (!source || source.isDeclarationFile) return [];
+  return [...new Set([...types, ...used])].flatMap((path) => {
+    if (read.has(path)) return [];
+    const known = program.getSourceFile(path);
+    const source = known ?? ts.createSourceFile(path, ts.sys.readFile(path) ?? '', ts.ScriptTarget.ES2022, true);
+    if (source.isDeclarationFile) return [];
     const members = source.statements
       .flatMap((node): ts.Node[] => (ts.isClassDeclaration(node) ? [...node.members] : [node]))
       .filter(
         (node) => !ts.isInterfaceDeclaration(node) && !ts.isTypeAliasDeclaration(node) && !ts.isImportDeclaration(node),
       )
-      .filter((node) => hasContractTag(node) || contracted(node, checker));
+      .filter((node) => hasContractTag(node) || (known && contracted(node, checker)));
     const invariants = source.statements.filter((node) => ts.isClassDeclaration(node) && classInvariants(node).length);
     const contracts = members.length + invariants.length;
     return contracts ? [{ file: native.has(path) ? path.slice(0, -3) : path, contracts }] : [];
@@ -907,8 +918,7 @@ export async function analyze(
     kinds,
   });
   const { review, assumptions, evidence, tests } = collectors;
-  const typesOnly = checked ? unreadContracts(checked) : [];
-  let total = typesOnly.reduce((sum, { contracts }) => sum + contracts, unchecked);
+  let total = unchecked;
   assumptions?.push(...found.assumptions);
   evidence?.push(...found.evidence);
   tests?.cases.push(...found.cases);
@@ -925,6 +935,7 @@ export async function analyze(
     new Set([...files, ...checked.running]),
   );
   diagnostics.push(...selected.diagnostics);
+  const used = new Set<string>();
   if (selected.classes.roots.length) {
     const methods = await checkClasses(selected.classes, checkSettings(config, true), collectors, found.cases.length);
     assumptions?.push(...methods.assumptions);
@@ -937,7 +948,11 @@ export async function analyze(
     diagnostics.push(...methods.diagnostics);
     total += methods.unchecked;
     for (const type of methods.unmodeled) unmodeled.add(type);
+    for (const file of methods.checked?.loaded.used ?? []) if (!selected.classes.generated.has(file)) used.add(file);
   }
+  // An isolated check reports only on its own files, also for an import that runs.
+  const typesOnly = config.isolated ? [] : unreadContracts(checked, used);
+  for (const { contracts } of typesOnly) total += contracts;
   diagnostics.push(...explainUnapproved(loaded.unapproved, unmodeled));
   const built = build && !diagnostics.length ? emitOutputs(checked, config.checkedExports) : undefined;
   if (built) diagnostics.push(...built.diagnostics);

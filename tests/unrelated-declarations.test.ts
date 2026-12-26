@@ -626,6 +626,70 @@ export class Teller {
   });
 });
 
+test.each([
+  ['an @import tag', "/** @import { Account } from './b.js' */", 'Account', 'a.js'],
+  ['a namespace @import tag', "/** @import * as B from './b.js' */", 'B.Account', 'a.js'],
+  ['a type in JSDoc', '', "import('./b.js').Account", 'a.js'],
+  ['a typedef', "/** @typedef {import('./b.js').Account} Account */", 'Account', 'a.js'],
+  ['a type in TypeScript', "type Account = import('./b.js').Account;", 'Account', 'a.ts'],
+  ['an @import tag of a file with the tag', "/** @import { Account } from './c.js' */", 'Account', 'a.js'],
+])('contracts behind %s are counted', async (_, head, type, name) => {
+  const typed = name === 'a.ts';
+  const [file, , other] = save({
+    [name]: `${head}
+export class Teller {
+  /**${typed ? '' : ` @param {${type}} p\n   * @returns {number}\n   *`} @ensures true */
+  read(p${typed ? `: ${type}` : ''})${typed ? ': number' : ''} { return 1; }
+}`,
+    'c.js': "/** @typedef {import('./b.js').Account} Account */\nexport {};",
+    'b.js': '/** @invariant this.balance >= 1 */\nexport class Account {\n  balance = 0;\n}',
+  });
+  expect(await verify([file!])).toMatchObject({ unchecked: 1, typesOnly: [{ file: other, contracts: 1 }] });
+  // As an input of its own the file is checked.
+  expect(await verify([file!, other!])).not.toHaveProperty('typesOnly');
+});
+
+test('an invariant of a class with a declaration file next to it is counted', async () => {
+  const account = '/** @invariant this.balance >= 1 */\nexport class Account {\n  balance = 0;\n}';
+  const teller = `/** @import { Account } from './b.js' */
+export class Teller {
+  /** @param {Account} p
+   * @returns {boolean}
+   * @ensures result === true */
+  rich(p) { return p.balance >= 1; }
+}`;
+  const declared = 'export class Account { balance: number; }';
+  const [file, other] = save({ 'a.js': teller, 'b.js': account, 'b.d.ts': declared });
+  const verified = ['Teller.rich'];
+  expect(await verify([file!])).toEqual({
+    verified,
+    diagnostics: [],
+    unchecked: 1,
+    typesOnly: [{ file: other, contracts: 1 }],
+  });
+  // As an input of its own the file is checked.
+  const both = await verify([file!, other!]);
+  expect(both).not.toHaveProperty('typesOnly');
+  expect(both.diagnostics).toHaveLength(1);
+
+  const unread = teller.replace('p.balance >= 1', 'true');
+  const [plain] = save({ 'a.js': unread, 'b.js': account.replace(/^.*\n/, ''), 'b.d.ts': declared });
+  expect(await verify([plain!])).toEqual({ verified, diagnostics: [] });
+});
+
+test('an @import tag of a package or a file without contracts is not counted', async () => {
+  const [file] = save({
+    'a.js': `/** @import { SourceFile } from 'typescript'
+ * @import { K } from './b.js' */
+/** @param {bigint} x
+ * @returns {bigint}
+ * @ensures result === x */
+export function f(x) { return x; }`,
+    'b.js': '/** @typedef {bigint} K */\nexport {};',
+  });
+  expect(await verify([file!])).toEqual({ verified: ['f'], diagnostics: [] });
+});
+
 describe('a subclass in another file that overrides a method', () => {
   const get = 'get(): number { return -7; }';
   const load = "import { Counter } from './a.js';\n";

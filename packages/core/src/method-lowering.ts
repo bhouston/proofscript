@@ -13,6 +13,7 @@ import {
   primitive,
   type Policy,
 } from './declared-sorts.js';
+import { hasContractTag } from './contract-expression.js';
 import { FieldUsage, type MethodFields } from './field-access.js';
 import { unionMembers } from './field-types.js';
 // oxlint-disable-next-line import/no-cycle -- the verifier stages call each other; breaking the cycle needs a redesign
@@ -23,7 +24,7 @@ import type { Expr, Fn, HeapField, Param, Sort, Stmt } from './ir.js';
 import { standardCalls } from './isolated.js';
 // oxlint-disable-next-line import/no-cycle -- the verifier stages call each other; breaking the cycle needs a redesign
 import { invariantMethod } from './jsdoc.js';
-import { jsdocNumericName, numericAnnotationName, rejectLostType } from './jsdoc-numeric.js';
+import { jsdocNumericName, numericAnnotationName, numericClaim, rejectLostType } from './jsdoc-numeric.js';
 import type { Scope } from './loop-inference.js';
 import { refuseFeatures } from './refused-features.js';
 import {
@@ -900,6 +901,17 @@ function lowerWith(
         fail(
           node,
           `Getter ${object.object!.type!.name}.${node.name.text} is not a single return of an expression over fields, so it cannot be expanded`,
+        );
+      // A getter with a contract has a check of its own.
+      const claim = hasContractTag(getter) ? undefined : numericClaim(returnType(getter));
+      const key =
+        ts.isPropertyAccessExpression(value) && value.expression.kind === ts.SyntaxKind.ThisKeyword
+          ? value.name.text
+          : undefined;
+      if (claim && (!key || jsdocNumericName(methods.fieldTypeNode(object.object!.type!, key)) !== claim))
+        fail(
+          node,
+          `The result type ${claim} of getter ${object.object!.type!.name}.${node.name.text} is not checked, because the getter has no contract. Add one, such as @ensures true, or use number`,
         );
       getters.add(getter);
       expandedGetters.add(getter);

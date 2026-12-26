@@ -518,6 +518,26 @@ export class A {
       await rejected({ 'a.ts': code(type) }, 'Arrays of number | null are unsupported');
   });
 
+  test('a typedef above a generic class does not name its type parameters', async () => {
+    const code = (post: string, type = 'Ps') => ({
+      'a.js': `export class P { constructor() { /** @type {number} */ this.v = 1; } }
+/** @typedef {Array<P>} Ps */
+/** @template P */
+export class A {
+  /** @param {${type}} ps
+   * @returns {number}
+   * @requires ps.length === 2
+   * @ensures ${post} */
+  m(ps) { return ps[0].v; }
+}`,
+    });
+    expect(await check(code('Object.is(result, ps[0].v)'))).toEqual(verified);
+    expect(await check(code('Object.is(result, ps[1].v)'))).toEqual(failed);
+    const own = await check(code('true', 'Array<P>'));
+    expect(own.verified).toEqual([]);
+    expect(own.messages).toContainEqual(expect.stringContaining('Arrays of P are unsupported'));
+  });
+
   test('parentheses around the elements mean nothing', async () => {
     const code = (post: string) => `import type { uint8 } from '@rattlescript/core';
 export class A {

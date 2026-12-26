@@ -3,7 +3,14 @@ import { methodFile } from './extensions.js';
 // oxlint-disable-next-line import/no-cycle -- the verifier stages call each other; breaking the cycle needs a redesign
 import { lowerMethod, permittedPaths, type LoweredMethod } from './method-lowering.js';
 import type { MethodSources } from './method-source.js';
-import { bindingName, boundNames, checkNumericBindings, jsdocNumericName, lostType } from './jsdoc-numeric.js';
+import {
+  bindingName,
+  boundNames,
+  checkNumericBindings,
+  constantClaim,
+  jsdocNumericName,
+  lostType,
+} from './jsdoc-numeric.js';
 import { sequenceClause } from './lower-sequences.js';
 import type { Permissions, MethodFields } from './field-access.js';
 import ts from 'typescript';
@@ -152,6 +159,8 @@ function constants(fn: CheckedFunction, methods: Methods): Piece[] {
         /[$\\]/.test(d.getText())
       )
         continue;
+      const claim = constantClaim(d, d.initializer.getText());
+      if (claim) throw new Error(claim);
       parts.push({ origin: d.getStart(), text: copied(d) });
     }
   }
