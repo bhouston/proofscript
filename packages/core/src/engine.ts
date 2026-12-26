@@ -70,6 +70,7 @@ import { decode } from './bytes.js';
 import type { ProofTape } from './certificates.js';
 import {
   arrayName,
+  byPlace,
   children,
   collectionParts,
   declaredName,
@@ -530,7 +531,7 @@ function select(
   if (a.sort === 'float64' && b.sort === 'float64') {
     const [x, y] = a.whole || b.whole ? [fp.wholeOf(a), fp.wholeOf(b)] : [];
     const limit = x && y && Math.max(x.limit, y.limit);
-    if (limit && limit <= Number.MAX_SAFE_INTEGER && !a.integer?.negativeZero && !b.integer?.negativeZero)
+    if (limit && limit <= Number.MAX_SAFE_INTEGER && !x.minusZero && !y.minusZero)
       return fp.fromWhole({ valid: ctx.If(test, x!.valid, y!.valid), z: ctx.If(test, x!.z, y!.z), limit });
     return { ...fp.floating(ctx.If(test, a.z, b.z)), ...fp.unitBounds(ctx, 'select', [a, b]) };
   }
@@ -957,6 +958,8 @@ class Execution {
 
   /** Whether the function makes a Date and changes it, so that time values are integers for the solver. */
   private wholeTimes = false;
+  /** Whether a safe integer in a `number` parameter can be an integer for the solver too, and whether one is. */
+  readonly integers = { allowed: true, used: false };
   /** An integer that the assumption determines for the value of a term. */
   private readonly defined = {
     time: new Map<number, Arith>(),
@@ -1015,16 +1018,22 @@ class Execution {
     const [x, y] = [this.whole(a), this.whole(b)];
     if (!x || !y) return;
     const valid = x.valid.and(y.valid);
-    const zero = (t: fp.FloatTerm) => (t.integer ? minusZero(t.integer) : this.ctx.Bool.val(false));
+    const zero = (t: fp.Whole) => t.minusZero ?? this.ctx.Bool.val(false);
     const rounded = (t: fp.Whole) => t.limit > Number.MAX_SAFE_INTEGER;
     if (op === '+' || op === '-') {
-      // -0 - 0 is -0, and every other sum or difference of these is 0 or not zero.
-      if (rounded(x) || rounded(y) || (op === '-' && a.integer?.negativeZero)) return;
-      return { valid, z: op === '+' ? x.z.add(y.z) : x.z.sub(y.z), limit: x.limit + y.limit };
+      if (rounded(x) || rounded(y)) return;
+      // -0 - 0 and -0 + -0 are -0, and every other sum or difference of these is 0 or not zero.
+      const other = op === '+' ? zero(y) : y.z.eq(0).and(zero(y).not());
+      return {
+        valid,
+        z: op === '+' ? x.z.add(y.z) : x.z.sub(y.z),
+        limit: x.limit + y.limit,
+        minusZero: x.minusZero?.and(other),
+      };
     }
     if (rounded(x) && rounded(y)) return;
     if (op === 'is') {
-      const equal = valid.and(x.z.eq(y.z)).and(zero(a).or(zero(b)).not());
+      const equal = valid.and(x.z.eq(y.z)).and(zero(x).eq(zero(y)));
       return equal.or(x.valid.or(y.valid).not());
     }
     if (op === '!==') return valid.and(x.z.eq(y.z)).not();
@@ -1800,9 +1809,7 @@ class Execution {
    */
   private inOrder<T>(exprs: Expr[], evaluate: (e: Expr, i: number) => T): T[] {
     const values: T[] = [];
-    const order = [...exprs.entries()].toSorted(
-      ([, { loc: a }], [, { loc: b }]) => a.line - b.line || a.column - b.column,
-    );
+    const order = [...exprs.entries()].toSorted(([, a], [, b]) => byPlace(a.loc, b.loc));
     for (const [i, e] of order) values[i] = evaluate(e, i);
     return values;
   }
@@ -1955,13 +1962,13 @@ class Execution {
         if (e.target === 'number') {
           if (source.sort === 'float64' && source.integer) return source.integer;
           if (source.sort === 'float64' && source.whole) {
-            const { valid, z } = source.whole;
+            const { valid, z, minusZero: negativeZero } = source.whole;
             this.queries.push({
               loc,
               message: e.message ?? 'Conversion to int requires a safe integer',
               formula: path.and(valid.and(safe(z)).not()),
             });
-            return { sort: 'number', z, original: source.z };
+            return { sort: 'number', z, original: source.z, negativeZero };
           }
           const product = source.sort === 'float64' && !this.quantifierDepth ? source.floorProduct : undefined;
           const guard =
@@ -2411,15 +2418,23 @@ class Execution {
       }
       case 'binding': {
         const value = this.anyExpr(e.value, env, path);
-        const scope = new Map(env).set(e.name, value);
-        if (!e.check) return this.anyExpr(e.body, scope, path);
-        const test = predicate(this.expr(e.check.expr, scope, path), e.loc);
-        this.queries.push({
-          loc,
-          message: e.check.message ?? 'Type invariant failed: ' + e.check.refinement,
-          formula: path.and(test.not()),
-        });
-        return this.anyExpr(e.body, scope, path.and(test));
+        // A call in it can change fields, so it runs in this state and not in a copy.
+        const before = env.get(e.name);
+        env.set(e.name, value);
+        let holds = path;
+        if (e.check) {
+          const test = predicate(this.expr(e.check.expr, env, path), e.loc);
+          this.queries.push({
+            loc,
+            message: e.check.message ?? 'Type invariant failed: ' + e.check.refinement,
+            formula: path.and(test.not()),
+          });
+          holds = path.and(test);
+        }
+        const result = this.anyExpr(e.body, env, holds);
+        if (before) env.set(e.name, before);
+        else env.delete(e.name);
+        return result;
       }
       case 'math': {
         // Classification never coerces its argument. Evaluate it even when
@@ -2515,7 +2530,8 @@ class Execution {
             return fp.trig(this.ctx, e.method, args);
           }
           if (e.method === 'fround' && terms[0].binary32) return terms[0];
-          const { choices, whole } = terms[0] as fp.FloatTerm;
+          const { choices } = terms[0];
+          const whole = this.wholeTimes ? fp.wholeOf(terms[0]) : terms[0].whole;
           if (whole && ['floor', 'ceil', 'trunc', 'round'].includes(e.method)) return terms[0];
           const size = whole && e.method === 'abs' ? this.ctx.If(whole.z.lt(0), whole.z.neg(), whole.z) : undefined;
           if (choices && ['floor', 'ceil', 'trunc', 'round', 'sign', 'abs'].includes(e.method))
@@ -2539,7 +2555,7 @@ class Execution {
               atLeastMinusOneOrNaN: true,
               atMostOneOrNaN: terms[0].atLeastMinusOneOrNaN && terms[0].atMostOneOrNaN,
               nanCondition: fp.classify('isNaN', terms[0]),
-              whole: size && { ...whole!, z: size },
+              whole: size && { ...whole!, z: size, minusZero: undefined },
             };
           const result: fp.FloatTerm = {
             ...fp.floating(value),
@@ -2885,7 +2901,11 @@ class Execution {
       const isTime = (s: Stmt) =>
         s.kind !== 'assign' || s.name !== name || (s.expr.kind === 'date' && s.expr.of !== 'get');
       const time =
-        old.sort === 'float64' && old.whole && old.whole.limit <= maxTime && [...statements(body)].every(isTime);
+        old.sort === 'float64' &&
+        old.whole &&
+        !old.whole.minusZero &&
+        old.whole.limit <= maxTime &&
+        [...statements(body)].every(isTime);
       const fresh = time ? this.someTime() : this.symbol(old.sort, symbol);
       if (fresh.sort === 'number') path = path.and(safe(fresh.z));
       path = bounded(fresh, path);
@@ -3625,6 +3645,13 @@ class Execution {
         path = path.and(facts);
         return coll;
       }
+      // Time values are integers for the solver, which is slow to find the integer of a binary64 value.
+      if (sort === 'float64' && this.wholeTimes && this.integers.allowed && isWhole(fn.requires, name)) {
+        this.integers.used = true;
+        const integer = this.symbol('number', symbol) as IntegerTerm;
+        narrow(safe(integer.z));
+        return { ...fp.floating(fp.promote(integer.z, integer.negativeZero)), integer };
+      }
       if (sort === 'float64' || sort === 'float32') {
         const z = this.ctx.Float.const(symbol, this.ctx.Float.sort64());
         if (sort === 'float32' && read.has(name)) {
@@ -3695,6 +3722,33 @@ const maxRounds = 8;
 
 function forEachLoop(body: Stmt[], visit: (loop: Loop) => void) {
   for (const s of statements(body)) if (s.kind === 'while') visit(s);
+}
+
+/** Whether the preconditions say in so many words that a parameter is a safe integer, or -0. */
+function isWhole(requires: Expr[], name: string): boolean {
+  const split = (e: Expr): Expr[] =>
+    e.kind === 'binary' && e.op === '&&' ? [...split(e.left), ...split(e.right)] : [e];
+  const facts = requires.flatMap(split);
+  const isName = (e: Expr) => e.kind === 'var' && e.name === name;
+  const isTest = (e: Expr, method: string) => e.kind === 'math' && e.method === method && isName(e.args[0]!);
+  const isSafe = (e: Expr): boolean =>
+    e.kind === 'convert' || (e.kind === 'unary' && e.op === '-')
+      ? isSafe(e.operand)
+      : e.kind === 'literal' && typeof e.value === 'number' && Math.abs(e.value) <= Number.MAX_SAFE_INTEGER;
+  const isSize = (e: Expr) => isTest(e, 'abs');
+  /** Whether one of the comparisons has these sides, the smaller one first. */
+  const ordered = (small: (e: Expr) => boolean, large: (e: Expr) => boolean) =>
+    facts.some(
+      (e) =>
+        e.kind === 'binary' &&
+        ((/^<=?$/.test(e.op) && small(e.left) && large(e.right)) ||
+          (/^>=?$/.test(e.op) && small(e.right) && large(e.left))),
+    );
+  return (
+    facts.some((e) => isTest(e, 'isSafeInteger')) ||
+    (facts.some((e) => isTest(e, 'isInteger')) &&
+      (ordered(isSize, isSafe) || (ordered(isSafe, isName) && ordered(isName, isSafe))))
+  );
 }
 
 // Specification functions can be referenced from any contract.
@@ -3788,6 +3842,9 @@ async function solveAlone(
   // Running out of memory or stack space, or a crash, leaves this function without an answer. Nothing from
   // that context is used again, so the others are checked in a new one.
   let simplify: (() => Promise<Simpler>) | undefined;
+  // Integers make most proofs about dates fast, but some arithmetic on them slow. See `either`.
+  let integers = true;
+  let used = false;
   const execute = async (
     fn: Fn,
     settings: Partial<Settings>,
@@ -3800,7 +3857,10 @@ async function solveAlone(
     try {
       const ctx = await contexts.create();
       execution = new Execution(ctx, functions, settings, groups, throws, dropped, houdini);
-      answering = new Answering(ctx, execution.build(fn, !!items), settings, houdini);
+      execution.integers.allowed = integers;
+      const problem = execution.build(fn, !!items);
+      ({ used } = execution.integers);
+      answering = new Answering(ctx, problem, settings, houdini);
       const diagnostic = await answering.check(items, proof);
       simplify = answering.simplify;
       return { diagnostic, refuted: execution.refuted };
@@ -3814,6 +3874,21 @@ async function solveAlone(
         `. The solver ${reason} while checking ${displayName(fn.name, options)}. A smaller function may help`;
       const diagnostic = goal ? failure(goal, message) : { ...fn.loc, message, kind: 'other' as const };
       return { diagnostic, refuted: execution?.refuted };
+    }
+  };
+  // Without an answer about integers, or with a guess about a loop that they lost, ask again about binary64 values.
+  // Only a run that looks for loop invariants can find the guesses again.
+  const either = async (run: () => Promise<ProofDiagnostic | undefined>, body: Stmt[] = []) => {
+    const first = await run();
+    const guesses: Expr[] = [];
+    forEachLoop(body, (loop) => guesses.push(...(loop.candidates ?? [])));
+    if (!first || !used || certify || (first.counterexample && !guesses.some((c) => dropped.has(c)))) return first;
+    for (const guess of guesses) dropped.delete(guess);
+    integers = false;
+    try {
+      return await run();
+    } finally {
+      integers = true;
     }
   };
   // Look for simpler values in the failure of the last check.
@@ -3907,8 +3982,8 @@ async function solveAlone(
         for (const fn of members) {
           // The callers of an expanded function run its body, but a callback is never run there.
           if (fn.trusted || (fn.expanded && !fn.growthObligation)) continue;
-          const items: ProofGoal[] | undefined = evidence && [];
-          const diagnostic = await prove(fn, items);
+          let items: ProofGoal[] | undefined;
+          const diagnostic = await either(() => prove(fn, (items = evidence && [])), fn.body);
           if (diagnostic) return diagnostic;
           if (items) goals.set(fn.name, items);
         }
@@ -3939,7 +4014,7 @@ async function solveAlone(
       if (fn.trusted || raises.has(fn.name) || (options.methodNames && declaredName(fn.name).includes('$'))) continue;
       const cases = await reviewFunction(fn, async (variant) => {
         try {
-          return (await execute(variant, options)).diagnostic;
+          return await either(async () => (await execute(variant, options)).diagnostic);
         } catch (error) {
           if (!(error instanceof Unsupported)) throw error;
           return { ...error.loc, message: error.message };

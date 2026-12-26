@@ -546,7 +546,11 @@ test.each([
   ],
   [
     'a field that gets another view',
-    views([x, '@ensures unchangedRange(this.a, 0, 4)'], 'm(x) { this.a = this.b; }', 'constructor() { this.a = new Float64Array(4); }'),
+    views(
+      [x, '@ensures unchangedRange(this.a, 0, 4)'],
+      'm(x) { this.a = this.b; }',
+      'constructor() { this.a = new Float64Array(4); }',
+    ),
     'Postcondition failed',
   ],
   ['an index past the end', views(['@ensures true'], 'm() { return this.a[4]; }'), 'Array index out of bounds'],
@@ -706,7 +710,11 @@ export class P {
   ],
   [
     'a write to the view of another field',
-    views(['@writes this.a', '@ensures true'], 'm() { this.a = this.b; this.a[0] = 1; }', 'constructor() { this.a = new Float64Array(4); }'),
+    views(
+      ['@writes this.a', '@ensures true'],
+      'm() { this.a = this.b; this.a[0] = 1; }',
+      'constructor() { this.a = new Float64Array(4); }',
+    ),
     'Cannot name the object in a write of a',
   ],
   [

@@ -32,6 +32,8 @@ Top-level functions in the same module keep the ordinary checker and its feature
 
 For a class with an `@invariant`, no constructor and no base class, RattleScript checks that the field initializers establish each invariant. They must be numeric literals or closed arithmetic, and the check is reported as `Counter.constructor`. For a class with a constructor, RattleScript runs the constructor on an object without fields, for any arguments of the `@param` types, and checks each invariant at the end. It must establish the invariant for every argument that its `@requires` allows. RattleScript proves that `@requires` at each `new` in a checked method. If RattleScript cannot check a constructor, such as one that calls `super(...)`, it reports that and still checks the methods. Every method may assume the invariant for its receiver and its arguments of that class on entry, and must restore it on exit. This includes methods and accessors without a contract of their own. RattleScript reports each one that it cannot check, such as an `async` method. RattleScript does not check an instance created by other code, such as `Object.create`, or a field written from outside a checked method, such as in a `static` method or a function. Those remain obligations for the caller, as in isolated mode.
 
+An invariant can read a field of another object, as in `@invariant this.k.n <= 5`. It then holds only if no other code writes `n` of that object. A method that gets just the inner object, such as `reset(k) { k.n = 100; }`, does not know the class with the invariant and verifies without a message. Keep the inner object private to the class, or state what a method needs in its `@requires`.
+
 `--isolated` checks only annotated functions and methods in JavaScript files, and treats each file as a projection of those declarations. It assumes that every existing instance satisfies its class invariants, so it does not check field initializers, and checks a constructor only if it has a contract such as `@requires`. A method without a contract can break an invariant there unnoticed. Use it for files that would otherwise fail the ordinary checker, such as Three.js sources.
 
 ### When a method is rejected
@@ -61,7 +63,7 @@ export class Node {
 
 If `clear` may store `null`, declare the field as `{Point | null}`. In a method with a contract, the solver proves that a value that can be `null`, or that has to be one of several literals, fits the field.
 
-The error has to stand at the store, or where a variable of that statement gets its value. RattleScript does not follow a value through a call or an array through another name: `set(p, 'a')` with `function set(p, v) { p.x = v; }`, a `return 'a'` in a function whose result is stored, and `const list = p.list; list[0] = 'a'` leave the methods that read the field verified. Fix each type error, and with `--isolated` run `tsc` with `checkJs` too, since that mode does not report errors in code without a contract.
+The error has to stand at the store, or where a variable that the value comes from gets its own value, as in `const o: { n: number } = { n: 'a' }; const { n } = o; p.x = n;`. In the constructor of a derived class in JavaScript, the value has to fit the type that the base class gives the field. If the value is the result of a function or a getter, as in `this.x = size()`, each `return` of that function has to fit its declared type, and so does the result of a function that it returns. An array that a constant takes from a field, as in `const list = p.list; list[0] = 'a'`, counts as the field, except that a caller is trusted if the value is a parameter with several types and one of them fits: `list[0] = n` is accepted with `@param {number} [n]` and with `@param {number | Point} n`. RattleScript does not follow a value through an argument or a field of a result: `set(p, 'a')` with `function set(p, v) { p.x = v; }`, and `p.x = make().n`, leave the methods that read `x` verified. Fix each type error, and with `--isolated` run `tsc` with `checkJs` too, since that mode does not report errors in code without a contract.
 
 What TypeScript accepts is assumed to fit. Examples are a value of type `any`, such as an untyped parameter or a value from a package without type declarations, a read past the end of an array, a cast, `x!`, and a `number` in an `int` field. A verified method is therefore only as good as the rest of its class: fix or remove every reported problem before you rely on it.
 
@@ -162,7 +164,14 @@ export class Span {
 }
 ```
 
-RattleScript follows the code that `new` runs: base classes, class fields in their order, the constructor, and the methods, getters, callbacks and functions that they call. If a field can be read before it is set, everything that relies on the class, a base class of it or one of its objects is rejected with `` `start` is read before the constructor sets it ``. Move `this.start = start` to the top, or give the field an initial value. If a value can be missing, add `undefined` to the type of the field.
+RattleScript looks for the common forms of this mistake. It follows the code that `new` runs, in its order:
+
+- base classes, class fields and the constructor
+- the methods, getters and setters that they use through `this`, `super` or a local name for `this`
+- functions that they call by name, with `this` or an object that holds it as an argument
+- local functions, and callbacks of built-in methods such as `forEach`
+
+If it finds a field that can be read before it is set, everything that relies on the class, a base class of it or one of its objects is rejected with `` `start` is read before the constructor sets it ``. Move `this.start = start` to the top, or give the field an initial value. If a value can be missing, add `undefined` to the type of the field.
 
 A method can also read a field that the constructor leaves without a value:
 
@@ -183,7 +192,16 @@ RattleScript rejects a method if its code or its contract reads a field that som
 
 A read that only tests the value is accepted, as in `if (this.cache === undefined)`. With `--isolated`, RattleScript looks at the classes with contracts and at those whose members they use, in the checked file and the files that it imports. There, a field that the class neither declares nor sets with `this.x = value` is an input, which you can [check in a test](#check-field-assumptions-in-library-tests).
 
-It does not find a read under a key that is only known at run time, in code without a source such as a package with only a `.d.ts` file, or through an object that already existed, as in `parent.child = this; parent.update()`. Pass `this` to such code when each field is set.
+**Other ways to read a field early are not found,** and a proof can then rely on a field that is `undefined`. Examples are:
+
+- a function that gets `this` as an argument of `bind` or `apply`, or that comes from a list, a pattern or `import * as`
+- `this` in a list, a `Map`, a static field or a variable of the module
+- a local name that is `this` only in some cases, or that gets another value later
+- a pattern such as `({ start: this.next } = this)`
+- a key that is only known at run time
+- code without a source, such as a package with only a `.d.ts` file. Its classes are trusted to set their fields.
+
+Set each field at the top of the constructor, before `this` goes to other code.
 
 ### `throw` in a method
 
@@ -385,6 +403,15 @@ class Point {
 ```
 
 RattleScript expands the actual body of `subtract`, even though it has no contract. It checks callee preconditions against the state at each call, captures scalar arguments before writes, and follows object identities through chained returns. A callee's postconditions are checked separately when its file is an input. The caller does not assume them.
+
+A call such as `super.copy(source)` runs the method of the nearest base class that has it, starting above the class that contains the call. The object stays the same, so a method that the base method calls on `this` can be an override. `super` works only in calls of methods, outside getters and contracts. Reading or writing `super.x` is unsupported.
+
+An object of a subclass can be passed, stored or returned where its base class is declared, as when `LineCurve.copy` passes a `LineCurve` to `Curve.copy`. It is rejected if:
+
+- The subclass overrides a method, getter or field that the code uses through the base class.
+- The subclass, the base class or a class between them has an `@invariant`. A subclass does not inherit the invariants of its base class.
+- The subclass or a class between them is in a file that the check does not search for overrides. Declare it in the checked file, or in one file with the base class and all classes above that.
+- They are the classes of the elements of two arrays. Arrays need the same class.
 
 A method can create an object with `new Point(x, y)`, or with `new this.constructor(x, y)` if no known class derives from its own. The class needs one constructor, no base class and `@param` types. RattleScript runs the constructor like a called method. The new object differs from every other object, the `@requires` of the constructor must hold for the arguments, and the class invariants must hold when the constructor returns. Reading a field that the object can lack is an error, as is `old(result.x)` for an object that did not exist on entry.
 
@@ -588,7 +615,7 @@ Anywhere else in a contract, such as in a class invariant, on a field or on `res
 
 A single view can use `@requires float64View(this.data.array)` with fixed stride, offset, index and length. The checker recognizes a getter that directly returns this view. Verify the selected cells and unchanged neighbors with `old(this.data.array[0])` and other fixed indices.
 
-For range lists, `@requires writableRanges(this.updateRanges)` assumes a stable ordinary extensible array with writable length, configurable entries and standard push semantics. Exclude holes, proxies and indexed setters. Appending also requires `this.updateRanges.length < Uint32.MAX_VALUE`. The contract `@ensures appendedRange(this.updateRanges, start, count)` checks an in-place append of one record with exact numeric fields and an unchanged prefix. The method can also contain branches, calls and loops with an invariant. A clear operation can specify `@ensures this.updateRanges.length === 0`.
+For range lists, `@requires writableRanges(this.updateRanges)` assumes a stable ordinary extensible array with writable length, configurable entries and standard push semantics. Exclude holes, proxies and indexed setters. The contract can also name a getter of `this` that only returns the field. Appending also requires `this.updateRanges.length < Uint32.MAX_VALUE`. The contract `@ensures appendedRange(this.updateRanges, start, count)` checks an in-place append of one record with exact numeric fields and an unchanged prefix. The method can also contain branches, calls and loops with an invariant. A clear operation can specify `@ensures this.updateRanges.length === 0`.
 
 For several pushes, specify the entire suffix with `@ensures appended(this.updateRanges, {start, count}, {start: next, count: size})` and require `this.updateRanges.length + 2 <= Uint32.MAX_VALUE`. Each record is an object literal with numeric fields, and one `push` can take several. The checker compares each field with `Object.is`, in sequence order. Field enumeration order is outside the contract. A method can change such an array only with `push`, `shift` and an assignment to `length`, or store a new array with `this.items = []`. It cannot read the elements. `appended`, `appendedRange` and `shifted` compare with the array at entry, so they work only in `@ensures`. Two fields can hold the same array unless a precondition such as `@requires this.a !== this.b` excludes it.
 

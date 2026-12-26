@@ -2,6 +2,7 @@ import ts from 'typescript';
 import { contextField, contextValue } from './callback-context.js';
 import { declared, holdsAny, primitive, scalarAnnotation } from './declared-sorts.js';
 import { errorChecks } from './error-budget.js';
+import { canRunFirst } from './evaluation-order.js';
 import { instantiateSort, NullableElements, type TypeArguments } from './generics.js';
 import {
   declaredName,
@@ -376,7 +377,7 @@ export function functionCall(lowering: Lowering, node: ts.CallExpression, scope:
   if (target.uncallable)
     fail(
       node,
-      `Write the call of ${target.fn.name} as a statement of its own or after return, so that it can be proved unreachable`,
+      `Write the call of ${target.fn.name} as a statement of its own, after return or as a branch of a conditional, so that it can be proved unreachable`,
     );
   if (target.fn.lemma) {
     if (!use.lemma) fail(node, 'Call a lemma only as a standalone proof statement');
@@ -438,6 +439,12 @@ export function functionCall(lowering: Lowering, node: ts.CallExpression, scope:
       lowering.updates.set(index, at);
       const result = functionCall(lowering, node, scope, mode, use);
       lowering.updates.delete(index);
+      const name = at.expr.kind === 'var' ? at.expr.name : '';
+      if (!canRunFirst(index, node, { values: [value.expr], name, result: [result.expr] }))
+        fail(
+          index,
+          `JavaScript evaluates what is to the left of ${index.getText()} in this call first. Store ${index.getText()} in a const before the call`,
+        );
       return result;
     });
   }

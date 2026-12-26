@@ -124,20 +124,55 @@ export function recordDeclaration(node: ts.Node, checker: ts.TypeChecker): boole
  * `return assertNever(s)` do. TypeScript decides this from the types, so the solver has to prove it.
  */
 export function claimsNever(node: ts.Statement, checker: ts.TypeChecker): boolean {
-  const { Never } = ts.TypeFlags;
-  const never = (type: ts.TypeNode | undefined) => !!type && !!(checker.getTypeFromTypeNode(type).flags & Never);
   if (ts.isVariableStatement(node))
-    return node.declarationList.declarations.some((d) => d.initializer && never(d.type ?? ts.getJSDocType(d)));
-  let value =
-    ts.isExpressionStatement(node) || ts.isReturnStatement(node) || ts.isThrowStatement(node)
-      ? node.expression
-      : undefined;
-  while (value && ts.isParenthesizedExpression(value)) value = value.expression;
-  if (!value) return false;
-  if (ts.isSatisfiesExpression(value)) return never(value.type);
-  if (!ts.isCallExpression(value)) return false;
-  const parameters = checker.getResolvedSignature(value)?.declaration?.parameters ?? [];
-  return value.arguments.some((_, i) => parameters[i] && takesNever(parameters[i], checker));
+    return node.declarationList.declarations.some(
+      (d) => d.initializer && (never(d.type ?? ts.getJSDocType(d), checker) || saysNever(d.initializer, checker)),
+    );
+  if (ts.isReturnStatement(node) && node.expression && ruledOut(node.expression, checker)) {
+    // A value that fits the result can be returned as it is, with a better message if it is undefined.
+    const symbol = checker.getSymbolAtLocation(node.expression);
+    const result = checker.getContextualType(node.expression);
+    if (!symbol || !result || !checker.isTypeAssignableTo(checker.getTypeOfSymbol(symbol), result)) return true;
+  }
+  return (
+    (ts.isExpressionStatement(node) || ts.isReturnStatement(node) || ts.isThrowStatement(node)) &&
+    !!node.expression &&
+    saysNever(node.expression, checker)
+  );
+}
+
+const never = (type: ts.TypeNode | undefined, checker: ts.TypeChecker) =>
+  !!type && !!(checker.getTypeFromTypeNode(type).flags & ts.TypeFlags.Never);
+
+/** Whether an expression is a variable that TypeScript has ruled out, as in the last branch over a union, or a cast to `never`. */
+function ruledOut(node: ts.Expression, checker: ts.TypeChecker): boolean {
+  if (ts.isParenthesizedExpression(node) || ts.isAsExpression(node))
+    return (
+      never(ts.isAsExpression(node) ? node.type : ts.getJSDocType(node), checker) || ruledOut(node.expression, checker)
+    );
+  return ts.isIdentifier(node) && !!(checker.getTypeAtLocation(node).flags & ts.TypeFlags.Never);
+}
+
+/** Whether an expression says so in a part that always runs. */
+function saysNever(node: ts.Expression, checker: ts.TypeChecker): boolean {
+  const says = (part: ts.Expression) => saysNever(part, checker);
+  if (ts.isSatisfiesExpression(node) && never(node.type, checker)) return true;
+  if (ts.isParenthesizedExpression(node) || ts.isSatisfiesExpression(node) || ts.isVoidExpression(node))
+    return says(node.expression);
+  if (ts.isTemplateExpression(node)) return node.templateSpans.some((span) => says(span.expression));
+  if (ts.isConditionalExpression(node)) return says(node.condition) || (says(node.whenTrue) && says(node.whenFalse));
+  if (ts.isBinaryExpression(node))
+    return says(node.left) || (!/^(?:&&|\|\||\?\?)=?$/.test(node.operatorToken.getText()) && says(node.right));
+  // No field can be read from it, so only a cast allows this.
+  if (ts.isPropertyAccessExpression(node)) return ruledOut(node.expression, checker);
+  if ((!ts.isCallExpression(node) && !ts.isNewExpression(node)) || ts.isOptionalChain(node)) return false;
+  const parameters = checker.getResolvedSignature(node)?.declaration?.parameters;
+  // The code of a class does not know the types of the functions outside it.
+  const anyway = !parameters || node.expression.getText() === 'JSON.stringify';
+  return !!node.arguments?.some(
+    (value, i) =>
+      (parameters?.[i] && takesNever(parameters[i], checker)) || (anyway && ruledOut(value, checker)) || says(value),
+  );
 }
 
 export const takesNever = (parameter: ts.Node, checker: ts.TypeChecker) =>
@@ -176,4 +211,11 @@ export const shows = ({ sort, values }: When, tag: string) =>
 export function checked(name: string, value: Expr, test: Expr, message: string, loc: Location): Expr {
   const trivial: Expr = { kind: 'literal', value: true, loc };
   return { kind: 'binding', name, value: trivial, check: { expr: test, message }, body: value, loc };
+}
+
+/** A conditional with a branch that says that it cannot run is the other branch, once the test is proved. */
+export function onlyBranch(node: ts.ConditionalExpression, checker: ts.TypeChecker) {
+  if (saysNever(node.whenFalse, checker)) return { value: node.whenTrue, holds: true };
+  if (saysNever(node.whenTrue, checker)) return { value: node.whenFalse, holds: false };
+  return undefined;
 }
