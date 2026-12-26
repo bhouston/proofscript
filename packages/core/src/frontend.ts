@@ -1210,13 +1210,15 @@ export function lower(
       const cls = ts.isClassDeclaration(d);
       if (!cls && !ts.isTypeAliasDeclaration(d) && !ts.isInterfaceDeclaration(d)) return;
       if (d.getSourceFile().isDeclarationFile) return;
-      seen.add(d);
-      for (const part of cls ? classChain(d, checker) : [d]) {
+      // The type has the members of each declaration of an interface.
+      const all = ts.isInterfaceDeclaration(d) ? checker.getSymbolAtLocation(d.name)!.declarations! : [d];
+      all.forEach((one) => seen.add(one));
+      for (const part of cls ? classChain(d, checker) : all) {
         const problem = sources.includes(part.getSourceFile()) ? undefined : library?.typeProblem(part);
         if (problem) fail(part, problem);
       }
       // The methods of a class do not matter to a function that reads its fields.
-      for (const part of cls ? classFieldTypes(d, checker) : [d]) checkNames(part, seen);
+      for (const part of cls ? classFieldTypes(d, checker) : all) checkNames(part, seen);
     };
     const use = importUse(node, [...sources, ...types], checker);
     const type = ts.isPartOfTypeNode(use?.node ?? node);
@@ -1263,8 +1265,8 @@ export function lower(
         !declaration ||
         !(
           ts.isClassDeclaration(declaration) ||
-          recordDeclaration(declaration, checker) ||
-          plainAlias(declaration, checker)
+          ts.isInterfaceDeclaration(declaration) ||
+          ts.isTypeAliasDeclaration(declaration)
         )
       )
         fail(node, typeImport);
