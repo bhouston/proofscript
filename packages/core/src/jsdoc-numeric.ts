@@ -47,7 +47,7 @@ function boundTypes(source: ts.SourceFile) {
     if (ts.isClassDeclaration(node)) add(node.name);
     if (ts.isJSDocTypedefTag(node) || ts.isJSDocCallbackTag(node)) add(node.name);
     add(unnamedType(node));
-    if (ts.isJSDocTemplateTag(node)) node.typeParameters.forEach(({ name }) => add(name));
+    if (ts.isTypeParameterDeclaration(node)) add(node.name);
     if (ts.isJSDocImportTag(node)) imports(node.importClause);
     node.getChildren(source).forEach(declared);
   }

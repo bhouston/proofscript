@@ -90,8 +90,7 @@ function context(source: ts.SourceFile, program: ts.SourceFile, checker: ts.Type
     const target = symbol && symbol.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(symbol) : symbol;
     const [declaration, ...rest] = target?.declarations ?? [];
     named(id.text, target?.valueDeclaration);
-    const shape =
-      declaration && !rest.length && structural(id.text, declaration, declaration.getSourceFile() === program);
+    const shape = declaration && !rest.length && structural(id.text, declaration, declaration.parent === program);
     if (shape) text += shape;
     // An alias or an enum that can be something else can still be a number too, which `===` does not compare by identity.
     else if (declaration && (ts.isTypeAliasDeclaration(declaration) || ts.isEnumDeclaration(declaration))) {
