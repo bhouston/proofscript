@@ -2897,11 +2897,13 @@ class Execution {
     // Nothing is proved about an expanded function on its own, so each call must run its body.
     if (fn.expanded && previous)
       throw new Unsupported(loc, 'Recursion through ' + declaredName(fn.name) + ' is unsupported');
+    // A result type alone, such as `-1 | 0 | 1`, says too little about the result, so callers use the body too.
+    const refined = fn.ensures.length > 0 && fn.ensures.every((post) => post.refinement);
     // Measured functions keep their induction boundary.
     const inline =
       call &&
       !fn.expanded &&
-      (fn.inline || (this.options.inlineCalls && this.callDepth === 1)) &&
+      (fn.inline || refined || (this.options.inlineCalls && this.callDepth === 1)) &&
       !fn.decreases &&
       !fn.lemma &&
       !fn.trusted;
