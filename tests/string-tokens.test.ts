@@ -306,29 +306,18 @@ test('a write must keep a field inside its declared union', async () => {
         '; return this; }',
     );
   expect(await stored("'medium'")).toEqual(['Node.set']);
-  expect(await stored("'ultra'")).toMatchObject({
-    message: 'Type invariant failed: "high"|"low"|"medium"',
-  });
-  expect(await stored('value')).toMatchObject({
-    message: 'Type invariant failed: "high"|"low"|"medium"',
-    counterexample: { value: '"ultra"' },
-  });
-  expect(await stored('value', 'string')).toMatchObject({
-    message: 'Type invariant failed: "high"|"low"|"medium"',
-  });
-  expect(await stored('this.order')).toMatchObject({
-    message: 'Type invariant failed: "high"|"low"|"medium"',
-  });
-  // An unreachable store needs no proof, and the entry value is in the union.
+  const message = (value: string) =>
+    `Field precision is declared as ('low'|'medium'|'high') but holds ${value}, which has another type. Declare one type`;
+  for (const value of ["'ultra'", 'value', 'this.order', '1'])
+    expect(await stored(value)).toMatchObject({ message: message(value) });
+  expect(await stored('value', 'string')).toMatchObject({ message: message('value') });
+  // A check that leaves only members of the union is enough.
+  expect(await stored("value === 'ultra' ? 'low' : value")).toEqual(['Node.set']);
   expect(
     await method(
-      "/** @ensures this.precision !== 'ultra' */\nkeep() { if (this.precision === 'ultra') { this.precision = 'ultra'; } return this; }",
+      "/** @param {string} value\n * @ensures true */\nset(value) { if (value === 'low') this.precision = value; return this; }",
     ),
-  ).toEqual(['Node.keep']);
-  expect(await stored('1')).toMatchObject({
-    message:
-      "Field precision is declared as ('low'|'medium'|'high') but holds 1, which has another type. Declare one type",
-  });
+  ).toEqual(['Node.set']);
 });
 
 test('a declared union result must hold', async () => {

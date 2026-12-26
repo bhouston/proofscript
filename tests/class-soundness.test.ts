@@ -2711,7 +2711,8 @@ export class C {
     return this.mode;
   }
 }`,
-    message: 'Field mode has the type (Once|Repeat), which is not modeled as a number',
+    message:
+      'Field mode has the type (Once|Repeat), which is not modeled as a number. If it lists numeric constants, import their names with `import` or `@import`',
   },
   {
     name: 'parenthesized string',
@@ -4170,9 +4171,9 @@ const trueClaims: (Case & { verified: string[] })[] = [
     name: 'values that may be instances',
     isolated: true,
     source: arrayOfInstances(
-      '[null, new Sub()]',
-      `/** @param {One | string} o */
-  add(o) { if (o.isOne) this.list.push(o); }
+      '[new Sub()]',
+      `/** @param {One} o */
+  add(o) { this.list.push(o); }
   /** @param {One} o */
   addSub(o) { this.subs.push(o, Object.assign(new Sub(), { q: 1 })); this.list = this.subs; }
   addUntyped(o) { this.list.push(o, /** @type {One} */ (this.shape)); }
@@ -4181,11 +4182,10 @@ const trueClaims: (Case & { verified: string[] })[] = [
    * @param {T} t
    * @param {U} u */
   addAny(t, u) { this.list.push(t, u); }
-  addDerived() { this.list.push(new Unknown(), new Mixed()); }`,
+  addDerived() { this.list.push(new Mixed()); }`,
       `/** @param {One | { v: number }} o */
 function f(o) {}
 f({ v: 1 });
-class Unknown extends Missing {}
 /** @template {new (...args: any[]) => {}} T
  * @param {T} Base */
 function mix(Base) { return class extends Base {}; }
@@ -4605,7 +4605,8 @@ export default J;`,
   {
     name: 'ok constant union',
     isolated: true,
-    source: `export class C {
+    source: `const Once = 1, Repeat = 2;
+export class C {
   constructor() {
     /** @type {(Once|Repeat)} */
     this.mode = 1;

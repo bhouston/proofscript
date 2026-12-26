@@ -174,9 +174,9 @@ test('getter, setter, and field annotations agree at a byte boundary', async () 
     set value(x) { this.red = x; }
   }`;
   expect(await check(source)).toEqual({ verified: ['Channel.get.value', 'Channel.set.value'], diagnostics: [] });
-  expect(
-    (await check(source.replace('@param {uint8}', '@param {uint32}'))).diagnostics[0]?.counterexample,
-  ).toBeDefined();
+  expect((await check(source.replace('@param {uint8}', '@param {uint32}'))).diagnostics[0]?.message).toBe(
+    'Field red is declared as uint8 but holds x, which has another type. Declare one type',
+  );
   expect((await check(source.replace('@type {uint8}', '@type {uint32}'))).diagnostics[0]?.counterexample).toBeDefined();
 });
 

@@ -15,8 +15,9 @@ const isPattern = (node: ts.ArrayLiteralExpression) =>
 
 /** What the text of ts-classes.ts declares for an enum: a value beside the type of that name. */
 export const enumValue = (name: string) => `namespace ${name} { enum $ {} }\n`;
-const isEnumValue = ({ body }: ts.ModuleDeclaration) => {
-  const [first] = body && ts.isModuleBlock(body) ? body.statements : [];
+export const isEnumValue = (node: ts.Node) => {
+  if (!ts.isModuleDeclaration(node)) return false;
+  const [first] = node.body && ts.isModuleBlock(node.body) ? node.body.statements : [];
   return !!first && ts.isEnumDeclaration(first) && first.name.text === '$';
 };
 

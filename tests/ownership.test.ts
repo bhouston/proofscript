@@ -22,7 +22,7 @@ export class Vector {
 export class Sphere {
   constructor(){
     /** @type {Vector} */
-    this.center = null;
+    this.center = new Vector();
   }
   /** @writes this.radius
    * @ensures this.radius === 2
@@ -35,9 +35,9 @@ import {Vector,Sphere} from './shapes.js';
 class Box {
   constructor(){
     /** @type {Vector} */
-    this.min = null;
+    this.min = new Vector();
     /** @type {Vector} */
-    this.max = null;
+    this.max = new Vector();
   }
   /** @param {Sphere} target
    * @requires target.center !== this.min
@@ -129,7 +129,7 @@ test('compose actual fork Vector3 writes through a nested sphere center', async 
     export class Sphere {
       constructor(){
         /** @type {Vector3} */
-        this.center=null;
+        this.center=new Vector3();
       }
     }`;
   const text = `import {Vector3} from './Vector3.js';
@@ -137,7 +137,7 @@ test('compose actual fork Vector3 writes through a nested sphere center', async 
   class Box{
     constructor(){
       /** @type {Vector3} */
-      this.min=null;
+      this.min=new Vector3();
     }
     /** @param {Sphere} target
      * @requires this.min !== target.center

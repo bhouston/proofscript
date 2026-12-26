@@ -34,6 +34,7 @@ import { bindingOf, bindingsOf, isGlobal } from './scopes.js';
 import { extensionOf, javascriptFile } from './extensions.js';
 import { nullableDomain } from './null-guard.js';
 import { integerDomain } from './numeric-refinement.js';
+import { isEnumValue } from './refused-features.js';
 import { dirname, resolve } from 'node:path';
 import ts from 'typescript';
 
@@ -273,6 +274,12 @@ function enclosingParameter(name: ts.Identifier) {
 // of an instance and `literal` an expression that shows its own kind. A source without any of these is unknown. If only
 // TypeScript knows the type, it is `inferred`, and the value may still be an object that other code puts there.
 type Origin = { types?: Member[]; cls?: ts.ClassLikeDeclaration; literal?: ts.Expression; inferred?: true };
+
+const isLiteralType = (type: Member) => typeof type !== 'string' && ts.isLiteralTypeNode(type);
+
+// A value that is certainly null or undefined.
+const absentOnly = ({ types, literal }: Origin) =>
+  types ? types.length > 0 && types.every((type) => typeof type === 'string') : !!literal && isAbsent(literal);
 
 const typed = (type: ts.TypeNode): Origin => (anyType(type) ? {} : { types: unionMembers(type) });
 
@@ -1270,11 +1277,12 @@ export class Methods {
     const field = `Field ${key} is ${declared ? 'declared as ' + declared.getText() : 'an array'} but`;
     const elements = members.flatMap((type) => (typeof type === 'string' ? [] : (elementType(type) ?? [])));
     for (const { text, origins } of this.held(cls, key)) {
-      const clash = origins.find((origin) => this.clashes(members, origin));
+      // Without a declared type, null says that there is no array yet.
+      const clash = origins.find((origin) => this.clashes(members, origin) && (declared || !absentOnly(origin)));
       if (clash)
         return (
           `${field} holds ${text}, which ` +
-          (clash.types || (clash.literal && isAbsent(clash.literal)) || !this.namesClass(members)
+          (clash.types || absentOnly(clash) || !this.namesClass(members)
             ? 'has another type. Declare one type'
             : 'is not an instance of that class. Store one made with new. If plain objects are meant, declare an interface')
         );
@@ -1466,6 +1474,7 @@ export class Methods {
         return !!module && !!qualifier && shows(module as ts.Expression, qualifier.getText());
       }
       if (this.known(() => this.moduleNumber(file, name, new Set([file.fileName]), new Set()))) return true;
+      if (file.statements.some((s) => isEnumValue(s) && (s as ts.ModuleDeclaration).name.text === name)) return true;
       const imports = [...file.statements.filter(ts.isImportDeclaration), ...importTags(file)].map((node) => {
         const bindings = node.importClause?.namedBindings;
         const names = bindings && ts.isNamedImports(bindings) ? [...bindings.elements] : [];
@@ -1495,9 +1504,20 @@ export class Methods {
 
   // Where the values that an expression may produce come from.
   private origins(node: ts.Expression, seen?: ReadonlySet<ts.Node>): Origin[] {
-    return this.sourcesOf(node, seen).flatMap((origin) => {
+    const sources = this.sourcesOf(node, seen);
+    if (ts.isIdentifier(node) && sources.some(({ types }) => types)) {
+      // A check of a variable may leave only literals, as in `if (mode === 'a') this.mode = mode`.
+      const shown = this.evident(node);
+      if (shown.every(({ types }) => types?.every(isLiteralType))) return shown;
+    }
+    return sources.flatMap((origin) => {
       const { types, cls, literal } = origin;
-      if (!types) return cls || literal ? origin : this.evident(node).map((own) => ({ ...own, inferred: true }));
+      if (!types) {
+        if (cls || literal) return origin;
+        // A field without a declared type may be set elsewhere before it is read.
+        const field = ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node);
+        return this.evident(node).map((own) => ({ ...(field && absentOnly(own) ? {} : own), inferred: true }));
+      }
       if (types.every((type) => this.kindOf(type))) return origin;
       return [origin, ...this.evident(node).filter((own) => own.types ?? own.literal)];
     });
@@ -1509,8 +1529,7 @@ export class Methods {
     const nothing = origins.flatMap(({ types }) => types?.filter((type) => typeof type === 'string') ?? []);
     if (!nothing.length) return [];
     const found = this.evident(value);
-    if (found.every((own) => own.types ?? own.literal))
-      return found.filter((own) => own.types?.every((type) => typeof type === 'string'));
+    if (found.every((own) => own.types ?? own.literal)) return found.filter(absentOnly);
     const parent = ts.isIdentifier(value) ? bindingOf(value)?.parent : undefined;
     const direct = !arms(value) && (!parent || ts.isParameter(parent)) && !usedElsewhere(value);
     return direct ? nothing.map((type) => ({ types: [type] })) : [];

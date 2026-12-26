@@ -92,14 +92,12 @@ function context(source: ts.SourceFile, program: ts.SourceFile, checker: ts.Type
       declaration && !rest.length && structural(id.text, declaration, declaration.getSourceFile() === program);
     if (shape) text += shape;
     // An alias or an enum that can be something else can still be a number too, which `===` does not compare by identity.
-    else if (declaration && (ts.isTypeAliasDeclaration(declaration) || ts.isEnumDeclaration(declaration)))
-      text +=
-        '/** @typedef {' +
-        (numberLike(checker.getDeclaredTypeOfSymbol(target!)) ? 'number' : 'number|unknown') +
-        '} ' +
-        id.text +
-        ' */\n';
-    else unresolved.add(id.text);
+    else if (declaration && (ts.isTypeAliasDeclaration(declaration) || ts.isEnumDeclaration(declaration))) {
+      const number = numberLike(checker.getDeclaredTypeOfSymbol(target!));
+      // The value of an enum shows that its name is a number.
+      if (number && ts.isEnumDeclaration(declaration)) unresolved.add(id.text);
+      else text += '/** @typedef {' + (number ? 'number' : 'number|unknown') + '} ' + id.text + ' */\n';
+    } else unresolved.add(id.text);
   }
   // Only the program has symbols. Contracts on functions add an import of their helpers after the user's statements.
   for (const s of program.statements.slice(0, source.statements.length)) {

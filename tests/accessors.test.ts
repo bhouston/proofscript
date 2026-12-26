@@ -198,7 +198,7 @@ test.each([
   expect(result.verified).not.toContain(names[last]);
   expect(result.verified.length).toBeGreaterThan(0);
   expect(result.diagnostics[0]?.message).toMatch(
-    /^Expected |^Unsupported unary |^Accessor Camera.reversedDepth cannot be written|^Field _reversedDepth is declared as boolean but holds value, which has another type/,
+    /^Expected |^Unsupported unary |^Accessor Camera.reversedDepth cannot be written|^Field _reversedDepth is declared as boolean but holds .+, which has another type/,
   );
 });
 
@@ -226,7 +226,7 @@ test('methods read and write declared boolean fields', async () => {
     message: 'Postcondition failed',
   });
   expect((await failure(text.replace('= other.reversedDepthBuffer', '= other.version')))?.message).toBe(
-    'Expected boolean, got float64',
+    'Field reversedDepthBuffer is declared as boolean but holds other.version, which has another type. Declare one type',
   );
 });
 
