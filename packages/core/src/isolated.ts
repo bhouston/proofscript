@@ -391,6 +391,8 @@ function project(
     return tags;
   }
   const functions: { statement: ts.Statement; pieces: Piece[] }[] = [];
+  // The members of a class with an invariant about an array, by their place.
+  const sequenceMembers = new Set<string>();
   for (const statement of source.statements) {
     const arrow = constArrow(statement)?.fn;
     const cls = ts.isClassDeclaration(statement) ? statement : undefined;
@@ -433,6 +435,7 @@ function project(
           (unchecked ?? statement).getStart(),
           'An invariant about an array of records needs a constructor and a contract on every member',
         );
+      for (const member of statement.members) sequenceMembers.add(place(member));
     }
     // With --isolated, existing instances are assumed to satisfy invariants.
     const invariants = classesOnly ? methods.invariants({ file: source, name: statement.name.text }) : [];
@@ -532,11 +535,18 @@ function project(
     reported.add(at);
   }
   // A method runs the bodies of its callees, also of those that they call.
+  let broken = [...left.values()].find(({ node }) => sequenceMembers.has(place(node)))?.problem;
   const checked = lowered.filter(({ declaration, callees }) => {
     const callee = callees.find(isLeft);
-    if (callee) problems.push(inSource(error(declaration.getStart(), 'Unverified callee ' + calleeName(callee))));
+    if (callee) {
+      const problem = inSource(error(declaration.getStart(), 'Unverified callee ' + calleeName(callee)));
+      problems.push(problem);
+      if (sequenceMembers.has(place(declaration))) broken ??= problem;
+    }
     return !callee;
   });
+  // The other members rely on the array, so none is checked if one of them is not.
+  if (broken) return broken;
   for (const offset of unbound)
     if (!classesOnly || source.statements.some((s) => ts.isClassDeclaration(s) && s.pos <= offset && offset < s.end))
       return error(offset, strayTag(source, offset, 'Expected a contract on a function or instance method'));

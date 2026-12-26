@@ -250,6 +250,13 @@ export function second() { return table[1]; }
     expect((await check(table + same)).verified).toEqual([]);
   });
 
+  test.each(['await x;', 'let a = 1; let a = 2;', 'let x = 2;', 'break;', 'yield 1;', 'super.a;', '1 = x;'])(
+    'stops the whole file if the file cannot load: %s',
+    async (code) => {
+      expect((await check(same + fn(`function bad(x) { ${code} return x; }`))).verified).toEqual([]);
+    },
+  );
+
   test('does not give its name to a built-in function', async () => {
     const { verified } = await check(`/** @param {number} x
  * @returns {boolean}
@@ -262,4 +269,25 @@ export function calls(x) { return isNaN(x); }
 `);
     expect(verified).toEqual([]);
   });
+});
+
+test('a member that is left out stops the file if the class has an invariant about an array', async () => {
+  const queue = (member: string) => `/** @invariant boundedSequence(this.items, this.capacity) */
+export class Queue {
+  /** @param {number} capacity
+   * @requires validCapacity(capacity) */
+  constructor(capacity) { this.items = []; this.capacity = capacity; }
+  /** @returns {boolean}
+   * @ensures result */
+  fits() { return this.items.length <= this.capacity; }
+  ${member}
+}
+`;
+  expect((await check(queue(''))).verified).toEqual(['Queue.constructor', 'Queue.fits']);
+  // `new Queue(2)` holds three items after `load()`.
+  for (const member of ['load() { this.items = [1, 2, 3]; }', 'async load() { this.items = [1, 2, 3]; }']) {
+    const { verified, problems } = await check(queue('/** @ensures true */\n' + member));
+    expect(verified).toEqual([]);
+    expect(problems).toHaveLength(1);
+  }
 });

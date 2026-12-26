@@ -184,6 +184,10 @@ function functionOf(source: ts.SourceFile, position: number) {
   return position >= (doc ?? found).getStart() && !declares ? found : undefined;
 }
 
+// Errors that stop JavaScript from loading the file, such as `await` in an ordinary function or a second `let x`.
+const stopsLoading = ({ code }: ts.Diagnostic) =>
+  code < 2000 || [2300, 2335, 2337, 2357, 2364, 2451, 2660, 18016].includes(code);
+
 // Type check the files of one group. A file with a problem is left out of `sources`, but a projection only loses the
 // functions in `untrusted`.
 function checkTypes(
@@ -262,8 +266,7 @@ function checkTypes(
         !(typeName(error) && inReplacedParam(source, error.start!)),
     );
     const owners = errors.map((error) => (projected ? functionOf(source, error.start!) : undefined));
-    const { parseDiagnostics } = source as ts.SourceFile & { parseDiagnostics: readonly ts.Diagnostic[] };
-    const contained = diagnostics.length === before && !parseDiagnostics.length && owners.every((owner) => !!owner);
+    const contained = diagnostics.length === before && !errors.some(stopsLoading) && owners.every((owner) => !!owner);
     for (const [i, error] of errors.entries()) {
       const problem = typeError(error, parsedSource(file)?.imported);
       diagnostics.push(problem);
