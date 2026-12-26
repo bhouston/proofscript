@@ -378,9 +378,14 @@ function usesOverload(
 
 /**
  * Every top-level statement that no proof may rely on, because it can contain a hidden type error, uses one
- * of the overloads that the project adds to built-in methods, or uses such a statement through any name.
+ * of the overloads that the project adds to built-in methods, is one of the given classes with a problem, or uses such a
+ * statement through any name.
  */
-export function untrustedStatements(program: ts.Program, overloads: ReadonlySet<ts.Declaration>): Untrusted {
+export function untrustedStatements(
+  program: ts.Program,
+  overloads: ReadonlySet<ts.Declaration>,
+  classes: ReadonlyMap<ts.Node, Diagnostic>,
+): Untrusted {
   const checker = program.getTypeChecker();
   // What can be wrong: the statement itself, the types that it declares, or anything that its names lead to.
   // An error in a body with a declared result makes the function or class wrong, but not the types.
@@ -450,6 +455,10 @@ export function untrustedStatements(program: ts.Program, overloads: ReadonlySet<
           (name) => ({ ...location(node), message: name + text + why });
         add(statement, report(' depends on '), report(' uses code that depends on '));
       });
+  for (const [cls, problem] of classes) {
+    const distrust = () => problem;
+    add(topLevel(cls), distrust, distrust);
+  }
   if (!found.size) return new Map();
   const users = new Map<Part, Set<Part>>();
   for (const source of files)

@@ -145,7 +145,26 @@ A field has to be plain data in every object of the class. These are errors wher
 
 A class is rejected as a whole if its constructor returns a value, if it has a decorator, type arguments or a second declaration, or if its base class cannot be told, as for `extends mixin(Base)`. A class of a declaration file is trusted to have the fields that it declares, unless it writes `get width()`. Functions cannot create an instance, return one or call its methods, and `--isolated` does not read classes in the parameters of functions.
 
-The object must be complete when a function gets it. Code that is not checked can pass `this` in a constructor before each field is set, and neither TypeScript nor RattleScript reports that.
+### Set a field before you read it
+
+A field has no value until the constructor sets it. TypeScript reports only a direct read before that, so this class can hold `undefined` in a field of type `number`:
+
+```js
+export class Span {
+  /** @param {number} start */
+  constructor(start) {
+    const span = this;
+    this.next = span.start; // undefined
+    this.start = start;
+  }
+}
+```
+
+RattleScript follows the code that `new` runs: base classes, class fields in their order, the constructor, and the methods, getters, callbacks and functions that they call. If a field can be read before it is set, everything that relies on the class, a base class of it or one of its objects is rejected with `` `start` is read before the constructor sets it ``. Move `this.start = start` to the top, or give the field an initial value. If a value can be missing, add `undefined` to the type of the field.
+
+A read that only tests the value is accepted, as in `if (this.cache === undefined)`. With `--isolated`, RattleScript looks at the classes with contracts and at those whose members they use, in the checked file and the files that it imports.
+
+It does not find a read under a key that is only known at run time, in code without a source such as a package with only a `.d.ts` file, or through an object that already existed, as in `parent.child = this; parent.update()`. Pass `this` to such code when each field is set.
 
 ### `throw` in a method
 
