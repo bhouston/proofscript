@@ -1,8 +1,8 @@
 import { builtIn } from './extensions.js';
 import { basename } from 'node:path';
 import ts from 'typescript';
-import { intrinsics, memberKey, readsGlobal, reflected, wrapper } from './module-writes.js';
-import { resolveSymbol, type Constants } from './module-scope.js';
+import { intrinsics, memberKey, readsGlobal, reflected, returnsReceiver, wrapper } from './module-writes.js';
+import { constantTable, resolveSymbol, type Constants } from './module-scope.js';
 import { location, type Unsupported } from './unsupported.js';
 import { assigned } from './untrusted.js';
 
@@ -24,6 +24,8 @@ export function builtinUse(
   statics = true,
 ): ts.Node | undefined {
   if (ts.isTypeNode(node)) return;
+  // A read of a missing field reaches Object.prototype, and code that only reads a table calls built-in methods.
+  if (!names && constantTable(node, checker, constants)) return node;
   if (ts.isIdentifier(node) && !['undefined', 'NaN', 'Infinity'].includes(node.text)) {
     const declarations = checker.getSymbolAtLocation(node)?.declarations;
     if (declarations?.some((d) => d.getSourceFile().isDeclarationFile))
@@ -65,11 +67,17 @@ function inheritedField(node: ts.Node, checker: ts.TypeChecker) {
   return optional(checker.getSymbolAtLocation(node.name)) ? node.name : undefined;
 }
 
-/** A field that can be absent and has one of these names. */
-export function inheritedUse(node: ts.Node, checker: ts.TypeChecker, names: ReadonlySet<string>): ts.Node | undefined {
+/** A field that can be absent and has one of these names, or a lookup table, whose keys are only known at run time. */
+export function inheritedUse(
+  node: ts.Node,
+  checker: ts.TypeChecker,
+  names: ReadonlySet<string>,
+  constants: Constants,
+): ts.Node | undefined {
+  if (names.size && constantTable(node, checker, constants)?.kind === 'object') return node;
   const field = inheritedField(node, checker);
   if (field && (names.has(field.getText()) || names.has('*'))) return field;
-  return ts.forEachChild(node, (child) => inheritedUse(child, checker, names));
+  return ts.forEachChild(node, (child) => inheritedUse(child, checker, names, constants));
 }
 
 export function mayReplace({ node, message }: Unsupported) {
@@ -185,6 +193,9 @@ function escapes(node: ts.Node, checker: ts.TypeChecker, cls: boolean, seen = ne
     if (parent.expression !== node) return false;
     const name = memberName(parent);
     if (name && shared.includes(name)) return follow(parent);
+    const call = parent.parent;
+    if (name && returnsReceiver.includes(name) && ts.isCallExpression(call) && call.expression === parent)
+      return follow(call);
     // The names that a file writes are compared with those of a class.
     return (isWritten(parent) || /^__define[GS]etter__$/.test(name ?? '')) && !(cls && name);
   }

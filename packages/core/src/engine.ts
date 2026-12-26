@@ -792,7 +792,11 @@ class Execution {
     if (source.sort === 'generic') throw new Unsupported(e.loc, 'A type parameter has no conversion');
     for (const nil of ['null', 'undefined'] as const)
       if (!to[nil] && !this.ctx.isFalse(from[nil]))
-        this.queries.push({ loc: e.loc, message: `${named(e.operand)} can be ${nil}`, formula: path.and(from[nil]) });
+        this.queries.push({
+          loc: e.loc,
+          message: e.message ?? `${named(e.operand)} can be ${nil}`,
+          formula: path.and(from[nil]),
+        });
     let { value } = from;
     if (to.base && !value) value = this.unread(to.base, e.loc, env, path);
     else if (to.base && source.sort === 'nullable' && sortParts(source.type).base !== to.base) {
