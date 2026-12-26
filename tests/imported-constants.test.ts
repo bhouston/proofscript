@@ -173,7 +173,7 @@ test.each([
   ],
   ['a destructured value', 'export const [x] = [2];', unknown],
   ['a conversion', "export const x = parseInt('2');", unknown],
-  ['an enum', 'export enum x { A = 2 }', 'x is an enum, whose values are unknown here'],
+  ['an enum', 'export enum x { A = 2 }', 'x is an enum, which is unsupported in checked code'],
 ])('%s is rejected', async (_, declaration, message) => {
   const main = (value: string) =>
     `import { x } from './b.js';\nimport * as m from './b.js';\nexport function f(): number { return Number(${value}); }`;
