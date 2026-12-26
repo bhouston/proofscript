@@ -273,7 +273,7 @@ test.each([
   ],
   ['({ kind }: Shape): bigint { return 0n; }', whole],
   ['(xs: readonly Shape[]): number { return xs.length; }', whole],
-  ['(p: { s: Shape }): bigint { return 0n; }', whole],
+  ['(p: { s: Shape }): boolean { return p.s === p.s; }', whole],
   ["(): Shape { return { kind: 'none' }; }", whole],
   ["(c: { kind: 'a'; v: uint8 } | { kind: 'b'; v: string }): number { return c.kind === 'a' ? c.v : 0; }", same],
   ["(s: { kind: 'a'; v: { x: bigint } } | { kind: 'b' }): bigint { return s.kind === 'a' ? s.v.x : 0n; }", same],
