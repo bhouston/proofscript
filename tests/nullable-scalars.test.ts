@@ -464,6 +464,35 @@ test.each([
   },
 );
 
+test.each([
+  '(x && y) > 0',
+  '-(x && y) < 0',
+  '((x && y) && y) > 0',
+  '((x && y) || 1) > 0',
+  '(x || 1) > 0',
+  '(x ?? 1) > 0',
+  '(b ? x : 1) > 0',
+  'Math.abs(x && y) > 0',
+  "`${b ? i && 1 : 2}` !== 'a'",
+  '(i && 1) + 1 > 0 && xs[i && 0] > 0',
+  'flag && b',
+])('a clause uses the value of %s after a test', async (claim) => {
+  const f = (test: string) =>
+    check(`/** @requires ${test}x !== undefined && ${claim} */
+export function f(x: number | null | undefined, y: number, b: boolean, i: int | null, flag: boolean | null, xs: readonly int[]): number { return y; }`);
+  expect(await f('i !== null && i === 0 && xs.length > 0 && flag !== null && x !== null && ')).toMatchObject({
+    verified: ['f'],
+    messages: [],
+  });
+});
+
+test('an operator in an invariant does not hide a missing value', async () => {
+  const text = (body: string) => ensured('true', looped(maybe, '1', 'x !== undefined && (x && 5) > 0', body, 'x!'));
+  expect(await check(text('x = 2;'))).toMatchObject({ verified: ['f'], messages: [] });
+  expect((await check(text('x = 2; if (i >= n) x = undefined;'))).messages).toEqual(['Loop invariant not preserved']);
+  expect((await check(text('x = 2; if (i >= n) { x = undefined; break; }'))).messages).toEqual(['x can be undefined']);
+});
+
 test('an assertion about a narrowed local reads its real value', async () => {
   const assertion = (claim: string) =>
     check(`export function f(n: int): int { let x: int | undefined = n; x = undefined;

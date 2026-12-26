@@ -206,7 +206,7 @@ function narrowed(lowering: Lowering, node: ts.Expression, value: Typed, mode: M
   if (value.sort === 'unknown') return known(lowering, node, value);
   if (!isNullable(value.sort)) return value;
   // An invariant also holds before the test and the assignments that TypeScript has taken into account in its type.
-  if (lowering.proofContext(mode) && takesUndefined(lowering, node)) return value;
+  if (lowering.proofContext(mode) && isTested(node)) return value;
   const { base, ...nil } = sortParts(value.sort);
   const { checker } = lowering;
   const symbol = nil.undefined && ts.isIdentifier(node) && checker.getSymbolAtLocation(node);
@@ -257,6 +257,23 @@ function takesUndefined(lowering: Lowering, node: ts.Expression): boolean {
     (ts.isPrefixUnaryExpression(parent) && parent.operator === ts.SyntaxKind.ExclamationToken) ||
     (ts.isConditionalExpression(parent) && parent.condition === node) ||
     ((ts.isIfStatement(parent) || ts.isWhileStatement(parent)) && parent.expression === node)
+  );
+}
+
+/** Whether the code around an expression in a clause tests for a missing value, so that the result has a value. */
+function isTested(node: ts.Expression): boolean {
+  const { parent } = node;
+  if (ts.isParenthesizedExpression(parent)) return isTested(parent);
+  if (ts.isBinaryExpression(parent)) {
+    const op = parent.operatorToken.getText();
+    if (/^[!=]==?$/.test(op)) return true;
+    if (/^(\?\?|\|\|)$/.test(op) && parent.left === node) return true;
+    // It can be the result.
+    return /^(\?\?|&&|\|\|)$/.test(op) && isTested(parent);
+  }
+  return (
+    (ts.isPrefixUnaryExpression(parent) && parent.operator === ts.SyntaxKind.ExclamationToken) ||
+    (ts.isConditionalExpression(parent) && parent.condition === node)
   );
 }
 
