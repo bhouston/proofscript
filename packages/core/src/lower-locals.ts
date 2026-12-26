@@ -7,6 +7,7 @@ import { aliasing, arrayValue, mutableLocal } from './lower-arrays.js';
 import { newCollection } from './lower-collections.js';
 import { fieldPath, guardOf, input, objectPath, presence } from './lower-objects.js';
 import { bindRecord, changedRecord, ofRecord, recordLocal } from './lower-records.js';
+import { storedTypeof, typeofLocal } from './lower-unknown.js';
 import { contract, convert, executable, numericDeclaration, type Lowering } from './lowering.js';
 import { binary as scalarBinary, compoundOperator, numeric, type Typed } from './scalar.js';
 import { fail, location } from './unsupported.js';
@@ -20,6 +21,8 @@ export function variables(lowering: Lowering, list: ts.VariableDeclarationList, 
   return list.declarations.flatMap((d) => {
     const record = !ghost && d.initializer && recordLocal(lowering, d, scope);
     if (record) return record;
+    const kept = !ghost && typeofLocal(lowering, d, scope);
+    if (kept) return kept;
     if (!ts.isIdentifier(d.name) || !d.initializer) return fail(d, 'Expected local with initializer');
     // A const can name a library object. Reads through it use the same inputs.
     if (!ghost && flags === ts.NodeFlags.Const) {
@@ -135,6 +138,8 @@ export function assign(lowering: Lowering, update: ts.Expression, node: ts.Node,
     return [{ loc, kind: 'assign', name, expr: { kind: 'store', loc, name, index, value } }];
   }
   if (!ts.isIdentifier(left)) fail(left, 'Assignment only supported for let locals and parameters');
+  if (lowering.nullable && storedTypeof(left, checker))
+    fail(left, 'A local that keeps typeof cannot be assigned again');
   const binding = localDeclaration(left, checker);
   const parameter = binding && ts.isBindingElement(binding) ? ts.walkUpBindingElementsAndPatterns(binding) : binding;
   const name = lowering.irName(left);

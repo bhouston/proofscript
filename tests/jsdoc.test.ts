@@ -103,6 +103,7 @@ const isolated = { isolated: true, numericMode: 'float64' } as const;
 
 test('isolated mode checks only annotated declarations and models stable numeric paths', async () => {
   const path = fixture(`import { ignored } from './missing.js';
+/** @typedef {{ x: number }} Vector */
 class Box {
   constructor() {
     /** @type {Vector} */

@@ -61,22 +61,26 @@ import {
   presence,
   whole,
 } from './lower-objects.js';
-import { text } from './lower-strings.js';
+import { splitPart, text } from './lower-strings.js';
+import { namesOf } from './scopes.js';
 import { collectionRead, collectionUpdate } from './lower-collections.js';
 import { bindRecord, changedRecord, checkDefaults, missingBinding, ofRecord, recordValue } from './lower-records.js';
 import { arrayValue, iterate, push, recordCall, reduce, search } from './lower-arrays.js';
 import { assign, variables } from './lower-locals.js';
 import { forLoop, forOf, measure, whileLoop } from './lower-loops.js';
 import { functionCall, rangedParameters } from './lower-calls.js';
+import { tableRead, wholeTable } from './lower-tables.js';
 import { conversion, mathCall, numberConstant } from './lower-math.js';
 import { known, typeTest } from './lower-unknown.js';
 import { fail, findJsx, jsxUnsupported, location, Unsupported } from './unsupported.js';
+import { tableOf } from './constant-tables.js';
 import {
   arrowBinding,
   checkModule,
   closed,
   constantPower,
   constant,
+  constantTable,
   declarations,
   functionBinding,
   functionNames,
@@ -194,18 +198,24 @@ const nothing = (value: null | undefined, loc: Location): Typed => ({
 });
 
 /** The value with a sort that admits less. The engine has to prove that the value is one of the sort. */
-function narrowTo(value: Typed, sort: Sort): Typed {
+function narrowTo(value: Typed, sort: Sort, message?: string): Typed {
   if (sort === value.sort) return value;
   const { loc } = value.expr;
-  return { sort, expr: { kind: 'convert', target: sort as Nullable, operand: value.expr, loc } };
+  return {
+    sort,
+    expr: { kind: 'convert', target: sort as Nullable, operand: value.expr, loc, ...(message && { message }) },
+  };
 }
 
 /** The value of a name, a field or an element where TypeScript has excluded null or undefined. */
-function narrowed(lowering: Lowering, node: ts.Expression, value: Typed): Typed {
+function narrowed(lowering: Lowering, node: ts.Expression, value: Typed, message?: string): Typed {
   if (value.sort === 'unknown') return known(lowering, node, value);
   if (!isNullable(value.sort)) return value;
   const { base, ...nil } = sortParts(value.sort);
-  const found = lowering.checker.getTypeAtLocation(node);
+  const { checker } = lowering;
+  const symbol = nil.undefined && ts.isIdentifier(node) && checker.getSymbolAtLocation(node);
+  if (symbol && !nilOf(checker.getTypeOfSymbol(symbol)).undefined && takesUndefined(lowering, node)) return value;
+  const found = checker.getTypeAtLocation(node);
   // Only null or undefined is left, which has to be proved like any other claim.
   if (base && !isGeneric(base) && !sortParts(knownSort(found) ?? base).base)
     return {
@@ -218,7 +228,40 @@ function narrowed(lowering: Lowering, node: ts.Expression, value: Typed): Typed 
     };
   const type = nilOf(found);
   const admits = { null: nil.null && type.null, undefined: nil.undefined && type.undefined };
-  return base ? narrowTo(value, nullable(base, admits)) : value;
+  return base ? narrowTo(value, nullable(base, admits), message) : value;
+}
+
+/** A read that gives undefined if there is nothing to read, although its type may not say so. */
+const maybeMissing = (...read: Parameters<typeof tableRead>) => tableRead(...read) ?? splitPart(...read);
+
+/**
+ * Whether the code around an expression has a meaning for undefined. TypeScript leaves it out of the type of `T[key]`,
+ * and so of a local with this value, but code can still test for it.
+ */
+function takesUndefined(lowering: Lowering, node: ts.Expression): boolean {
+  const { parent } = node;
+  if (ts.isParenthesizedExpression(parent)) return takesUndefined(lowering, parent);
+  if (ts.isBinaryExpression(parent)) {
+    const op = parent.operatorToken.getText();
+    if (!/^([!=]==?|\?\?|&&|\|\|)$/.test(op)) return false;
+    return parent.left === node || /^[!=]/.test(op) || takesUndefined(lowering, parent);
+  }
+  if (ts.isReturnStatement(parent) || parent === lowering.declaration) return sortParts(lowering.fn.sort).undefined;
+  if (ts.isVariableDeclaration(parent)) {
+    if (parent.type || ts.getJSDocType(parent) || !ts.isIdentifier(parent.name)) return false;
+    // Without a test, the place to report is the one that reads the value.
+    const symbol = lowering.checker.getSymbolAtLocation(parent.name);
+    const uses = namesOf(node.getSourceFile()).get(parent.name.text) ?? [];
+    return uses.some(
+      (use) =>
+        use.pos > parent.end && lowering.checker.getSymbolAtLocation(use) === symbol && takesUndefined(lowering, use),
+    );
+  }
+  return (
+    (ts.isPrefixUnaryExpression(parent) && parent.operator === ts.SyntaxKind.ExclamationToken) ||
+    (ts.isConditionalExpression(parent) && parent.condition === node) ||
+    ((ts.isIfStatement(parent) || ts.isWhileStatement(parent)) && parent.expression === node)
+  );
 }
 
 /** `left ?? right` for a left operand that can be null or undefined. */
@@ -244,7 +287,10 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
   if (own) return own;
   const loc = location(node);
   const named = namedConstant(node, checker, constants);
-  if (named) return lowering.expression(named.initializer!, new Map(), mode);
+  if (named) {
+    wholeTable(lowering, node);
+    return lowering.expression(named.initializer!, new Map(), mode);
+  }
   const power = constantPower(node, checker, constants);
   if (power !== undefined)
     return {
@@ -270,6 +316,18 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
       const other = lowering.expected(inner.right, scope, mode, value.sort);
       return { sort: value.sort, expr: { kind: 'conditional', test, yes: value.expr, else: other, loc } };
     }
+    const entry = maybeMissing(lowering, call, scope, mode);
+    if (entry && isNullable(entry.sort))
+      return ts.isNonNullExpression(inner)
+        ? narrowTo(entry, sortParts(entry.sort).base ?? entry.sort, `${call.getText()} can be undefined`)
+        : coalesce(inner, entry, lowering.expression(inner.right, scope, mode));
+  }
+  const entry = maybeMissing(lowering, node, scope, mode);
+  if (entry) {
+    const missing = `${node.getText()} can be undefined`;
+    // A method has no undefined values, so the value must be present there.
+    if (!lowering.nullable) return narrowTo(entry, sortParts(entry.sort).base ?? entry.sort, missing);
+    return takesUndefined(lowering, node) ? entry : narrowed(lowering, node, entry, missing);
   }
   if (lowering.nullable) {
     if (node.kind === ts.SyntaxKind.NullKeyword) return nothing(null, loc);
@@ -500,6 +558,9 @@ const omits = ({ fn, nullable: allowed }: Lowering) =>
 function returnsNothing({ fn }: Lowering, loc: Location): Stmt {
   return { kind: 'return', loc, expr: convert(nothing(undefined, loc), fn.sort, undefined!) };
 }
+
+const moreFields = (table: string) =>
+  `Code that is not checked may give every object more fields, also the lookup table ${table}`;
 
 const errors = ['Error', 'EvalError', 'RangeError', 'ReferenceError', 'SyntaxError', 'TypeError', 'URIError'];
 
@@ -895,6 +956,8 @@ export function lower(
   skipped: number;
   /** Files with classes whose methods other code may replace. */
   patchedClasses: string[];
+  /** Why objects may inherit more than the language says. */
+  inherited: string | undefined;
 } {
   const signatures = new Map<string, Signature>();
   const diagnostics: Diagnostic[] = [];
@@ -959,7 +1022,8 @@ export function lower(
         // With a wrong type, an operator could throw when the module loads.
         const distrust = untrusted.get(node);
         const unsafe =
-          distrust && node.declarationList.declarations.find((d) => !unknown.has(d) && !literalDeclaration(d));
+          distrust &&
+          node.declarationList.declarations.find((d) => !unknown.has(d) && !literalDeclaration(d) && !tableOf(d));
         if (unsafe) {
           diagnostics.push(distrust(unsafe.name.getText()));
           fatal = true;
@@ -1536,8 +1600,14 @@ export function lower(
         );
       const use = unknown && builtinUse(declaration, checker, constants);
       if (use) fail(use, `${use.getText().split('\n')[0]} ${mayReplace(unknown!)}`);
-      const field = hidden && inheritedUse(declaration, checker, foreignNames);
-      if (field) fail(field, `Code that is not checked may give every object the field ${field.getText()}`);
+      const field = hidden && inheritedUse(declaration, checker, foreignNames, constants);
+      if (field)
+        fail(
+          field,
+          constantTable(field, checker, constants)
+            ? moreFields(field.getText())
+            : `Code that is not checked may give every object the field ${field.getText()}`,
+        );
       try {
         standardCalls(declaration, replaced, names);
       } catch (e) {
@@ -1561,5 +1631,10 @@ export function lower(
     fatal,
     skipped: components.length + skipped,
     patchedClasses,
+    // The classes are checked later, together with the helpers and lookup tables that they use.
+    inherited:
+      hidden && foreignNames.size
+        ? `Code that is not checked may change what every object inherits, at ${basename(location(hidden).file)}:${location(hidden).line}`
+        : undefined,
   };
 }

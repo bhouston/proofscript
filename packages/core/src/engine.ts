@@ -80,6 +80,7 @@ import {
   isGeneric,
   isMixed,
   isNullable,
+  nullable,
   sortParts,
   sourceNames,
   statements,
@@ -792,7 +793,11 @@ class Execution {
     if (source.sort === 'generic') throw new Unsupported(e.loc, 'A type parameter has no conversion');
     for (const nil of ['null', 'undefined'] as const)
       if (!to[nil] && !this.ctx.isFalse(from[nil]))
-        this.queries.push({ loc: e.loc, message: `${named(e.operand)} can be ${nil}`, formula: path.and(from[nil]) });
+        this.queries.push({
+          loc: e.loc,
+          message: e.message ?? `${named(e.operand)} can be ${nil}`,
+          formula: path.and(from[nil]),
+        });
     let { value } = from;
     if (to.base && !value) value = this.unread(to.base, e.loc, env, path);
     else if (to.base && source.sort === 'nullable' && sortParts(source.type).base !== to.base) {
@@ -2270,14 +2275,27 @@ class Execution {
             throw new Unsupported(loc, `String method ${e.method} is unsupported in a quantifier or an array callback`);
           lemma(fact);
         };
+        // The part of a split is undefined in these cases. The frontend obliges it to be there where that matters.
+        const missing: Bool[] = [];
         const result = stringOperation(
           this.ctx,
           e.method,
           args,
-          (message, violation) => this.queries.push({ loc, message, formula: path.and(violation) }),
+          (message, violation) => {
+            if (e.method === 'split') missing.push(violation);
+            else this.queries.push({ loc, message, formula: path.and(violation) });
+          },
           define,
           lemma,
         );
+        if (missing.length)
+          return {
+            sort: 'nullable',
+            type: nullable('string', { null: false, undefined: true }) as Nullable,
+            null: this.ctx.Bool.val(false),
+            undefined: this.ctx.Or(...missing),
+            value: result,
+          };
         if (e.method === 'toLowerCase' || e.method === 'toUpperCase') {
           this.cased.set(result.z.id(), {
             source: args[0]!.z as Seq,
