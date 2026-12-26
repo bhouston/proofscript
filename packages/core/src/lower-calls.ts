@@ -21,7 +21,16 @@ import { aliasCall } from './lower-math.js';
 import { checkFields, elementsArgument, nullableArgument, recordArgument, unbound } from './lower-records.js';
 import { overloadResult } from './overloads.js';
 import type { CheckedFunction } from './module-scope.js';
-import { convert, marker, parameterName, type Lowering, type Mode, type Signature, type Use } from './lowering.js';
+import {
+  convert,
+  isUndefined,
+  marker,
+  parameterName,
+  type Lowering,
+  type Mode,
+  type Signature,
+  type Use,
+} from './lowering.js';
 import { common, numeric, parameterName as typeParameterName, type Typed } from './scalar.js';
 import { fail, location } from './unsupported.js';
 
@@ -411,7 +420,9 @@ export function functionCall(lowering: Lowering, node: ts.CallExpression, scope:
   const { types, lowered, sortOf } = instantiation(lowering, node, target.fn, inputs, offset, scope, mode);
   const unread: Expr[] = [];
   const args = inputs.flatMap((input, i): Expr[] => {
-    const arg = node.arguments[offset + i];
+    const passed = node.arguments[offset + i];
+    // A default also replaces undefined.
+    const arg = passed && defaults[i] && isUndefined(lowering, passed, scope) ? undefined : passed;
     const shape = target.fn.records?.find((r) => r.name === input);
     if (shape?.array) {
       const values = elementsArgument(lowering, arg!, shape.sort as Shape, scope, mode);
