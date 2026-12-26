@@ -136,4 +136,4 @@ export function typeTest(lowering: Lowering, node: ts.Expression, scope: Scope, 
   }
 }
 const typeofHint =
-  "typeof is supported only in a comparison with one of its results, as in typeof x === 'number' or typeof x !== 'undefined'. A local without a declared type can keep it for such comparisons";
+  "typeof is supported only in a comparison with one of its results, as in typeof x === 'number' or typeof x !== 'undefined'. A local without a declared type can keep it for such comparisons, except in an array callback";
