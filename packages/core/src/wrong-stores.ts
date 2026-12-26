@@ -13,7 +13,7 @@ export type WrongStore = (cls: ts.ClassDeclaration, key: string) => string | und
 
 // For a store in a field or an array that is read-only, or a `delete` of such a field, TypeScript reports only that.
 // The last code is for a derived class that declares a field with another type.
-const otherCodes = new Set([2540, 2542, 2704, 2416]);
+const otherCodes = new Set([2540, 2542, 2704, 2416, 2564]);
 // A property that does not exist gives undefined, and a cast can be wrong. In JavaScript, TypeScript often does not know
 // a property that is there.
 const typescriptCodes = new Set([2339, 2352, 2551, 7053]);
@@ -23,7 +23,10 @@ function changes({ key, node }: FieldChange, name: string, checker: ts.TypeCheck
   if (key !== undefined || !ts.isElementAccessExpression(node)) return key === name;
   const given = checker.getTypeAtLocation(node.argumentExpression);
   const type = checker.getBaseConstraintOfType(given) ?? given;
-  return (type.isUnion() ? type.types : [type]).some((t) => t.isStringLiteral() && t.value === name);
+  const types = type.isUnion() ? type.types : [type];
+  // The key of `K extends keyof T` can be any name.
+  if (type !== given && types.some(({ flags }) => flags & ts.TypeFlags.String)) return true;
+  return types.some((t) => t.isStringLiteral() && t.value === name);
 }
 
 /** Whether the object of a store may be an instance of a class or share its fields. */
@@ -33,6 +36,7 @@ function mayHold(object: FieldChange['object'], cls: ts.ClassDeclaration, checke
   if (ts.isClassLike(object)) return related(object);
   const holds = (type: ts.Type): boolean => {
     if (type.isUnionOrIntersection()) return type.types.some(holds);
+    if (type.flags & (ts.TypeFlags.TypeParameter | ts.TypeFlags.Unknown | ts.TypeFlags.NonPrimitive)) return true;
     // The class of an object of type `any` is unknown, and such a store is assumed to fit.
     if (!(type.flags & ts.TypeFlags.Object)) return false;
     const declarations = type.getSymbol()?.declarations ?? [];
@@ -82,6 +86,8 @@ export function wrongStores(
         const misfit = misfitOf(store.node, misfits);
         if (!misfit) continue;
         const at = placeOf(source, store.node.getStart());
+        if (ts.isPropertyDeclaration(store.node) && !store.node.initializer && store.node.parent === store.object)
+          return `Field ${key} may be undefined, see line ${at.line} of ${basename(at.file)}: ${misfit.message}`;
         return `Field ${key} is given a value of another type in line ${at.line} of ${basename(at.file)}: ${misfit.message}`;
       }
   };

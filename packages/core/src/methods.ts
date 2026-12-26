@@ -266,6 +266,23 @@ const isAbsent = (node: ts.Expression) =>
 /** Whether a name is that of a built-in, but denotes something else. */
 const renames = (name: ts.Identifier) => intrinsics.has(name.text) && !isGlobal(name);
 
+/** Whether a pattern or the head of a loop gives a field its value, as in `[this.x] = xs`. */
+function fromPattern(node: ts.Node): boolean {
+  const { parent } = node;
+  if (ts.isParenthesizedExpression(parent) || ts.isNonNullExpression(parent)) return fromPattern(parent);
+  // The default in a pattern, as in `[this.x = 1] = xs`.
+  if (ts.isBinaryExpression(parent)) return parent.left === node && isPatternPart(parent);
+  return (
+    isPatternPart(node) || ((ts.isForOfStatement(parent) || ts.isForInStatement(parent)) && parent.initializer === node)
+  );
+}
+
+const isPatternPart = ({ parent }: ts.Node) =>
+  ts.isArrayLiteralExpression(parent) ||
+  ts.isPropertyAssignment(parent) ||
+  ts.isSpreadElement(parent) ||
+  ts.isSpreadAssignment(parent);
+
 // Every value that a class gives its own field `key`.
 function storedValues(cls: ts.ClassDeclaration, key: string) {
   const values: ts.Expression[] = [];
@@ -1281,6 +1298,12 @@ export class Methods {
     if (node) return;
     const problem = this.consult(() => this.misfit(cls, key));
     if (problem) throw new Error(problem);
+    for (const file of this.filesOf(cls))
+      for (const { key: name, node, object } of fieldChanges(file))
+        if (name === key && fromPattern(node) && this.consult(() => this.mayHold(object, cls)) === true)
+          throw new Error(
+            `Field ${key} gets a value from a pattern or a loop in ${this.place(node)}. Declare its type`,
+          );
     // Without a declared type, the field must hold some value.
     const chain = [...this.chain(cls)];
     const values = chain.flatMap((c) => storedValues(c, key));
