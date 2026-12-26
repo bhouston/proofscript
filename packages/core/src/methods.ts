@@ -21,7 +21,7 @@ import {
   type Member,
   castType,
   changed,
-  changesOf,
+  fieldChanges,
   elementType,
   foreignName,
   placesOf,
@@ -751,29 +751,24 @@ export class Methods {
     return cls;
   }
 
+  /** A top-level function that a method calls. Its body is checked in each call, like that of a method. */
   helper(type: ClassRef) {
     const fn = this.declaration(type, ts.isFunctionDeclaration);
-    const stmt = fn?.body?.statements[0];
     if (
-      !fn ||
+      !fn?.body ||
       fn.asteriskToken ||
       fn.modifiers?.some((m) => m.kind === ts.SyntaxKind.AsyncKeyword) ||
-      fn.body?.statements.length !== 1 ||
-      !stmt ||
-      !ts.isReturnStatement(stmt) ||
-      !stmt.expression ||
-      hasMethodCall(stmt.expression) ||
-      reserved(fn) ||
       ts.getJSDocTags(fn).some((t) => t.tagName.text === 'numeric')
     )
-      throw new Error('Expected a pure single-return helper: ' + type.name);
+      throw new Error('Expected a synchronous top-level function: ' + type.name);
+    if (reserved(fn)) throw new Error(`Names and comments in the function ${type.name} cannot contain $ or an escape`);
     const shadowing = (node: ts.Node): void => {
       if (shadows(node)) throw new Error(shadowed(node.text));
       ts.forEachChild(node, shadowing);
     };
     shadowing(fn);
     rejectLostType(fn);
-    return { fn, body: stmt.expression };
+    return fn;
   }
 
   /** Set `inherited` to look in the base classes too. */
@@ -817,6 +812,66 @@ export class Methods {
     )
       throw new Error('Cannot tell which class ' + type.name + '.' + key + ' is');
     return found;
+  }
+
+  /**
+   * The class of a default such as `v = new Vector3()`. To the method, the new object is like any other of its class if
+   * making it has no effect, cannot throw and gives every field a value of the kind that its constructor declares.
+   */
+  freshDefault({ initializer: value, parent }: ts.ParameterDeclaration): ClassRef | undefined {
+    if (!value || !ts.isNewExpression(value) || !ts.isIdentifier(value.expression)) return;
+    const { text } = value.expression;
+    const type = { file: value.getSourceFile(), name: text };
+    // A parameter can hide the class.
+    if (value.arguments?.length || parent.parameters.some(({ name }) => name.getText() === text)) return;
+    return this.known(() => (this.invariants(type).length || !this.storesOnly(type) ? undefined : type));
+  }
+
+  /** Whether `new C()` does nothing but give its fields literals and the defaults of its parameters. */
+  private storesOnly(type: ClassRef) {
+    const creator = this.creator(type, false) as ts.ConstructorDeclaration;
+    // Without a type, a parameter has that of its default.
+    const plain = (p: ts.ParameterDeclaration) =>
+      scalarDefault(p) || (!ts.getJSDocType(p) && !!p.initializer && ts.isNumericLiteral(p.initializer));
+    if (hasContractTag(creator) || !creator.parameters.every(plain)) return false;
+    const params = new Set(creator.parameters.map(({ name }) => name.getText()));
+    const simple = (node: ts.Expression): boolean =>
+      ts.isLiteralExpression(node) ||
+      [syntax.TrueKeyword, syntax.FalseKeyword, syntax.NullKeyword].includes(node.kind) ||
+      (ts.isIdentifier(node) && params.has(node.text)) ||
+      (ts.isPrefixUnaryExpression(node) && node.operator === syntax.MinusToken && ts.isNumericLiteral(node.operand));
+    // Nothing compares a parameter with a narrower type of the field, such as uint8.
+    const wide = (field?: ts.TypeNode) =>
+      !field || field.kind === syntax.NumberKeyword || jsdocNumericName(field) === 'float64';
+    const stores = (statement: ts.Statement) => {
+      const node = ts.isExpressionStatement(statement) ? statement.expression : undefined;
+      return (
+        !!node &&
+        ts.isBinaryExpression(node) &&
+        node.operatorToken.kind === syntax.EqualsToken &&
+        ts.isPropertyAccessExpression(node.left) &&
+        node.left.expression.kind === syntax.ThisKeyword &&
+        !this.accessor(type, node.left.name.text) &&
+        simple(node.right) &&
+        (!ts.isIdentifier(node.right) || wide(this.fieldTypeNode(type, node.left.name.text)))
+      );
+    };
+    const idle = (member: ts.ClassElement) =>
+      !ts.isPropertyDeclaration(member) || isStaticMember(member) || !member.initializer || simple(member.initializer);
+    return creator.body!.statements.every(stores) && creator.parent.members.every(idle);
+  }
+
+  /** Whether `new C()` of a `freshDefault` gives the field a value. */
+  givesField(type: ClassRef, key: string) {
+    const creator = this.creator(type, false) as ts.ConstructorDeclaration;
+    const given = (member: ts.ClassElement) =>
+      ts.isPropertyDeclaration(member) &&
+      !isStaticMember(member) &&
+      !!member.initializer &&
+      member.name.getText() === key;
+    const stored = (statement: ts.Statement) =>
+      ((statement as ts.ExpressionStatement).expression as ts.BinaryExpression).left.getText() === 'this.' + key;
+    return creator.parent.members.some(given) || creator.body!.statements.some(stored);
   }
 
   // The classes an instance is built from, most derived first. The whole chain
@@ -1382,14 +1437,14 @@ export class Methods {
     for (const file of this.filesOf(cls)) {
       const misfits = this.checked?.read(file).misfits() ?? [];
       if (!misfits.length) continue;
-      for (const { node, object } of changesOf(file, key)) {
-        const wrong = misfits.filter(misfitIn(node));
-        // The solver knows the contract, as in `@requires value !== null`.
-        const [first] = hasContract(node) ? wrong.filter(({ provable }) => !provable) : wrong;
+      for (const { key: name, node, object } of fieldChanges(file)) {
+        if (name !== key) continue;
+        const first = misfitOf(node, misfits);
         if (!first || this.mayHold(object, cls) !== true) continue;
         return `Field ${key} is given a value of another type in ${this.place(node)}: ${first.message}`;
       }
     }
+    return this.checked?.wrongStore?.(cls, key);
   }
 
   private filesOf(cls: ts.ClassDeclaration) {
@@ -1964,8 +2019,8 @@ function excludes(type: Member, value: ts.Expression) {
   return !!domain && !(Number.isInteger(number) && domain.min <= number && number <= domain.max);
 }
 
-// Finds the errors in the code around a store, or where a variable that this code uses gets a wrong value.
-function misfitIn(node: ts.Node) {
+/** An error in the code around a store, or where a variable that this code uses gets a wrong value. */
+export function misfitOf(node: ts.Node, misfits: readonly Misfit[]) {
   let whole = node;
   while (!ts.isStatement(whole.parent) && !ts.isFunctionLike(whole.parent) && !ts.isClassLike(whole.parent))
     whole = whole.parent;
@@ -1980,7 +2035,12 @@ function misfitIn(node: ts.Node) {
     ts.forEachChild(inner, visit);
   };
   visit(whole);
-  return ({ start, end }: Misfit) => ranges.some((range) => range.getStart() <= start && end <= range.end);
+  // The solver knows the contract, as in `@requires value !== null`.
+  const proven = hasContract(node);
+  return misfits.find(
+    ({ start, end, provable }) =>
+      !(proven && provable) && ranges.some((range) => range.getStart() <= start && end <= range.end),
+  );
 }
 
 function numericExpression(node: ts.Expression | undefined): string {

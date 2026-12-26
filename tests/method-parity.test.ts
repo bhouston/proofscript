@@ -493,7 +493,6 @@ export function clamp(n) { return Math.max(n, 0); }`,
   },
   {
     name: 'call of a verified function with two returns',
-    gap: 'Expected a pure single-return helper: clamp',
     before: `/**
  * @param {int} n
  * @returns {int}

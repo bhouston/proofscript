@@ -349,6 +349,24 @@ function uncheckedCast(node: ts.Node): string | undefined {
   );
 }
 
+/** Why a type of a parameter or the result of a callback is lost. */
+function lostCallbackType(node: ts.Node): string | undefined {
+  if (ts.isParameter(node)) {
+    const after = [
+      ...commentsAfter(node, node.end),
+      ...(ts.getLeadingCommentRanges(node.getSourceFile().text, node.end) ?? []),
+    ];
+    if (typeComment(node, after)) return `Put the @type comment of ${node.name.getText()} directly before its name`;
+    return hiddenType(node, 'type');
+  }
+  if (!ts.isArrowFunction(node)) return;
+  const whole = ts.getJSDocTypeTag(node) ?? ts.getJSDocSatisfiesTag(node);
+  const name = whole && numericClaim(whole.typeExpression.type);
+  if (name)
+    return `${name} in the type of a whole callback is not checked. Give each parameter its own @type, and the result a @returns`;
+  return hiddenType(node, 'param|arg|argument') ?? hiddenType(node, 'returns?');
+}
+
 /** Why a type on a module constant or in its value is lost. */
 export function lostConstantType(node: ts.Statement): string | undefined {
   const visit = (child: ts.Node): string | undefined => uncheckedCast(child) ?? ts.forEachChild(child, visit);
@@ -379,8 +397,8 @@ export function lostType(fn: ts.FunctionLikeDeclaration): { node: ts.Node; messa
       if (ts.isBlock(node) && typeComment(node, commentsAfter(node, node.statements.end)))
         return { node, message: general };
     }
-    const cast = uncheckedCast(node);
-    if (cast) return { node, message: cast };
+    const lost = uncheckedCast(node) ?? lostCallbackType(node);
+    if (lost) return { node, message: lost };
     return ts.forEachChild(node, visit);
   }
   const message = lostSignature(fn);

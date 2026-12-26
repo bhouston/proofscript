@@ -99,7 +99,15 @@ import { switchStatement } from './lower-switch.js';
 import { dateUse, dateUpdate, dateValue } from './lower-dates.js';
 import { known, typeTest } from './lower-unknown.js';
 import { refuseFeatures } from './refused-features.js';
-import { claimsNever, nullableShape, recordDeclaration, taggedShape, takesNever } from './tagged-unions.js';
+import {
+  checked,
+  claimsNever,
+  nullableShape,
+  onlyBranch,
+  recordDeclaration,
+  taggedShape,
+  takesNever,
+} from './tagged-unions.js';
 import { fail, findJsx, jsxUnsupported, location, replacesNames, Unsupported } from './unsupported.js';
 import { tableOf } from './constant-tables.js';
 import {
@@ -485,6 +493,15 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
     ? (typeTest(lowering, node, scope, mode) ?? dateValue(lowering, node, scope, mode))
     : undefined;
   if (tested) return tested;
+  const only =
+    ts.isConditionalExpression(node) && !mode.inContract && !lowering.proofContext(mode) && onlyBranch(node, checker);
+  if (only) {
+    const test = lowering.condition(node.condition, scope, mode);
+    const value = lowering.expression(only.value, scope, mode);
+    const holds: Expr = only.holds ? test : { kind: 'unary', op: '!', operand: test, loc };
+    const name = lowering.freshCallbackBinding();
+    return { ...value, expr: checked(name, value.expr, holds, 'Type invariant failed: never', loc) };
+  }
   const simple = scalar(
     node,
     loc,
@@ -950,8 +967,11 @@ export function lowerBody(signature: Signature, environment: Environment) {
       const shape = fn.records!.find((r) => r.name === parameter.name.getText())!.sort as Shape;
       fn.body.push(...checkDefaults(lowering, parameter, shape));
     }
-    // The only default of a method that is no scalar is `[]`, and the parameter stands for any array.
-    else if (parameter.initializer && !(methods && ts.isArrayLiteralExpression(parameter.initializer))) {
+    // The parameter of a method stands for any array, also for `[]`, and for any object, also for a new one.
+    else if (
+      parameter.initializer &&
+      !(methods && (ts.isArrayLiteralExpression(parameter.initializer) || ts.isNewExpression(parameter.initializer)))
+    ) {
       const sort = fn.params.find((p) => p.name === parameter.name.getText())!.sort as Sort;
       fn.body.push(
         ...lowering.write(

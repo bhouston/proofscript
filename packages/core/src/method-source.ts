@@ -7,6 +7,7 @@ import type { ClassInputs } from './load-program.js';
 import { libraryTypes, type Libraries } from './library.js';
 import { undoneChecks } from './undone-checks.js';
 import { locate } from './unsupported.js';
+import type { WrongStore } from './wrong-stores.js';
 
 const core = '@rattlescript/core';
 
@@ -56,6 +57,32 @@ function provable(source: ts.SourceFile, start: number, end: number, checker: ts
   return visit(source);
 }
 
+/** What does not fit where the code of a file stores it: its type errors that say so, and each {@link undoneChecks}. */
+export function misfitsOf(
+  source: ts.SourceFile,
+  checker: ts.TypeChecker,
+  diagnostics: readonly ts.Diagnostic[],
+  /** The line of an offset, as the user wrote it. */
+  lineOf: (offset: number) => number,
+): Misfit[] {
+  const errors = diagnostics.flatMap(({ code, start, length, messageText }) => {
+    if (!misfitCodes.has(code) || start === undefined) return [];
+    const end = start + length!;
+    const message = typeof messageText === 'string' ? messageText : messageText.messageText;
+    return { start, end, message, provable: provable(source, start, end, checker) };
+  });
+  const undone = undoneChecks(source, checker).map(({ store, by, message, nullable }): Misfit => {
+    const line = lineOf(by.getStart());
+    return {
+      start: store.getStart(),
+      end: store.end,
+      message: `${message}, and the code that line ${line} runs can change it after a check. Copy it to a constant and check that`,
+      provable: nullable,
+    };
+  });
+  return [...errors, ...undone];
+}
+
 // TypeScript reads `Array<number, string>` as an array of numbers, and does not check a store in a `@readonly` field.
 const forTypeScript = (text: string) =>
   text.replace(/\/\*\*[^]*?\*\//g, (comment) =>
@@ -90,6 +117,8 @@ export class MethodSources {
      * a class in a file of that name.
      */
     readonly generated?: ClassInputs['generated'],
+    /** Why a field of a class can hold a value of another type, from the {@link wrongStores} of an ordinary run. */
+    readonly wrongStore?: WrongStore,
   ) {}
 
   /** The line in the file that the user wrote, also for the JavaScript form of a TypeScript file. */
@@ -152,22 +181,12 @@ export class MethodSources {
       const { imports: modules } = source as ts.SourceFile & { imports: readonly ts.StringLiteralLike[] };
       const linked = modules.some(({ text }) => text !== core) ? programOf(true) : program;
       const types = linked.getTypeChecker();
-      const errors = linked.getSemanticDiagnostics(source).flatMap(({ code, start, length, messageText }) => {
-        if (!misfitCodes.has(code) || start === undefined) return [];
-        const end = start + length!;
-        const message = typeof messageText === 'string' ? messageText : messageText.messageText;
-        return { start: origin(start), end: origin(end), message, provable: provable(source, start, end, types) };
-      });
-      const undone = undoneChecks(source, types).map(({ store, by, message, nullable }): Misfit => {
-        const line = this.line(file, origin(by.getStart()));
-        return {
-          start: origin(store.getStart()),
-          end: origin(store.end),
-          message: `${message}, and the code that line ${line} runs can change it after a check. Copy it to a constant and check that`,
-          provable: nullable,
-        };
-      });
-      return [...errors, ...undone];
+      const line = (offset: number) => this.line(file, origin(offset));
+      return misfitsOf(source, types, linked.getSemanticDiagnostics(source), line).map((misfit) => ({
+        ...misfit,
+        start: origin(misfit.start),
+        end: origin(misfit.end),
+      }));
     };
     let misfits: Misfit[] | undefined;
     const found = { source, checker, misfits: () => (misfits ??= findMisfits()) };

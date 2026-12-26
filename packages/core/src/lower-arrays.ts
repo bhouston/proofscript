@@ -1,11 +1,21 @@
 import ts from 'typescript';
-import { arraySort, declared, nullableElements, primitive, refuseAny } from './declared-sorts.js';
+import {
+  arraySort,
+  declared,
+  nullableElements,
+  primitive,
+  refuseAny,
+  refuseRestricted,
+  scalarAnnotation,
+} from './declared-sorts.js';
+import { builtIn } from './extensions.js';
 import { instantiateSort } from './generics.js';
 import { arrayOf, elementSort, isArray, isCollection, isGeneric, isNullable, nullable, sortParts } from './ir.js';
 import { unsupportedMethod } from './array-reads.js';
 import type { ArrayMethod, ArraySort, Expr, Sort, Stmt } from './ir.js';
 import { numericAnnotationName } from './jsdoc-numeric.js';
 import type { Scope } from './loop-inference.js';
+import { resolveSymbol } from './module-scope.js';
 import {
   convert,
   executable,
@@ -149,11 +159,101 @@ function callbackBody(
 }
 
 /**
+ * Give a value the numeric type of a callback parameter or result, as `const name: type = value` does. TypeScript takes
+ * any number for it, so `check` makes the proof show that the value fits. Without such a type there is no `check`.
+ */
+function typedAs(
+  lowering: Lowering,
+  type: ts.TypeNode | undefined,
+  name: string,
+  value: Typed,
+): { sort: Sort; check?: (body: Typed) => Typed } {
+  const { checker, policy } = lowering;
+  const { sort } = value;
+  if (!type) return { sort };
+  const scalar = scalarAnnotation(type);
+  const numericName = numericAnnotationName(scalar, checker);
+  if (!numericName) refuseRestricted(scalar, checker, policy);
+  // `number` and `float64` say nothing more about a number.
+  if (!numericName || numericName === 'float64') return { sort };
+  const parts = sortParts(sort);
+  if (!parts.base || !numeric(parts.base)) fail(type, `This value cannot have the type ${numericName}`);
+  const base = declared('number', scalar, checker, policy);
+  const wanted = isNullable(sort) ? nullable(base, parts) : base;
+  const converted = convert(value, wanted, type);
+  const obligation = lowering.obligation(type, name, type, wanted);
+  if (wanted === sort && !obligation) return { sort };
+  // Its callers would take the converted value for a fact.
+  if (lowering.fn.trusted)
+    fail(
+      type,
+      `Nothing proves in a trusted contract that this value is ${numericName}. Write number and state the range`,
+    );
+  const check = ({ sort: result, expr: body }: Typed): Typed => ({
+    sort: result,
+    expr: {
+      kind: 'binding',
+      loc: location(type),
+      name,
+      value: converted,
+      body,
+      ...(obligation && { check: obligation }),
+    },
+  });
+  return { sort: wanted, check };
+}
+
+const typeOf = (param: ts.ParameterDeclaration) => param.type ?? ts.getJSDocType(param);
+
+/** {@link typedAs} for a parameter whose value has the given name and sort. */
+export const typedParameter = (lowering: Lowering, param: ts.ParameterDeclaration, name: string, sort: Sort) =>
+  typedAs(lowering, typeOf(param), name, { sort, expr: { kind: 'var', name, loc: location(param) } });
+
+/** {@link typedAs} for the result of a callback. */
+function typedResult(lowering: Lowering, arrow: ts.ArrowFunction, value: Typed): Typed {
+  const name = '#returned';
+  const { sort, check } = typedAs(lowering, arrow.type ?? ts.getJSDocReturnType(arrow), name, value);
+  return check ? check({ sort, expr: { kind: 'var', name, loc: value.expr.loc } }) : value;
+}
+
+/** The numeric type that a type names, also through an alias or in a field, if it says more than `number` does. */
+function numericPart(node: ts.Node, checker: ts.TypeChecker, seen = new Set<ts.Node>()): string | undefined {
+  const name = numericAnnotationName(node as ts.TypeNode, checker);
+  if (name) return name === 'float64' ? undefined : name;
+  const inner = (child: ts.Node) => numericPart(child, checker, seen);
+  const named = ts.isTypeReferenceNode(node)
+    ? node.typeName
+    : ts.isTypeQueryNode(node)
+      ? node.exprName
+      : // The type after `extends`.
+        ts.isExpressionWithTypeArguments(node) && node.expression;
+  for (const meaning of (named && resolveSymbol(named, checker)?.declarations) || []) {
+    if (seen.has(meaning) || builtIn(meaning)) continue;
+    seen.add(meaning);
+    const found = ts.forEachChild(meaning, inner);
+    if (found) return found;
+  }
+  return ts.forEachChild(node, inner);
+}
+
+/** Reject a numeric type in the type of a record, unless that is the type that the array gives its elements. */
+function checkRecordType(lowering: Lowering, param: ts.ParameterDeclaration, array: ts.Expression) {
+  const { checker } = lowering;
+  const type = typeOf(param);
+  if (!type) return;
+  const own = checker.getIndexTypeOfType(checker.getTypeAtLocation(array), ts.IndexKind.Number);
+  if (ts.isTypeReferenceNode(type) && !type.typeArguments && checker.getTypeFromTypeNode(type) === own) return;
+  const found = numericPart(type, checker);
+  if (found) fail(type, `${found} is not checked in this type. Use the type that the array gives its elements`);
+}
+
+/**
  * Introduce the names of an element and its position in a callback. An object has no value, so its name, or the names in
  * its pattern, stand for its fields at the position. Only the scope from `enter` has the element.
  */
 function visited(
   lowering: Lowering,
+  array: ts.Expression,
   [item, index]: readonly ts.ParameterDeclaration[],
   scope: Scope,
   sort: ArraySort,
@@ -169,14 +269,22 @@ function visited(
   const named = index && lowering.introduce(parameterName(index), scope, false, unique);
   const position = unique ?? named;
   if (position) scope.set(position, 'number');
+  if (records) checkRecordType(lowering, item!, array);
+  const typed = records ? undefined : typedParameter(lowering, item!, element, elementSort(sort));
+  const place = index && typedParameter(lowering, index, position!, 'number');
+  if (place && place.sort !== 'number') fail(index, 'The position is an integer. Give it the type number or int');
   const enter = () => {
     const inner = new Map(scope);
-    if (!records) return inner.set(element, elementSort(sort));
+    if (typed) return inner.set(element, typed.sort);
     const at: Expr = { kind: 'var', name: position!, loc: location(item!) };
-    bindPath(lowering, name, { name: records.name + '[]', sort: records.sort, index: at }, inner);
+    bindPath(lowering, name, { name: records!.name + '[]', sort: records!.sort, index: at }, inner);
     return inner;
   };
-  return { element, position, enter };
+  const check = (body: Typed) => {
+    const inner = place?.check?.(body) ?? body;
+    return typed?.check?.(inner) ?? inner;
+  };
+  return { element, position, enter, check };
 }
 
 /** A method of an array of records whose result is a scalar. Undefined if the receiver is no such array. */
@@ -235,9 +343,11 @@ export function iterate(
     );
   const body = arrow.body;
   const inner = new Map(scope);
-  const { element, position, enter } = visited(lowering, arrow.parameters, inner, sort, records);
+  const array = (node.expression as ts.PropertyAccessExpression).expression;
+  const { element, position, enter, check } = visited(lowering, array, arrow.parameters, inner, sort, records);
   const wanted = method === 'map' ? target : 'boolean';
   let value = callbackBody(lowering, body, enter(), { ...mode, quantified: true, inCallback: true }, method !== 'map');
+  value = typedResult(lowering, arrow, value);
   if (wanted) value = { sort: wanted, expr: convert(value, wanted, body) };
   const result = method === 'map' ? newArrayOf(value.sort, body) : method === 'filter' ? sort : undefined;
   const expr: Expr = {
@@ -247,7 +357,7 @@ export function iterate(
     name,
     element,
     ...(position && { position }),
-    body: value.expr,
+    body: check(value).expr,
     ...(result && { sort: result }),
   };
   return { sort: result, expr };
@@ -341,7 +451,9 @@ export function reduce(
   const [first, ...others] = arrow.parameters;
   const acc = lowering.introduce(parameterName(first!), state);
   state.set(acc, init.sort);
-  const { element, position, enter } = visited(lowering, others, state, sort, records);
+  const array = (node.expression as ts.PropertyAccessExpression).expression;
+  const { element, position, enter, check } = visited(lowering, array, others, state, sort, records);
+  const typed = typedParameter(lowering, first!, acc, init.sort);
   const callback: Mode = { ...mode, quantified: true, inCallback: true };
   const invariants: Expr[] = [];
   let statements: readonly ts.Statement[] | undefined;
@@ -360,12 +472,14 @@ export function reduce(
     }
     statements = arrow.body.statements.slice(count);
   }
-  let next = convert(callbackBody(lowering, arrow.body, enter(), callback, false, statements), init.sort, arrow.body);
+  const value = callbackBody(lowering, arrow.body, enter().set(acc, typed.sort), callback, false, statements);
+  let next = convert(typedResult(lowering, arrow, value), init.sort, arrow.body);
   if (next.kind === 'convert' && next.target === 'number' && ts.isNumericLiteral(initial))
     next = {
       ...next,
       message: `Conversion to int requires a safe integer. ${arrow.parameters[0]!.name.getText()} was inferred as an integer because reduce starts at ${initial.getText()}. To let it hold any number, write ${numericDeclaration(policy, 'const', 'start', initial)} and pass start to reduce`,
     };
+  const checked = check({ sort: init.sort, expr: next });
   return {
     sort: init.sort,
     expr: {
@@ -376,7 +490,7 @@ export function reduce(
       element,
       ...(position && { position }),
       init: init.expr,
-      body: next,
+      body: (typed.check?.(checked) ?? checked).expr,
       invariants,
     },
   };
