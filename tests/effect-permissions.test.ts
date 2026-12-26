@@ -14,6 +14,8 @@ function write(source: string) {
   return [path];
 }
 const source = `class Vector {
+  x = 0;
+  count = 0;
   /** @param {number} n
    * @requires writesOnly(this.notify, this.count)
    * @reads none
@@ -51,6 +53,7 @@ test.each([
 });
 test('resolve aliases and inlined method reads and writes to the original argument', async () => {
   const text = `class V {
+    x = 0;
     /** @param {number} n */
     put(n){this.x=n;return this;}
     /** @param {V} other

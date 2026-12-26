@@ -16,6 +16,7 @@ function fixture(name: string, text: string) {
 const vector = `
 throw new Error('source must not execute');
 export class Vector {
+  x = 0;
   /** @param {Vector} other */
   copy(other) { this.x = other.x; return this; }
   /** @param {number} x */
@@ -98,6 +99,8 @@ test('preserves evaluated arguments and the most recent write through any alias'
     'ordered',
     `
     class Pair {
+      x = 0;
+      y = 0;
       /** @param {number} x
        * @param {number} y
        */

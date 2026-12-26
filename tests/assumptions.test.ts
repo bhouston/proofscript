@@ -119,6 +119,8 @@ test('maps inlined field accesses to callers and keeps possibly aliased paths se
   writeFileSync(
     path,
     `class Point {
+    x = 0;
+    y = 0;
     /** @param {Point} source */
     copy(source) { this.x = source.x; return this; }
 
@@ -169,6 +171,7 @@ test('distinguishes branch unions, empty accesses and unavailable descriptor lis
   writeFileSync(
     path,
     `class Point {
+    listener = null;
     /** @param {boolean} horizontal
      * @ensures result === this
      */

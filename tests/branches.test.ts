@@ -12,6 +12,8 @@ function check(body: string, ensures: string) {
   writeFileSync(
     path,
     `class Pair {
+    x = 0;
+    y = 0;
     /** @param {number} value */
     set(value) { this.x = value; return this; }
     /** @param {number} value

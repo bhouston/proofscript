@@ -13,6 +13,7 @@ function check(text: string, numericMode: 'float64' | 'safe-integer' = 'float64'
   return verify([path], { isolated: true, numericMode });
 }
 const fixture = `class Mask {
+  bits = 0;
   /** @param {number} index
    * @ensures (this.bits & (1 << index)) !== 0
    * @ensures ((old(this.bits) ^ this.bits) & ~(1 << index)) === 0
@@ -41,6 +42,7 @@ test('distinguishes a signed high bit from its unsigned representation', async (
 });
 test('copy and clear need no bitwise operations in the body', async () => {
   const source = `class Mask{
+    bits = 0;
     /** @ensures (this.bits | 0) === 0 */
     clear(){this.bits = 0;}
     /** @param {Mask} other
@@ -77,7 +79,10 @@ test('a mask can be any number in a check of safe integers', async () => {
 });
 
 test('a mask in a class with an invariant', async () => {
-  const source = fixture.replace('class', '/** @invariant this.lo <= this.hi */\nclass');
+  const source = fixture.replace(
+    'class Mask {',
+    '/** @invariant this.lo <= this.hi */\nclass Mask {\n  lo = 0;\n  hi = 0;',
+  );
   expect(await check(source)).toEqual({ verified: ['Mask.set'], diagnostics: [] });
   expect((await check(source.replace(';}', '; this.lo = this.hi + 1;}'))).diagnostics[0]?.message).toBe(
     'Precondition failed calling Mask invariant at exit',

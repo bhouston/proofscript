@@ -56,6 +56,7 @@ const check = (value: string) =>
     [
       fixture(
         `class Point {
+    x = 0;
     /** @param {number} x
      * @ensures implies(x === 0, Object.is(this.x, old(this.x)))
      * @ensures implies(x !== 0, Object.is(this.x, x))

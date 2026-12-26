@@ -15,6 +15,7 @@ async function check(methods: string, callback = 'notify() {}') {
   writeFileSync(
     path,
     `class Vector {
+    x = 0;
     ${callback}
     ${methods}
   }`,

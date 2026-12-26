@@ -175,7 +175,24 @@ RattleScript looks for the common forms of this mistake. It follows the code tha
 
 If it finds a field that can be read before it is set, everything that relies on the class, a base class of it or one of its objects is rejected with `` `start` is read before the constructor sets it ``. Move `this.start = start` to the top, or give the field an initial value. If a value can be missing, add `undefined` to the type of the field.
 
-A read that only tests the value is accepted, as in `if (this.cache === undefined)`. With `--isolated`, RattleScript looks at the classes with contracts and at those whose members they use, in the checked file and the files that it imports.
+A method can also read a field that the constructor leaves without a value:
+
+```ts
+export class Timer {
+  start!: number; // set only in begin()
+  begin(now: number): void {
+    this.start = now;
+  }
+  /** @ensures Object.is(result, now - this.start) */
+  elapsed(now: number): number {
+    return now - this.start; // NaN before begin()
+  }
+}
+```
+
+RattleScript rejects a method if its code or its contract reads a field that some path through the constructor may not set, as here, with an assignment only in an `if`, or in a subclass that declares the field again: `start can be undefined in a new Timer`. This includes a `@requires` about the field. The other methods are checked, also one that only sets it, such as `begin`. If a statement of a method outside of `if` and loops stores the field, its `@ensures` and the code below that statement can read it. Give the field an initial value, or set it on every path, for example in each arm of an `if`. RattleScript follows statements of the constructor, `super(...)`, and methods and setters called on `this`. It does not count a value that a callback, a helper function or a pattern such as `[this.x] = pair` stores. If you add `undefined` to its type instead, a method can store the field and [compare it with `undefined`](#clear-a-cache-or-reset-an-optional-field), but not calculate with it.
+
+In a constructor, a read that only tests the value is accepted, as in `if (this.cache === undefined)`. With `--isolated`, RattleScript looks at the classes with contracts and at those whose members they use, in the checked file and the files that it imports. There, a field that the class neither declares nor sets with `this.x = value` is an input, which you can [check in a test](#check-field-assumptions-in-library-tests).
 
 **Other ways to read a field early are not found,** and a proof can then rely on a field that is `undefined`. Examples are:
 

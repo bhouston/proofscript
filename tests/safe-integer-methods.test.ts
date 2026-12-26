@@ -13,6 +13,7 @@ const path = join(directory, 'point.js');
 const point = (contract: string, body: string) =>
   `import { LIMIT } from './limits.js';
 class Temporary {
+  x = 0;
   /** @param {number} n */
   set(n) { this.x = n; return this; }
 }
@@ -145,6 +146,7 @@ test('a counterexample becomes a test of the original method', async () => {
   writeFileSync(
     path,
     `export class Point {
+  x = 0;
   /** @param {number} v
    * @ensures this.x === old(this.x)
    */
@@ -156,7 +158,7 @@ test('a counterexample becomes a test of the original method', async () => {
 });
 
 test.each([
-  ['a temporary without a value', 'return one.x;', 'The field x can have no value here'],
+  ['a temporary without a value', 'return one.y;', 'The field y can have no value here'],
   ['two zeros', 'return Object.is(this.x, 0);', 'Unsupported library method ObjectConstructor.is'],
   ['a sum that is not a safe integer', 'this.x++; return this;', 'Unsafe integer arithmetic'],
   ['a fraction', 'this.x = 0.5; return this;', 'Only safe integer literals are supported. Try --float64'],
