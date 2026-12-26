@@ -23,6 +23,18 @@ export function singleExpression(text: string): boolean {
 }
 
 export const quantifiers = ['forall', 'exists'];
+/** The functions that a contract can call, besides a few that have another meaning in each place. */
+export const operations = [
+  ...quantifiers,
+  'uintRange',
+  'noNaN',
+  'someAtLeast',
+  'firstMinimum',
+  'firstMaximum',
+  'validCapacity',
+  'writableRanges',
+  'boundedSequence',
+];
 
 export const expressionExpected = (tag: string, lines = 'on one line ') =>
   `Expected one expression ${lines}after @${tag}. Put notes above the tags` +

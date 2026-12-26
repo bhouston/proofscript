@@ -16,6 +16,7 @@ import {
   recordValues,
 } from './records.js';
 import { genericStep } from './callback-context.js';
+import { calledParameter, functionType } from './function-parameters.js';
 // oxlint-disable-next-line import/no-cycle -- the verifier stages call each other; breaking the cycle needs a redesign
 import { commonJs, commonJsUnsupported, standardCalls } from './isolated.js';
 import { contractClass, inert } from './methods.js';
@@ -893,7 +894,7 @@ function statement(lowering: Lowering, node: ts.Statement, scope: Scope): Stmt[]
       const expr = lowering.expected(condition || arg, scope, assertion, 'boolean');
       return [{ loc: condition ? location(condition) : loc, kind: 'assert', expr }];
     }
-    if (!call.questionDotToken && lowering.signatureOf(call.expression)) {
+    if (!call.questionDotToken && (lowering.signatureOf(call.expression) || calledParameter(lowering, call))) {
       const name = `#call:${loc.line}:${loc.column}`;
       const { expr } = lowering.expression(call, scope, executable, { statement: true, bind: name, array: true });
       return [{ loc, kind: 'const', name, expr }];
@@ -1486,6 +1487,7 @@ export function lower(
         const objects: Libraries = new Map();
         const records: NonNullable<Fn['records']> = [];
         const params: Param[] = [];
+        const functions: NonNullable<Fn['functions']> = {};
         let callback: string | undefined;
         const callbackContext = ts.isFunctionDeclaration(node) ? genericStep(node, checker) : undefined;
         const uncallable = !external && !proofOnly(node) && node.parameters.some((p) => takesNever(p, checker));
@@ -1582,6 +1584,12 @@ export function lower(
                   ' must be the first parameter of a private executable function',
               );
             callback = id;
+            continue;
+          }
+          const called = trusted ? undefined : functionType(param, checker, general);
+          if (called) {
+            firstOrder(param, 'Function parameters');
+            functions[id] = called;
             continue;
           }
           const given = checker.getTypeAtLocation(param);
@@ -1724,6 +1732,7 @@ export function lower(
           fn: {
             ...(fields && { fields }),
             ...(records.length && { records }),
+            ...(Object.keys(functions).length && { functions }),
             ...(arrayResult && { arrayResult }),
             ...(recordsResult && { recordResult: recordsResult }),
             ...(callback && { callback }),

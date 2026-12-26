@@ -316,7 +316,7 @@ test.each([
     'An array cannot combine a type parameter with null',
   ],
   ['<T>(xs: readonly T[], z: T): T', 'return xs.reduce((a, x) => x, z);', 'The accumulator of reduce'],
-  ['<T>(f: (x: T) => T, x: T): T', 'return f(x);', 'Expected bigint, number, boolean or string'],
+  ['<T>(f: (x: T) => T, x: T): T', 'return f(x);', 'add @pure f to the contract'],
   ['<T>(x: T | undefined): T', 'return x!;', 'x can be undefined'],
 ])('rejects %s { %s }', async (signature, body, message) => {
   const { verified, messages } = await check(`/** @ensures true */ export function f${signature} { ${body} }`);

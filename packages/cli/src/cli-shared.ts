@@ -7,6 +7,7 @@ import {
   type ContractSummary,
   type Diagnostic,
   type Options,
+  type Project,
   type ProjectSettings,
   type Report,
   type ReviewCase,
@@ -74,6 +75,11 @@ type SourceArguments = Awaited<ReturnType<typeof sourceOptions>['argv']>;
 export const projectOf = ({ files, project, lib, types }: SourceArguments, only?: ProjectSettings['only']) =>
   loadProject(files, { project, lib, types, only });
 
+// ponytail: only an explicit setting counts. Before TypeScript 6, a project without `strict` has it off too.
+/** Reports `strictNullChecks` if the project turns it off, because its callers can then break the types of a proof. */
+export const nullChecks = ({ strictNullChecks, strict }: Project['compilerOptions']) =>
+  (strictNullChecks ?? strict) === false && { strictNullChecks: false as const };
+
 export function verificationOptions(args: SourceArguments) {
   const summaries: ContractSummary[] = [];
   const options: Options = {
@@ -139,7 +145,12 @@ function annotation(d: Diagnostic) {
 }
 
 export function printReport(
-  report: Report & { review?: ReviewCase[]; summaries?: ContractSummary[]; skippedFiles?: string[] },
+  report: Report & {
+    review?: ReviewCase[];
+    summaries?: ContractSummary[];
+    skippedFiles?: string[];
+    strictNullChecks?: false;
+  },
   json = false,
   github = false,
 ) {
@@ -199,6 +210,10 @@ export function printReport(
     );
     if (report.skippedFiles?.length)
       console.log(`Not checked: ${count(report.skippedFiles.length, 'other project file')}`);
+    if (report.strictNullChecks === false)
+      console.log(
+        'Warning: strictNullChecks is off in this project, so tsc accepts null for a number. No proof covers such a call',
+      );
   }
   if (report.diagnostics.length) process.exitCode = 1;
 }

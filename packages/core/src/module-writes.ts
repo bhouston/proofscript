@@ -1,5 +1,5 @@
 import ts from 'typescript';
-import { bodyTags, confusedLimit, forEachRead, limitName } from './contract-expression.js';
+import { bodyTags, confusedLimit, forEachRead, limitName, operations } from './contract-expression.js';
 import { errorChecks } from './error-budget.js';
 import { bindingName, unnamedType } from './jsdoc-numeric.js';
 import { bindingOf, isFileVar, isGlobal } from './scopes.js';
@@ -284,6 +284,16 @@ export function contractCalls(file: ts.SourceFile, byName: boolean) {
   return calls;
 }
 
+// A contract reads these by their name, also where a parameter has the name.
+const reserved = new Set([...operations, ...errorChecks, 'implies', 'old']);
+
+/** The parameters that a contract states to be functions without effects, as in `@pure test`. */
+export const pureParameters = (fn: ts.Node): string[] =>
+  ts
+    .getJSDocTags(fn)
+    .filter(({ tagName }) => tagName.text === 'pure')
+    .map(({ comment }) => (ts.getTextOfJSDocComment(comment) ?? '').trim().split(/\s/)[0]!);
+
 export const ownCall = (name: string) =>
   `Contracts cannot call ${name}, because the program declares or imports a value with that name`;
 
@@ -306,7 +316,8 @@ export function ownFunction(file: ts.SourceFile, byName: boolean) {
   return calls.find(({ name, host }) => {
     if (module.has(name)) return true;
     const fn = ts.isVariableStatement(host) ? host.declarationList.declarations[0]?.initializer : host;
-    return !!fn && ts.isFunctionLike(fn) && fn.parameters.some((p) => collect(new Set(), p).has(name));
+    if (!fn || !ts.isFunctionLike(fn) || (pureParameters(fn).includes(name) && !reserved.has(name))) return false;
+    return fn.parameters.some((p) => collect(new Set(), p).has(name));
   });
 }
 
