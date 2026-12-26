@@ -1,5 +1,5 @@
 import ts from 'typescript';
-import type { Policy } from './declared-sorts.js';
+import { allKinds, type Policy } from './declared-sorts.js';
 import { elementSort, identities, nullable, sortParts } from './ir.js';
 import type { ArraySort, Expr, Fn, Shape, Stmt } from './ir.js';
 import type { Scope } from './loop-inference.js';
@@ -216,6 +216,8 @@ export function sameElement(
   scope: Scope,
   mode: Mode,
 ): Typed | undefined {
+  // A scalar such as `p.name.length` is no element, and no path either.
+  if ([left, right].some((side) => allKinds(lowering.checker.getTypeAtLocation(side)))) return;
   const [a, b] = [left, right].map((side) => optionalPath(lowering, side, scope, mode));
   if (!a?.index || !b?.index || !isElement(a) || !isElement(b)) return;
   const loc = location(left.parent);
