@@ -238,10 +238,9 @@ test('a function of a script that is replaced through the global object', async 
     }
   }
   for (const isolated of [true, false])
-    expect(await verified({ 'a.js': `${script}globalThis.same = same;\nglobalThis.app = () => 3;\n` }, isolated)).toEqual([
-      'calls',
-      'same',
-    ]);
+    expect(
+      await verified({ 'a.js': `${script}globalThis.same = same;\nglobalThis.app = () => 3;\n` }, isolated),
+    ).toEqual(['calls', 'same']);
 });
 
 test('a method that a class sets itself', async () => {
