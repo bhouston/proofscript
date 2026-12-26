@@ -61,7 +61,8 @@ import {
   presence,
   whole,
 } from './lower-objects.js';
-import { text } from './lower-strings.js';
+import { splitPart, text } from './lower-strings.js';
+import { namesOf } from './scopes.js';
 import { collectionRead, collectionUpdate } from './lower-collections.js';
 import { bindRecord, changedRecord, checkDefaults, missingBinding, ofRecord, recordValue } from './lower-records.js';
 import { arrayValue, iterate, push, recordCall, reduce, search } from './lower-arrays.js';
@@ -230,6 +231,9 @@ function narrowed(lowering: Lowering, node: ts.Expression, value: Typed, message
   return base ? narrowTo(value, nullable(base, admits), message) : value;
 }
 
+/** A read that gives undefined if there is nothing to read, although its type may not say so. */
+const maybeMissing = (...read: Parameters<typeof tableRead>) => tableRead(...read) ?? splitPart(...read);
+
 /**
  * Whether the code around an expression has a meaning for undefined. TypeScript leaves it out of the type of `T[key]`,
  * and so of a local with this value, but code can still test for it.
@@ -239,11 +243,21 @@ function takesUndefined(lowering: Lowering, node: ts.Expression): boolean {
   if (ts.isParenthesizedExpression(parent)) return takesUndefined(lowering, parent);
   if (ts.isBinaryExpression(parent)) {
     const op = parent.operatorToken.getText();
-    return /^([!=]==?|\?\?|&&|\|\|)$/.test(op) && (parent.left === node || /^[!=]/.test(op));
+    if (!/^([!=]==?|\?\?|&&|\|\|)$/.test(op)) return false;
+    return parent.left === node || /^[!=]/.test(op) || takesUndefined(lowering, parent);
   }
   if (ts.isReturnStatement(parent) || parent === lowering.declaration) return sortParts(lowering.fn.sort).undefined;
+  if (ts.isVariableDeclaration(parent)) {
+    if (parent.type || ts.getJSDocType(parent) || !ts.isIdentifier(parent.name)) return false;
+    // Without a test, the place to report is the one that reads the value.
+    const symbol = lowering.checker.getSymbolAtLocation(parent.name);
+    const uses = namesOf(node.getSourceFile()).get(parent.name.text) ?? [];
+    return uses.some(
+      (use) =>
+        use.pos > parent.end && lowering.checker.getSymbolAtLocation(use) === symbol && takesUndefined(lowering, use),
+    );
+  }
   return (
-    (ts.isVariableDeclaration(parent) && !parent.type && !ts.getJSDocType(parent)) ||
     (ts.isPrefixUnaryExpression(parent) && parent.operator === ts.SyntaxKind.ExclamationToken) ||
     (ts.isConditionalExpression(parent) && parent.condition === node) ||
     ((ts.isIfStatement(parent) || ts.isWhileStatement(parent)) && parent.expression === node)
@@ -302,16 +316,16 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
       const other = lowering.expected(inner.right, scope, mode, value.sort);
       return { sort: value.sort, expr: { kind: 'conditional', test, yes: value.expr, else: other, loc } };
     }
-    const entry = tableRead(lowering, call, scope, mode);
+    const entry = maybeMissing(lowering, call, scope, mode);
     if (entry && isNullable(entry.sort))
       return ts.isNonNullExpression(inner)
         ? narrowTo(entry, sortParts(entry.sort).base ?? entry.sort, `${call.getText()} can be undefined`)
         : coalesce(inner, entry, lowering.expression(inner.right, scope, mode));
   }
-  const entry = tableRead(lowering, node, scope, mode);
+  const entry = maybeMissing(lowering, node, scope, mode);
   if (entry) {
     const missing = `${node.getText()} can be undefined`;
-    // A method has no undefined values, so the key must be present there.
+    // A method has no undefined values, so the value must be present there.
     if (!lowering.nullable) return narrowTo(entry, sortParts(entry.sort).base ?? entry.sort, missing);
     return takesUndefined(lowering, node) ? entry : narrowed(lowering, node, entry, missing);
   }

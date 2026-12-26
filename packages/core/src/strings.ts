@@ -153,7 +153,7 @@ export function stringOperation(
       let start: Arith = ctx.Int.val(0);
       for (let k = Number((int(2) as IntNum).value()); k > 0; k--) {
         const at = s.indexOf(separator, start);
-        obligation('split may have no part at this index (the result would be undefined)', at.lt(0));
+        obligation('split has no part at this index (the result is undefined)', at.lt(0));
         start = at.add(separator.length());
       }
       const end = s.indexOf(separator, start);

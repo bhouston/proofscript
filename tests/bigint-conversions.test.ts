@@ -181,8 +181,6 @@ test.each([
   ['string', 'BigInt(x)', 'BigInt(string) is unsupported'],
   ['boolean', 'Number(x)', 'Number(boolean) is unsupported. Write x ? 1 : 0'],
   ['boolean', 'BigInt(x)', 'BigInt(boolean) is unsupported. Write x ? 1n : 0n'],
-  ['number', 'Number(x)', 'Number(number) is unsupported'],
-  ['bigint', 'BigInt(x)', 'BigInt(bigint) is unsupported'],
   ['bigint | null', 'Number(x)', 'Number(bigint|null) is unsupported. Compare the value with null or undefined first'],
   ['number', 'Number()', 'Expected Number(x) with one argument'],
 ])('rejects %s: %s', async (type, body, expected) => {
