@@ -124,3 +124,42 @@ test('an import type cannot hide a refinement', async () => {
   expect(verified).not.toContain('via');
   expect(messages).toEqual([expect.stringContaining('Import the type at the top of the file')]);
 });
+
+const make = (declared: string, type: string, result = 'x') => `${declared}
+export function make(x: bigint): ${type}
+  ensures result === ${result};
+{
+  return x;
+}
+`;
+
+test.each([
+  ['type Big = bigint;', 'Big'],
+  ['type Big = bigint;', 'Big | null'],
+  ["import type { Plain } from './base.rts';", 'Plain'],
+])('a contract can follow a named return type: %s %s', async (declared, type) => {
+  const right = await checkFiles({ 'base.rts': base, 'use.rts': make(declared, type) });
+  expect(right.messages).toEqual([]);
+  expect(right.verified).toContain('make');
+  const wrong = await checkFiles({ 'base.rts': base, 'use.rts': make(declared, type, '1n') });
+  expect(wrong.messages).toEqual(['Postcondition failed']);
+});
+
+test('an imported refinement is proved for a result with a contract', async () => {
+  const source = make("import type { Nat } from './base.rts';", 'Nat');
+  expect((await checkFiles({ 'base.rts': base, 'use.rts': source })).messages).toEqual([
+    'Return type invariant failed: Nat',
+  ]);
+});
+
+test.each([
+  ['type P = { readonly x: bigint };', 'P', 'found P'],
+  ['interface P { readonly x: bigint }', 'P', 'found P'],
+  ['', 'Missing', "Cannot find name 'Missing'"],
+])('the checker says what is wrong with a named return type: %s %s', async (declared, type, message) => {
+  const { verified, messages } = await checkFiles({
+    'use.rts': make(declared, type, 'result').replace('return x', 'return { x }'),
+  });
+  expect(verified).toEqual([]);
+  expect(messages).toContainEqual(expect.stringContaining(message));
+});
