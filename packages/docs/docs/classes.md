@@ -54,11 +54,11 @@ class Cart {
 const total = new Cart().read({ get: () => 3 }); // Error: Rate is a class
 ```
 
-RattleScript reports such a literal for a parameter, a field, a variable, an element of an array or a result, also with `as Rate` or in one arm of a conditional. It then checks no class in the file of `Cart`, because `Cart.read` relies on `Rate.get`. Use `new Rate()`, or declare an `interface` or a record type if plain objects are meant.
+RattleScript reports such a literal for a parameter, a field, a variable, an element of an array or a result, also with `as Rate` or in one arm of a conditional. `Readonly<Rate>` and an interface that extends `Rate` count as the class too. It then checks no class in the file of `Cart`, because `Cart.read` relies on `Rate.get`. Use `new Rate()`, or declare an `interface` or a record type if plain objects are meant.
 
-A literal is accepted if no checked method relies on the class, or if the checked methods only read fields that the literal gives a plain value and the class has no `@invariant`. This is common in tests, as in `box.contains({ x: 1, y: 2 })`. `Partial<Rate>` and `Pick<Rate, 'get'>` do not name a class, so they accept plain objects. A checked method cannot take a parameter of such a type. A default check looks at every file that runs with the class, and `--isolated` only at the checked file.
+A literal is accepted if no checked method relies on the class, or if the checked methods only read fields that the literal gives a plain value and the class has no `@invariant`. This is common in tests, as in `box.contains({ x: 1, y: 2 })`. `Partial<Rate>` and a `Pick` that leaves out a member do not fit where a `Rate` is expected, so they accept plain objects. A checked method cannot take a parameter of such a type. A default check looks at every file that runs with the class, and `--isolated` only at the checked file.
 
-Other ways to pass an object that the class did not make are not found. See [what you still have to trust](verification.md#what-you-still-have-to-trust).
+A literal whose type TypeScript infers is not found, as in `const rates: Rate[] = [1, 2].map(() => ({ get: () => 3 }))` or `new Map([['a', { get: () => 3 }]])`. Write the type at the literal, as in `new Map<string, Rate>(...)`, and RattleScript reports it. Other ways to pass an object that the class did not make are not found either. See [what you still have to trust](verification.md#what-you-still-have-to-trust).
 
 ### `throw` in a method
 

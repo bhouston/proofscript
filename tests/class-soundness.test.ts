@@ -70,7 +70,7 @@ const instances: [name: string, source: string][] = [
 ];
 const literalOne = '{ v: 1, get() { return 3; } }';
 const literalForOne =
-  'One is a class, and a checked method uses its member get, so this must be an object made with new, not an object literal. If plain objects are meant, declare an interface';
+  'One is a class, and a checked method uses its member get, so this must be an object made with new, not an object literal';
 
 /** Only a constructor in `verified` keeps its claim. */
 // A class in another file, named only in a comment.
@@ -5181,10 +5181,16 @@ test.each([
   ['an array element', `const r: Rate[] = [${literalRate}];`],
   ['a map', `const m = new Map<string, Rate>([['a', ${literalRate}]]);`],
   ['a result', `function make(): Rate { return ${literalRate}; }`],
+  ['Readonly', `const r: Readonly<Rate> = ${literalRate};`],
+  ['Pick of every member', `const r: Pick<Rate, 'n' | 'get'> = ${literalRate};`],
+  [
+    'an interface that extends the class',
+    `interface Named extends Rate { name: string }\nconst r: Named = { name: 'a', ...{}, n: 1, get: () => 3 };`,
+  ],
 ])('rejects an object literal in another file for an instance: %s', async (_, code) => {
   const { verified, messages } = await withRate(code);
   expect(verified).toEqual([]);
-  expect(messages).toContainEqual(expect.stringMatching(/^(Rate|Fast) is a class, .* If plain objects are meant, /));
+  expect(messages).toContainEqual(expect.stringMatching(/^(Rate|Fast) is a class, .* not an object literal$/));
 });
 
 test.each([
@@ -5195,6 +5201,10 @@ test.each([
   ['a union with a record', 'const r: Rate | { get(): number } = { get: () => 3 };'],
   ['Pick', "const r: Pick<Rate, 'get'> = { get: () => 3 };"],
   ['Partial', 'const r: Partial<Rate> = { get: () => 3 };'],
+  [
+    'a method named like a field that a contract reads',
+    'class Rope { n(): number { return 1; } }\nconst r: Rope = { n() { return 2; } };',
+  ],
   [
     'a class that no checked method uses',
     'class Point { x = 1; norm() { return 1; } }\nconst p: Point = { x: 2, norm: () => 3 };',
@@ -5222,6 +5232,31 @@ export class Cart {
   expect(messages).toContainEqual(expect.stringMatching(/^Rate is a class, /));
 });
 
+test.each([
+  ['a method', 'read: new Cart().read'],
+  ['a method of the prototype', 'read: Cart.prototype.read'],
+  ['a variable', 'read', 'const { read } = new Cart();'],
+  ['a spread', '...r', 'const r = { read: new Cart().read };'],
+])('rejects an object literal that borrows a checked method: %s', async (_, member, before = '') => {
+  const borrowed = (invariant: string, body: string) => `${invariant}
+export class Cart {
+  w = 1;
+  size(): number { return 1; }
+  /** @ensures result === 1 */
+  read(): number { return ${body}; }
+}
+export class Rate {}
+export class Fast {}`;
+  const code = `${before}\nconst c: Cart = { w: 5, size: () => 9, ${member} };`;
+  for (const declared of [borrowed('', 'this.size()'), borrowed('/** @invariant this.w === 1 */', 'this.w')]) {
+    const { verified, messages } = await withRate(code, declared);
+    expect(verified).toEqual([]);
+    expect(messages).toContainEqual(expect.stringMatching(/^Cart is a class, and a checked method uses its member /));
+    const own = await withRate('const c: Cart = { w: 5, size: () => 9, read: () => 7 };', declared);
+    expect(own.verified).toContain('Cart.read');
+  }
+});
+
 test('an object literal counts only for what a checked method uses of another object', async () => {
   const box = (invariant = '') => `${invariant}
 export class Rate { x = 1; y = 1; }
@@ -5244,6 +5279,8 @@ export class Cart {
   const getter = 'new Cart().read({ get x() { return Math.random(); }, y: 2 });';
   for (const [code, invariant] of [
     [getter, ''],
+    ["const x = 'x';\nnew Cart().read({ get [x]() { return Math.random(); }, y: 2 });", ''],
+    ['new Cart().read({ y: 2 } as Rate);', ''],
     [plain, '/** @invariant this.x === 1 */'],
   ] as const) {
     const { verified, messages } = await withRate(code, box(invariant));
