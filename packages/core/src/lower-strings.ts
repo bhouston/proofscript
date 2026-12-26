@@ -46,7 +46,8 @@ function written({ checker, constants }: Lowering, node: ts.Expression | undefin
 const maxPart = 8;
 const separatorForm =
   'split needs a string literal or a regular expression as the separator, without a limit. Take the first parts with slice, as in const parts = s.split(","); const some = parts.slice(0, 2)';
-const splitForm = `Give the array of a split a name, as in const parts = s.split(','), which loops, callbacks and indexed reads can use. Without a name, only [index], .length, .at(index), .pop() and .shift() are supported, and with a name .at(index) but not .pop() and .shift(). The index in these is a literal from 0 to ${maxPart}, or -1 in .at(-1)`;
+const splitForm = `To use the array of a split in a loop, a callback or with a variable index, give it a name, as in const parts = s.split(','). Without a name, only [index], .length, .at(index), .pop() and .shift() are supported. The index is a literal from 0 to ${maxPart}, or -1 in .at(-1)`;
+const namedForm = `The named array of a split cannot change, so .pop() and .shift() need a split without a name. The index of .at(index) is a literal from 0 to ${maxPart}, or -1. For another one, test the length and use parts[index]`;
 
 /** Whether a call is `s.split(...)` on a string. */
 const isSplit = (node: ts.Expression, checker: ts.TypeChecker): node is ts.CallExpression =>
@@ -236,7 +237,7 @@ function splitRead(lowering: Lowering, node: ts.Expression, scope: Scope, mode: 
       args: separator ? [string, { kind: 'literal', loc, value: separator }] : [string],
       ...(regex && { regex }),
     });
-  const found = partOf(lowering, node, split, string, part ?? fail(node, splitForm));
+  const found = partOf(lowering, node, split, string, part ?? fail(node, local ? namedForm : splitForm));
   // A call such as pop() has the type string | undefined.
   return access === node ? found : { sort: optional, expr: convert(found, optional, node) };
 }

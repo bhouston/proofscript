@@ -70,7 +70,6 @@ const yes: Case[] = [
   ['x: unknown', 'boolean', '!result || x !== x', "return typeof x === 'number' && Number.isNaN(Number(x));"],
 ];
 
-const unsupported = 'split is supported only with a string literal as the separator';
 const missing = (part: string) => `${part} can be undefined`;
 const no: [...Case, message: string][] = [
   ['s: string', 'number', 'true', "return s.split('?')[1].length;", missing("s.split('?')[1]")],
@@ -261,18 +260,17 @@ const refused: [...Case, message: string][] = [
   ],
   ['s: string', 'string', 'true', "return s.split('aa').pop()!;", 'two of its matches could overlap'],
   ['s: string', 'string', 'true', "return s.split('aba').at(-1)!;", 'two of its matches could overlap'],
-  ['s: string', 'string', 'true', "const p = s.split(','); return p.pop()!;", unsupported],
-  ['s: string', 'string', 'true', "return s.split(',').at(-2)!;", unsupported],
-  ['s: string', 'string', 'true', "let p = s.split(','); return p[0];", 'Array locals must be const'],
-  ['s: string', 'string', 'true', "const p = s.split(','); p[0] = 'x'; return p[0];", 'array literal'],
-  ['s: string', 'string', 'true', "const p = s.split(','); p.push('x'); return p[0];", 'array literal'],
   [
     's: string',
     'string',
     'true',
-    "const p = s.split(','); const q = p; return q[0];",
-    "Unknown or unsupported variable 'p'",
+    "const p = s.split(','); return p.pop()!;",
+    'The named array of a split cannot change',
   ],
+  ['s: string', 'string', 'true', "return s.split(',').at(-2)!;", 'The index is a literal from 0 to 8, or -1'],
+  ['s: string', 'string', 'true', "let p = s.split(','); return p[0];", 'Array locals must be const'],
+  ['s: string', 'string', 'true', "const p = s.split(','); p[0] = 'x'; return p[0];", 'array literal'],
+  ['s: string', 'string', 'true', "const p = s.split(','); p.push('x'); return p[0];", 'array literal'],
 ];
 
 test('proves reads of the array of a split, lastIndexOf, at and repeat', async () => {

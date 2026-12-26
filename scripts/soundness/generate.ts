@@ -601,6 +601,7 @@ export function generate(seed: number): Program {
     return text;
   }
   const jump = () => (chance(0.25) ? `if (${expr('bool', 1)}) ${pick(['break', 'continue'])};\n` : '');
+  let partings = 0;
   function declareInside(...used: string[]) {
     const free = pool.filter((n) => !used.includes(n));
     return inside([], () => declare(pick(scalars), expr('int', 0), pick(free)));
@@ -669,6 +670,7 @@ export function generate(seed: number): Program {
     const roll = next();
     if (roll < 0.3) {
       const kind = pick(scalars);
+      if (kind === 'str' && chance(0.3)) return parted();
       return declare(kind, expr(kind));
     }
     if (roll < 0.4) {
@@ -710,6 +712,18 @@ export function generate(seed: number): Program {
     if (roll < 0.86) return block([]);
     if (roll < 0.93) return loop();
     return `if (${test()}) return ${finish()};`;
+  }
+  /** Splits a string, and declares a string that comes from the whole array. */
+  function parted(): string {
+    const id = 'parts' + ++partings;
+    const long = `(w) => w.length > ${pick([0, 1])}`;
+    const read = pick([
+      `(${id}.length > 1 ? ${id}[${id}.length - 1] : 'b')`,
+      `(${id}.find(${long}) ?? 'a')`,
+      `(${id}.every(${long}) ? ${id}[0] : 'b')`,
+      `(${id}.some((w) => w === 'a') ? 'a' : 'ab')`,
+    ]);
+    return `const ${id} = ${expr('str', 1)}.split(${pick(["'a'", "'ab'", "'aa'", '/[ab]/'])});\n${declare('str', read)}`;
   }
   /** Declares a local that can hold null and undefined, or an array of them. */
   function absent(): string {
