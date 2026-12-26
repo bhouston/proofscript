@@ -536,7 +536,7 @@ function first(x: string | number): number { return typeof x === 'string' ? 1 : 
   });
 });
 
-describe('an index with a call runs in its place', () => {
+describe('an index with a call, and a test that chooses an object, run in their place', () => {
   const source = (body: string, requires = 'true') => `import type { int } from '@rattlescript/core';
 interface U { n: int }
 /** @requires y >= 0
@@ -544,6 +544,8 @@ interface U { n: int }
 export function g(y: int): int { return y; }
 /** @ensures y >= 0 && result === 0 */
 export function z(y: int): int { if (y < 0) throw new RangeError('z'); return 0; }
+/** @ensures y >= 0 */
+export function t(y: int): boolean { if (y < 0) throw new RangeError('t'); return y === 0; }
 /** @ensures result === n */
 export function num(n: int, u: U): int { return n; }
 /** @ensures result === p.k */
@@ -562,10 +564,11 @@ export function f(y: int, us: readonly U[]): void {
   if (us.length === 0) return;
   ${body.includes('rec(') ? '' : body}
 }`;
-  const helpers = ['g', 'z', 'num', 'kk', 'two'];
+  const helpers = ['g', 'z', 't', 'num', 'kk', 'two'];
   const first =
     'JavaScript evaluates what is to the left of z(y) in this call first. Store z(y) in a const before the call';
-  // For a negative y, each body reaches a call or an array with a wrong value before `z` throws.
+  const testFirst = first.replaceAll('z(y)', 't(y)');
+  // For a negative y, each body reaches a call or an array with a wrong value before `z` or `t` throws.
   test.each([
     ['num(g(y), us[z(y)]!);', first],
     ['num(y + 1, us[z(y)]!);', first],
@@ -573,15 +576,25 @@ export function f(y: int, us: readonly U[]): void {
     ['two(us[y]!, us[z(y)]!);', first],
     ['kk({ k: g(y), u: us[z(y)]! });', 'Precondition failed calling g'],
     ['num(us[y]!.n, us[0]!); z(y);', 'Array index out of bounds'],
+    ['num(g(y), t(y) ? us[0]! : { n: 1 });', testFirst],
+    ['two(us[y]!, t(y) ? us[0]! : { n: 1 });', testFirst],
+    ['kk({ k: g(y), u: t(y) ? us[0]! : { n: 1 } });', testFirst],
+    ['two(g(y) > 0 ? us[0]! : { n: 1 }, t(y) ? us[0]! : { n: 1 });', testFirst],
+    ['num(g(y), us[z(y)] ?? { n: 1 });', first],
+    ['kk({ k: g(y), u: us[z(y)] ?? { n: 1 } });', first.replaceAll('z(y)', 'us[z(y)]')],
+    ['num(g(y), y >= 0 ? us[0]! : { n: 1 });', 'Precondition failed calling g'],
   ])('rejects %s', async (body, message) => {
     const { verified, messages } = await check(source(body));
     expect(verified).not.toContain('f');
     expect(messages).toContain(message);
   });
-  test('rejects a recursion that does not end', async () => {
-    const { verified, messages } = await check(source('return num(rec(y - 1, us), us[z(y - 1)]!);'));
+  test.each([
+    ['us[z(y - 1)]!', 'z(y - 1)'],
+    ['t(y - 1) ? us[0]! : { n: 1 }', 't(y - 1)'],
+  ])('rejects a recursion that does not end, with %s', async (object, part) => {
+    const { verified, messages } = await check(source(`return num(rec(y - 1, us), ${object});`));
     expect(verified).not.toContain('rec');
-    expect(messages).toEqual([first.replaceAll('z(y)', 'z(y - 1)')]);
+    expect(messages).toEqual([first.replaceAll('z(y)', part)]);
   });
   test.each([
     ['const i = z(y); num(g(y), us[i]!);'],
@@ -592,6 +605,12 @@ export function f(y: int, us: readonly U[]): void {
     ['kk({ k: g(y), u: us[z(y)]! });', 'y >= 0'],
     ['num(g(y), us[Math.min(0, y)]!);', 'y >= 0'],
     ['const i = z(y - 1); return num(rec(y - 1, us), us[i]!);'],
+    ['const c = t(y); num(g(y), c ? us[0]! : { n: 1 });'],
+    ['num(y, t(y) ? us[0]! : { n: 1 });'],
+    ['two(t(y) ? us[0]! : { n: 1 }, us[y - y]!);'],
+    ['two(t(y) ? us[0]! : { n: 1 }, y > 0 ? us[0]! : { n: g(y) });'],
+    ['num(g(y), y > 0 ? us[0]! : { n: 1 });', 'y >= 0'],
+    ['const c = t(y - 1); return num(rec(y - 1, us), c ? us[0]! : { n: 1 });'],
   ])('accepts %s', async (body, requires?: string) => {
     expect(await check(source(body, requires))).toEqual({ verified: [...helpers, 'rec', 'f'], messages: [] });
   });

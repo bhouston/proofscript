@@ -5,6 +5,8 @@ import { errorChecks } from './error-budget.js';
 import { canRunFirst } from './evaluation-order.js';
 import { instantiateSort, NullableElements, type TypeArguments } from './generics.js';
 import {
+  byPlace,
+  children,
   declaredName,
   elementSort,
   excluded,
@@ -461,26 +463,33 @@ export function functionCall(lowering: Lowering, node: ts.CallExpression, scope:
         })
       : [];
   // Each field of an object is an input, and all of them read the same element. A method could change what is read
-  // before the index.
+  // before the index. An object literal keeps the index in its place.
   const index = objects
+    .filter((given) => node.arguments.includes(given))
     .map((given) => {
       const arg = armOf(lowering, given);
       const chosen = choice(arg);
       return indexCall(lowering, chosen && ts.isBinaryExpression(chosen) ? chosen.left : arg);
     })
     .find(Boolean);
+  // Each arm of a choice gets the call, so what is in it counts by its own place.
+  const parts = (e: Expr): Expr[] =>
+    e.kind === 'binding' || byPlace(e.loc, loc) === 0 ? children(e).flatMap(parts) : [e];
+  const runFirst = (part: ts.Expression, value: Expr, name: string, result: Expr[]) => {
+    if (canRunFirst(part, node, { values: [value], name, result: result.flatMap(parts) })) return;
+    const text = part.getText();
+    fail(
+      part,
+      `JavaScript evaluates what is to the left of ${text} in this call first. Store ${text} in a const before the call`,
+    );
+  };
   if (index) {
     const value: Typed = { sort: 'number', expr: lowering.expected(index, scope, mode, 'number') };
     return once(lowering, value, (at) => {
       lowering.updates.set(index, at);
       const result = functionCall(lowering, node, scope, mode, use);
       lowering.updates.delete(index);
-      const name = at.expr.kind === 'var' ? at.expr.name : '';
-      if (!canRunFirst(index, node, { values: [value.expr], name, result: [result.expr] }))
-        fail(
-          index,
-          `JavaScript evaluates what is to the left of ${index.getText()} in this call first. Store ${index.getText()} in a const before the call`,
-        );
+      runFirst(index, value.expr, at.expr.kind === 'var' ? at.expr.name : '', [result.expr]);
       return result;
     });
   }
@@ -501,6 +510,7 @@ export function functionCall(lowering: Lowering, node: ts.CallExpression, scope:
     const no = call(conditional ? chosen.whenFalse : chosen.right);
     if (outer) lowering.arms.set(given, outer);
     else lowering.arms.delete(given);
+    runFirst(conditional ? chosen.condition : chosen.left, test, '', [yes.expr, no.expr]);
     return { sort: yes.sort, expr: { kind: 'conditional', test, yes: yes.expr, else: no.expr, loc } };
   }
   const callback = target.fn.callback
