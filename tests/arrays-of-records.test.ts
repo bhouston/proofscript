@@ -966,6 +966,8 @@ test.each([
   ['if', 'int', '', `if (g(y) === ${chain}.length) return 1; return 2;`],
   ['an assignment', 'boolean', '', `let r = false; r = g(y) === ${chain}.length; return r;`],
   ['a local', 'boolean', '', `const r = g(y) === ${chain}.length; return r;`],
+  ['the test of a choice', 'int', '', `const c = g(y) === ${chain}.length ? xs : xs.slice(1); return c.length;`],
+  ['a choice', 'boolean', '', 'return (g(y) === 1) === (y > 5 ? xs.slice(z(y)) : xs).slice(0).some((x) => x > 0);'],
   ['a store', 'readonly int[]', '', `const o: int[] = [0]; o[g(y) - g(y)] = ${chain}.length; return o;`],
   ['an index', 'boolean', '', 'return xs[y]! === there(xs, y).slice(0).length;'],
   ['an index in a template', 'string', '', 'return `${xs[y]!}${there(xs, y)[0]!}`;'],
@@ -980,7 +982,7 @@ test.each([
     'decreases(y); ',
   ],
 ])('an array without a name does not run before %s', async (_, result, needs, body, measure = '') => {
-  const reads = /(?:xs\.slice\((?:z|pos)\(y\)\)|there\(xs, y\))(?:\.slice\(0\))?/;
+  const reads = /(?:xs\.slice\((?:z|pos)\(y\)\)|there\(xs, y\)|\(y > 5 \? xs\.slice\(z\(y\)\) : xs\))(?:\.slice\(0\))?/;
   const f = (needed: string, text: string) =>
     `${order}\nexport function f(xs: readonly int[], y: int): ${result} { ${needed}${measure}${text} }`;
   const wrong = await check(f('', body));
@@ -1008,6 +1010,8 @@ test.each([
   ['boolean', `return (${chain}).length > 0 && g(y) > 0;`],
   ['boolean', `return ${chain}.length > 0 ? g(y) > 0 : g(y) > 1;`],
   ['boolean', `return (y > 3) === ${chain}.some((x) => x > 1);`],
+  ['boolean', 'const c = xs.slice(z(y)).slice(0).length > 0 ? xs : xs.slice(1); return c.length === g(y);'],
+  ['boolean', 'return (b ? xs.slice(z(y)) : xs.slice(z(y))).slice(0).some((x) => x > 1);'],
 ])('an array without a name can run first: %s, %s', async (result, body) => {
   const report = await check(always(result, body));
   expect(report.diagnostics).toEqual([]);
@@ -1017,14 +1021,15 @@ test.each([
   [`return b ? ${chain}.length > 0 : true;`],
   [`return b && ${chain}.length > 0;`],
   [`return b || ${chain}.length > 0;`],
+  ['const c = b ? xs.slice(z(y)) : xs; return c.length > 0;', 'Postcondition failed'],
   [`return (n ?? ${chain}.length) > 0;`],
   [`return xs.some((x) => ${chain}.length > x);`],
   [`return g(y) > 0 && ${chain}.length > 0;`],
   [`return g(y) > 0 ? ${chain}.length > 0 : true;`],
-])('an array without a name does not run where it may be left out: %s', async (body) => {
+])('an array without a name does not run where it may be left out: %s', async (body, message = 'a name') => {
   const report = await check(always('boolean', body));
   expect(report.verified).not.toContain('f');
-  expect(report.diagnostics[0]!.message).toMatch(/Give this array a name|An array cannot get a name/);
+  expect(report.diagnostics[0]!.message).toContain(message);
 });
 
 test('a checked export runs slice in a precondition', async () => {
