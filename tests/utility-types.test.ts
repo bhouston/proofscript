@@ -178,3 +178,64 @@ export function g(s: Required<Omit<Layout, 'size'>>): int { return s.n; }`;
   expect(() => f({ b: 256 })).toThrow();
   expect(() => g({ b: 1 })).toThrow(TypeError);
 });
+
+const root = `import type { int, uint8 } from '@rattlescript/core';
+interface Root { readonly gap: number; readonly level: uint8 }
+type Reducer<S> = (state: S | undefined, action: string) => S;
+interface Box<T> { readonly gap: T }
+declare function own(state: Root): Root;
+declare function inline(): { readonly gap: number; readonly level: uint8 };
+declare const reducer: Reducer<Root>;
+declare function count(): int;
+declare function maybe(): Root | undefined;
+declare function boxed(): Box<number>;
+declare function made(): Partial<Root>;
+class Data { gap = 1; level = 1; }
+declare function data(): Data;
+const inferred = () => ({ gap: 1, level: 1 });
+`;
+
+test.each(['own', 'inline', 'reducer'])('ReturnType<typeof %s> is the record that the function returns', async (f) => {
+  const source = `${root}type State = { root: ReturnType<typeof ${f}> };
+/** @ensures Object.is(result, s.root.gap) */
+export function right(s: State): number { return s.root.gap; }
+/** @ensures Object.is(result, s.root.gap) */
+export function wrong(s: State): number { return s.root.level; }
+/** @ensures result <= 255 */
+export function range({ level }: ReturnType<typeof ${f}>): number { return level; }
+/** @ensures result < 255 */
+export function narrow({ level }: ReturnType<typeof ${f}>): number { return level; }
+export function call(): number { return range({ gap: 1, level: 255 }); }
+export function outside(): number { return range({ gap: 1, level: 256 }); }
+`;
+  const report = await verify([save(source)]);
+  expect(report.verified).toEqual(['right', 'range', 'call']);
+  const failed = messages(report).filter((m) => /failed/.test(m));
+  expect(failed).toEqual(['Postcondition failed', 'Postcondition failed', 'Precondition failed calling range']);
+});
+
+test.each([
+  ['count', 's.root', 'without aliases'],
+  ['maybe', 's.root!.gap', 'nested record'],
+  ['boxed', 's.root.gap', 'nested record'],
+  ['made', 's.root.gap ?? 1', 'nested record'],
+  ['data', 's.root.gap', 'nested record'],
+  ['inferred', 's.root.gap', 'nested record'],
+])('a field of type ReturnType<typeof %s> is rejected', async (f, body, message) => {
+  const report = await verify([
+    save(`${root}export function f(s: { root: ReturnType<typeof ${f}> }): number { return ${body}; }`),
+  ]);
+  expect(report.verified).not.toContain('f');
+  expect(messages(report)).toContainEqual(expect.stringContaining(message));
+});
+
+test('a result of type ReturnType<typeof g> does not lose the int of g', async () => {
+  const source = `import type { int } from '@rattlescript/core';
+export function g(): int { return 1; }
+type R = ReturnType<typeof g>;
+export function direct(): ReturnType<typeof g> { return 0.5; }
+export function alias(): R { return 0.5; }`;
+  const report = await verify([save(source)]);
+  expect(report.verified).toEqual(['g']);
+  expect(messages(report)).toEqual(Array(2).fill(expect.stringContaining('without aliases')));
+});
