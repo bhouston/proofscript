@@ -3540,6 +3540,47 @@ class Execution {
     return found || this.functions.some((f) => calls.has(f.name) && !seen.has(f) && this.usesWords(f, seen));
   }
 
+  /**
+   * Leave out what the type says about a float32 input where a query uses the input in no other way. Every input is
+   * equal to its own rounding, so the query means the same, but Z3 can take millions of steps to find such a value.
+   *
+   * This compares text and changes no other query: a walk through the terms, or another place for the fact, changes how
+   * Z3 searches and can end a proof at its limit. Text that Z3 prints in another way only keeps the fact.
+   */
+  private omitRounding(symbols: string[]) {
+    const print = (formula: Bool) => formula.sexpr().replace(/\s+/g, ' ');
+    const yes = this.ctx.Bool.val(true);
+    let facts = symbols.map((name) => {
+      const z = this.ctx.Float.const(name, this.ctx.Float.sort64());
+      const fact = z.eq(fp.fround(z));
+      return { fact, text: print(fact), symbol: new RegExp(`\\b${name}\\b`) };
+    });
+    const idle = this.queries.map((q) => {
+      const text = print('assume' in q ? q.assume : q.formula);
+      const unused = facts.filter((f) => !f.symbol.test(text.replaceAll(f.text, '')));
+      // Every later query can depend on an input that an assumption uses.
+      if ('assume' in q) facts = unused;
+      return unused.filter((f) => text.includes(f.text));
+    });
+    const omit = (formula: Bool, known: typeof facts) =>
+      known.length
+        ? (this.ctx.substitute(formula, ...known.map(({ fact }): [Bool, Bool] => [fact, yes])) as Bool)
+        : formula;
+    // An assumption must hold without the fact for a later goal that leaves it out.
+    const omitted = new Set<(typeof facts)[number]>();
+    for (const [i, q] of [...this.queries.entries()].toReversed()) {
+      if ('assume' in q)
+        q.assume = omit(
+          q.assume,
+          idle[i]!.filter((f) => omitted.has(f)),
+        );
+      else {
+        q.formula = omit(q.formula, idle[i]!);
+        for (const f of idle[i]!) omitted.add(f);
+      }
+    }
+  }
+
   /** Execute the function on arbitrary inputs. For evidence, keep each declared field range as a separate assumption. */
   build(fn: Fn, evidence: boolean): Problem {
     this.words = this.usesWords(fn);
@@ -3568,11 +3609,13 @@ class Execution {
       if (e.kind === 'var') read.add(e.name);
       if (e.kind === 'external') for (const field of e.spec.fields) read.add(e.receiver + '.' + field);
     });
+    const rounding: string[] = [];
     const lengths = new Map<string, Arith>();
     const args = fn.params.map(({ name, sort, range, class: type }, i): AnyTerm | Coll => {
       const symbol = 'p' + i;
       if (isMixed(sort)) {
         const { term, domain } = this.arbitrary(sort, symbol);
+        if (sortParts(sort).base === 'float32') rounding.push(symbol);
         if (read.has(name) || sortParts(sort).base !== 'float32') narrow(domain);
         return term;
       }
@@ -3584,7 +3627,10 @@ class Execution {
       }
       if (sort === 'float64' || sort === 'float32') {
         const z = this.ctx.Float.const(symbol, this.ctx.Float.sort64());
-        if (sort === 'float32' && read.has(name)) narrow(z.eq(fp.fround(z)));
+        if (sort === 'float32' && read.has(name)) {
+          rounding.push(symbol);
+          narrow(z.eq(fp.fround(z)));
+        }
         return { ...fp.floating(z), binary32: sort === 'float32' };
       }
       if (sort === 'boolean') return bool(this.ctx.Bool.const(symbol));
@@ -3623,6 +3669,7 @@ class Execution {
     });
     // The new object is proved against the fields that the constructor leaves, as at a call.
     this.invoke(fn, args, path, undefined, fn.constructs ? new Map() : undefined);
+    if (rounding.length) this.omitRounding(rounding);
     const { heap, queries, refuted, arrays, inputs, reads, folds, hasExpensiveMath, touched, unitTests } = this;
     return {
       fn,
