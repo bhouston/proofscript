@@ -286,7 +286,15 @@ function rewriteProgram(
         methodSources,
         classesOnly,
       );
-      if (projected && annotated && !('message' in annotated)) annotated = foreign(path, original) ?? annotated;
+      const found = projected && annotated && !('message' in annotated) ? foreign(path, original) : undefined;
+      if (found) {
+        const problems = ((annotated as Parsed).problems ?? []).map((d) => ({
+          ...d,
+          file: sourceOfMethod(d.file) ?? d.file,
+        }));
+        const [first, ...others] = [...problems, found];
+        annotated = { ...first!, others };
+      }
       if (untrusted?.size) {
         const checked = [...untrusted.values()].filter(({ node }) => hasContractTag(node));
         const problems = uncheckedFile(original) < 0 ? checked.map((u) => u.problem) : [fileSuppression(original)];

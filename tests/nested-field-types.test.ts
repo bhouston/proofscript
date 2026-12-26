@@ -415,9 +415,9 @@ test.each([
       `${typed(type, value)}\n/** @param {${param}} v */\nset(v) { this.a = v; }\n` +
         '/** @returns {boolean}\n * @ensures result === (this.a === this.a) */\nget() { return this.a === this.a; }',
     ) + 'class B { constructor() { this.x = 0; } }\nclass C { constructor() { this.x = 0; } }\nclass D extends B {}\n';
-  expect((await check(code(stored))).messages).toEqual([
+  expect((await check(code(stored))).messages[0]).toBe(
     `Field a is declared as ${type} but holds v, which has another type. Declare one type`,
-  ]);
+  );
   expect((await check(code(type))).messages.join()).not.toContain('which has another type');
   if (type === 'B') expect((await check(code('D'))).messages.join()).not.toContain('which has another type');
 });
@@ -475,7 +475,10 @@ test.each([
       '/** @returns {string} */\nexport function named() { return ""; }\n/** @returns {string} */\nexport default function main() { return ""; }\n',
   };
   const code = "import main, { named } from './lib.js';\n" + cls(zero + members) + more;
-  expect(await check(code, true, 'js', lib)).toMatchObject({ verified: [], messages: [holds(value, false)] });
+  expect(await check(code, true, 'js', lib)).toMatchObject({
+    verified: [],
+    messages: expect.arrayContaining([holds(value, false)]),
+  });
 });
 
 test.each([
@@ -617,9 +620,9 @@ test.each([
 ])('rejects an object that is no instance of the declared class: %s', async (_, code, value) => {
   expect(await check(code)).toEqual({
     verified: [],
-    messages: [
+    messages: expect.arrayContaining([
       `Field one is declared as One but holds ${value}, which is not an instance of that class. Store an instance of it`,
-    ],
+    ]),
   });
 });
 

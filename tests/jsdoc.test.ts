@@ -457,7 +457,8 @@ describe.each([false, true])('a comment replaces the types of an earlier one, is
       problems: ['12 Precondition failed calling first'],
     });
     const { verified, problems } = await check(first + call('readonly string[]'));
-    expect(verified).toEqual([]);
+    // An isolated run leaves out only the function with the type error.
+    expect(verified).toEqual(isolated ? ['first'] : []);
     expect(problems).toEqual([expect.stringMatching(/^12 TS2345 /)]);
   });
 
