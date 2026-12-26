@@ -159,7 +159,7 @@ export class Range {
 }
 ```
 
-A parameter property in a class with contracts rejects the methods of every class in the file.
+A parameter property in a class with contracts rejects the methods of every class in the file. For a function that [takes an instance](classes.md#read-an-instance-in-a-function), it is an error to read that field. The other fields can be read.
 
 ## Objects that look like a class
 
