@@ -86,7 +86,7 @@ test('a function parameter could change the object', async () => {
   const report = await verify([
     save(`${state}/** @ensures true */\nexport function f(s: S, k: (s: S) => void): bigint { k(s); return s.v; }`),
   ]);
-  expect(messages(report)).toEqual([expect.stringContaining('Expected bigint, number, boolean or string')]);
+  expect(messages(report)).toEqual([expect.stringContaining('A call of k could change something')]);
 });
 
 const changed = 'is changed here, but a checked function can only read it';

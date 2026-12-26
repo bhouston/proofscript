@@ -116,6 +116,7 @@ import {
   type FP,
   type Seq,
   type SMTArray,
+  type AnySort,
 } from 'z3-solver';
 import { parseRegex, regexTerm } from './regex.js';
 import { casedTest, literalPattern, type Cased } from './string-functions.js';
@@ -623,6 +624,7 @@ class Execution {
   /** The objects that exist at entry, for a method. */
   private heap?: Heap;
   private invariants: NonNullable<Fn['invariants']> = [];
+  private others: (NonNullable<Fn['others']>[number] & { object?: ObjectTerm })[] = [];
   /** The objects whose class has invariants, in the order that the method reaches or makes them. */
   private readonly live: Live[] = [];
   /** What the methods that run now preserve. */
@@ -667,6 +669,7 @@ class Execution {
         // Every object that is there at entry satisfied its invariants then.
         entered: (object, { class: type, nullable }) => {
           if (!type) return;
+          this.apart(object, type, nullable);
           this.live.push({ object, type, nullable });
           let path = nullable ? this.heap!.isNull(object).not() : this.ctx.Bool.val(true);
           for (const { test } of this.invariantsOf(object, type, this.heap!.entry, path)) {
@@ -678,6 +681,26 @@ class Execution {
       fields,
       params,
     );
+  }
+
+  /** Assume that an object does not share those in its own fields with the unknown one of its class. */
+  private apart(object: ObjectTerm, type: string, nullable?: boolean) {
+    const other = this.others.find((o) => o.class === type);
+    if (!other) return;
+    if (!other.object) {
+      other.object = object;
+      return;
+    }
+    const read = (owner: ObjectTerm) =>
+      other.own.map((field) => this.heap!.entry.get(field)!.read(owner) as ObjectTerm);
+    const shared = read(object).flatMap((a) =>
+      read(other.object!).map((b) => this.ctx.And(a.z.eq(b.z), this.heap!.isNull(a).not())),
+    );
+    if (!shared.length) return;
+    const same = object.z.eq(other.object.z);
+    this.queries.push({
+      assume: this.ctx.Or(same, ...(nullable ? [this.heap!.isNull(object)] : []), this.ctx.Or(...shared).not()),
+    });
   }
 
   /** The invariants of a class for one object. Each is evaluated where those before it hold. */
@@ -734,6 +757,34 @@ class Execution {
       formula: path.and(at.lt(0).or(at.ge(this.heap!.size(value)))),
     });
     return this.heap!.element(value, at);
+  }
+
+  /** The arguments of function parameters that some call gives a number that is not known to be an integer. */
+  private readonly fractional = new Set<string>();
+
+  /** The result of a parameter that is a function. It has no assumptions, so that a quantifier can have one. */
+  private apply({ name, sort, loc, args: given }: Extract<Expr, { kind: 'apply' }>, args: Term[]): Term {
+    const inputs = args.flatMap((arg, i) => {
+      // A position such as `i` in `test(xs[i], i)` stays an integer, because the solver cannot search for a binary64 one.
+      const { value } = given[i] as { value?: number };
+      const literal = Number.isSafeInteger(value) && ({ sort: 'number', z: this.ctx.Int.val(value!) } as const);
+      const whole = arg.sort === 'float64' && !this.fractional.has(`${i} ${name}`) && (arg.integer ?? literal);
+      const input = whole || arg;
+      // An integer has the sign of a zero apart.
+      return input.sort === 'number' ? [input.z, minusZero(input)] : [input.z];
+    });
+    const call = (part: string, result: AnySort) =>
+      this.ctx.Function.declare(`#apply ${part}${name}`, ...inputs.map((z) => z.sort), result).call(...inputs);
+    const { Int, Bool, Float, String } = this.ctx;
+    if (isGeneric(sort)) return { sort: 'generic', type: sort, z: call('', Int.sort()) as Arith };
+    if (sort === 'bigint') return { sort, z: call('', Int.sort()) as Arith };
+    if (sort === 'boolean') return bool(call('', Bool.sort()) as Bool);
+    if (sort === 'float64') return { sort, z: call('', Float.sort64()) as FP };
+    if (sort === 'string') return { sort, z: call('', String.sort()) as Seq };
+    if (sort !== 'number') throw new Unsupported(loc, 'Unsupported result of a function parameter');
+    const any = call('', Int.sort()) as Arith;
+    const z = this.ctx.If(safe(any), any, Int.val(0)) as Arith;
+    return { sort, z, negativeZero: z.eq(0).and(call('-0 ', Bool.sort()) as Bool) };
   }
 
   // The object of a field access, which must not be null.
@@ -2694,6 +2745,11 @@ class Execution {
         );
         return { sort: 'bigint', z: apply.call(...args) as Arith };
       }
+      case 'apply':
+        return this.apply(
+          e,
+          e.args.map((x) => evaluate(x)),
+        );
       case 'external': {
         const result = this.external(e, env, path);
         if (!result) throw new Unsupported(loc, 'Expected a non-void external method');
@@ -2908,6 +2964,9 @@ class Execution {
         [...statements(body)].every(isTime);
       const fresh = time ? this.someTime() : this.symbol(old.sort, symbol);
       if (fresh.sort === 'number') path = path.and(safe(fresh.z));
+      // A step such as `i + 1` never gives -0, so only the value before the loop can be one.
+      if (fresh.sort === 'number' && old.sort === 'number' && [...statements(body)].every((s) => steps(s, name)))
+        fresh.negativeZero = old.negativeZero && fresh.negativeZero?.and(old.negativeZero);
       path = bounded(fresh, path);
       env.set(name, fresh);
     }
@@ -3621,12 +3680,21 @@ class Execution {
         fields.map(([field, value]) => [field, this.expr(value, new Map(), path)]),
       );
     this.invariants = fn.invariants ?? [];
+    this.others = (fn.others ?? []).map((other) => ({ ...other }));
+    for (const { class: type } of this.others) this.heap!.object('another ' + type, type);
     // Z3 can take millions of steps to find a value that is equal to its own binary32 rounding. There always is
     // one, so nothing says so about a float32 input that the function does not read. Look for reads here and not in
     // the terms: any more work in this context changes how Z3 searches, and can end a proof at its limit.
     const read = new Set<string>();
     dependencies(fn, (e) => {
       if (e.kind === 'var') read.add(e.name);
+      if (e.kind === 'apply')
+        e.args.forEach((arg, i) => {
+          const whole =
+            arg.kind === 'convert' ||
+            (arg.kind === 'literal' && Number.isSafeInteger(arg.value) && !Object.is(arg.value, -0));
+          if (!whole) this.fractional.add(`${i} ${e.name}`);
+        });
       if (e.kind === 'external') for (const field of e.spec.fields) read.add(e.receiver + '.' + field);
     });
     const rounding: string[] = [];
@@ -3774,6 +3842,14 @@ export function dependencies(
 }
 
 const calledIn = (body: Stmt[]) => dependencies({ requires: [], ensures: [], body });
+
+/** Whether a statement leaves an integer alone or adds a literal other than 0 to it, or subtracts one. */
+function steps(s: Stmt, name: string): boolean {
+  if (s.kind !== 'assign' || s.name !== name) return true;
+  const { expr } = s;
+  if (expr.kind !== 'binary' || (expr.op !== '+' && expr.op !== '-')) return false;
+  return expr.right.kind === 'literal' && !!expr.right.value;
+}
 
 /** The statements that no `catch` guards, and what those inside them evaluate. */
 function escaping(body: Stmt[]): Stmt[] {
