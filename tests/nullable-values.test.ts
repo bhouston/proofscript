@@ -372,11 +372,15 @@ export function wrongField(p: { readonly a: int | void }): int | void { return p
   };
   expect(await check(source)).toEqual(report);
   expect(await check(source.replaceAll('void', 'undefined'))).toEqual(report);
-  for (const [params, message] of [
-    ['x: ReadonlySet<string | void>', 'Map and Set keys cannot be undefined'],
-    ['x: { readonly a: { readonly b: number } | void }', 'A nested record cannot be optional, null or undefined'],
+  for (const [params, value, message] of [
+    ['x: ReadonlySet<string | void>', '0', 'Map and Set keys cannot be undefined'],
+    [
+      'x: { readonly a: { readonly b: number } | void }',
+      'x.a ? 1 : 0',
+      'A nested record cannot be optional, null or undefined',
+    ],
   ])
-    expect((await check(`export function f(${params}): int { return 0; }`)).messages[0]).toContain(message);
+    expect((await check(`export function f(${params}): int { return ${value}; }`)).messages[0]).toContain(message);
   // The wrong contracts are also wrong in Node.
   const run = (name: string, ...args: unknown[]) =>
     new Function(
@@ -389,16 +393,16 @@ export function wrongField(p: { readonly a: int | void }): int | void { return p
 });
 
 test('a numeric enum cannot stand beside a missing value', async () => {
-  for (const params of [
-    'x: readonly (E | null)[]',
-    'x: ReadonlyMap<string, E.A | undefined>',
-    'x: { readonly e?: E }',
-    'x: { readonly e: E.A | null }',
-    '{ e = 0 }: { e?: E | null }',
+  for (const [params, value] of [
+    ['x: readonly (E | null)[]', '0'],
+    ['x: ReadonlyMap<string, E.A | undefined>', '0'],
+    ['x: { readonly e?: E }', 'x.e ?? 0'],
+    ['x: { readonly e: E.A | null }', 'x.e ?? 0'],
+    ['{ e = 0 }: { e?: E | null }', '0'],
   ]) {
     // The declaration is an error of its own, because it runs code.
     const { verified, messages } = await check(`declare enum E { A, B }
-export function f(${params}): int { return 0; }`);
+export function f(${params}): int { return ${value}; }`);
     expect(verified).toEqual([]);
     expect(messages.join('\n')).toContain('Numeric enums are unsupported');
   }
@@ -511,10 +515,22 @@ export function several(x: int): int
 test.each([
   ['x: readonly (number | null)[] | null', 'return 0;', 'string beside null, found an array'],
   ['x: { readonly a: number } | null | string', 'return 0;', 'Expected bigint, number, boolean or string beside null'],
-  ['x: { readonly a?: { readonly b: number } }', 'return 0;', 'A nested record cannot be optional, null or undefined'],
-  ['x: { readonly a: { readonly b: number } | null }', 'return 0;', 'A nested record cannot be optional'],
-  ['x: { readonly a?: readonly number[] }', 'return 0;', 'Record fields must be'],
-  ['x: { readonly toString?: string }', 'return 0;', 'Every object has a member toString'],
+  [
+    'x: { readonly a?: { readonly b: number } }',
+    'return x.a === undefined ? 0 : 1;',
+    'A nested record cannot be optional, null or undefined',
+  ],
+  [
+    'x: { readonly a: { readonly b: number } | null }',
+    'return x.a === null ? 0 : 1;',
+    'A nested record cannot be optional',
+  ],
+  ['x: { readonly a?: readonly number[] }', 'return x.a === undefined ? 0 : 1;', 'Record fields must be'],
+  [
+    'x: { readonly toString?: string }',
+    'return x.toString === undefined ? 0 : 1;',
+    'Every object has a member toString',
+  ],
   ['x: ReadonlySet<string | null>', 'return 0;', 'Map and Set keys cannot be null'],
   ['x: ReadonlyMap<string | undefined, number>', 'return 0;', 'Map and Set keys cannot be undefined'],
   ['x: readonly (readonly number[] | null)[]', 'return 0;', 'need the type directly, as in (number | null)[]'],
