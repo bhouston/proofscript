@@ -378,7 +378,6 @@ test.each([
   ['xs: { a: int }[]', 'const x = xs[0]; x.a++; return 1;', changed],
   ['xs: { a: int }[]', 'xs[0] = xs[1]; return 1;', changed],
   ['xs: { a: int }[]', 'xs.reverse(); return 1;', changed],
-  ['xs: C[]', 'return xs[0].a;', elements],
   ['xs: Date[]', 'return xs.length;', 'Date is unsupported'],
   ['xs: (S | null)[]', 'return xs.length;', 'Elements that are objects cannot be null or undefined'],
   ['xs: (S | undefined)[]', 'return xs.length;', 'Elements that are objects cannot be null or undefined'],
@@ -399,8 +398,7 @@ test.each([
   ['xs: { ys: S[] }[]', 'return xs[0].ys[0].a;', 'Record fields must be'],
   ['xs?: S[]', 'return 1;', 'parameter can be optional'],
 ])('%s with %s is rejected', async (params, body, message) => {
-  const declared = params === 'xs: C[]' ? 'class C { a: int = 0; }\n' : '';
-  const report = await check(`${declared}export function f(${params}): int { ${body} }`);
+  const report = await check(`export function f(${params}): int { ${body} }`);
   expect(report.verified).not.toContain('f');
   expect(report.diagnostics.map((d) => d.message).join('\n')).toContain(message);
 });

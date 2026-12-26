@@ -1,4 +1,5 @@
 import { basename, dirname, resolve } from 'node:path';
+import { registerClasses } from './class-fields.js';
 import ts from 'typescript';
 import type { MethodFields } from './field-access.js';
 import {
@@ -473,6 +474,7 @@ export function loadProgram(paths: string[], config: Settings, request: LoadRequ
   );
   // Bind declarations before reading JSDoc contract tags.
   const checker = program.getTypeChecker();
+  registerClasses(program);
   const globals = [...(classes?.globals ?? []), ...packs.globals];
   if (!config.projected)
     globals.push(

@@ -673,7 +673,8 @@ export function kind(n: Node): number { return n.nodeType; }
 /** @ensures Object.is(result, n.size) */
 export function size(n: Node): number { return n.size; }`;
   const type = 'interface Node { readonly nodeType: number; readonly size: number }';
-  const own = 'class Node { constructor(readonly nodeType: number, readonly size: number) {} }';
+  const own = 'class Node { readonly nodeType: number = 0; readonly size: number = 0; }';
+  const properties = 'class Node { constructor(readonly nodeType: number, readonly size: number) {} }';
   const file = join(dir, 'own.ts');
   const lib = join(dir, 'node.ts');
   const run = async (declaration: string, exported = '') => {
@@ -681,15 +682,21 @@ export function size(n: Node): number { return n.size; }`;
     writeFileSync(lib, 'export ' + exported);
     return verify(exported ? [file, lib] : [file], { compilerOptions: dom });
   };
-  for (const report of [await run(type), await run("import type { Node } from './node.js';", type)]) {
+  for (const report of [
+    await run(type),
+    await run("import type { Node } from './node.js';", type),
+    await run(own),
+    await run("import { Node } from './node.js';", own),
+  ]) {
     expect(report.verified).toEqual(['size']);
     expect(report.diagnostics.map((d) => d.message)).toEqual(['Postcondition failed']);
   }
-  // Functions cannot take an instance of a class, with or without the DOM type.
-  for (const report of [await run(own), await run("import { Node } from './node.js';", own)]) {
+  for (const report of [await run(properties), await run("import { Node } from './node.js';", properties)]) {
     expect(report.verified).toEqual([]);
-    const found = report.diagnostics.map((d) => d.message);
-    expect(found.filter((message) => message.endsWith('string, found Node'))).toHaveLength(2);
+    // Both functions fail at the same field, which is reported once.
+    expect(report.diagnostics.map((d) => d.message)).toContainEqual(
+      expect.stringContaining('nodeType is a parameter property'),
+    );
   }
   const script = join(dir, 'own.js');
   writeFileSync(
