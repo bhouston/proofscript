@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
-import { compile, verify, verifyWithTests } from '../packages/core/src/verify.js';
+import { compile, reviewContracts, verify, verifyWithTests } from '../packages/core/src/verify.js';
 
 const dir = mkdtempSync(join(tmpdir(), 'rattlescript-dates-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
@@ -195,6 +195,73 @@ test.each([
 export function f(x: Date): number { const d = new Date(x); ${setters} return d.getTime(); }`;
   expect((await check(claim(good))).messages).toEqual([]);
   expect((await check(claim(bad))).messages).toEqual(['Postcondition failed']);
+});
+
+// The preconditions make the number a safe integer, which can still be -0.
+const time = 'Number.isInteger(x) && Math.abs(x) <= 8640000000000000';
+test.each([
+  [time, 'd.setUTCHours(0, 0, 0, 0); return d.getTime();', 'result <= x', 'result < x'],
+  [time, 'd.setUTCHours(0, 0, 0, 0); return d.getTime();', `x - result < ${day}`, `x - result < ${day - 1}`],
+  [time, 'd.setUTCHours(0, 0, 0, 0); return d.getUTCHours();', 'result === 0', 'result === 1'],
+  [time, 'const e = new Date(d); e.setUTCHours(3); return d.getTime();', 'result === x', 'Object.is(result, x)'],
+  [time, 'return x - d.getTime();', 'Object.is(x, -0) || Object.is(result, 0)', 'Object.is(result, 0)'],
+  ['Number.isInteger(x) && x >= -5 && 5 > x', 'return d.getTime();', 'result === x', 'result > -5'],
+  ['Number.isSafeInteger(x)', 'return d.getTime();', 'Number.isNaN(result) || result === x', 'result === x'],
+])('a number with %s in { %s } ensures %s, not %s', async (requires, body, good, bad) => {
+  const claim = (test: string) => `/** @requires ${requires}
+ * @ensures ${test} */
+export function f(x: number): number { const d = new Date(x); ${body} }`;
+  expect((await check(claim(good))).messages).toEqual([]);
+  expect((await check(claim(bad))).messages).toEqual(['Postcondition failed']);
+});
+
+test.each([
+  'Number.isInteger(x)',
+  'Number.isInteger(x) && x <= 100',
+  'Number.isInteger(x) && Math.abs(x) <= 1e20',
+  'Math.abs(x) <= 8640000000000000',
+  'Number.isInteger(x) || Math.abs(x) <= 8640000000000000',
+])('a number with only %s can have another time', async (requires) => {
+  const source = `/** @requires ${requires}
+ * @ensures result === x */
+export function f(x: number): number { const d = new Date(x); return d.getTime(); }`;
+  expect((await check(source)).messages).toEqual(['Postcondition failed']);
+});
+
+test('a contract that is harder for an integer than for a binary64 value', async () => {
+  const source = (bound: number) => `/** @requires ${time}
+ * @ensures result <= ${bound} */
+export function f(x: number): number { const d = new Date(x); return Math.sign(x); }`;
+  expect((await check(source(1))).messages).toEqual([]);
+  expect((await check(source(0))).messages).toEqual(['Postcondition failed']);
+});
+
+test('a loop invariant that is found only for the binary64 value', async () => {
+  const source = `/** @requires ${time}
+ * @ensures result */
+export function f(x: number, ns: readonly number[]): boolean {
+  const d = new Date(x);
+  let same = true;
+  for (let i = 0; i < ns.length; i++) if (-x !== 0 - x) same = false;
+  return same;
+}`;
+  expect(await check(source)).toEqual({ verified: ['f'], messages: [] });
+});
+
+// A review does not look for loop invariants again, so it needs those that the proof found.
+test('a review keeps what the proof found out about a loop', async () => {
+  const source = `/** @requires Number.isSafeInteger(x)
+ * @ensures result > 0 */
+export function f(x: number): number {
+  const d = new Date(0);
+  d.setTime(5);
+  let s = 0;
+  for (let i = 0; i < 3; i++) s = s - 1;
+  return x > 5 ? 1 : 2;
+}`;
+  const { review, diagnostics } = await reviewContracts(save({ 'a.ts': source }));
+  expect(diagnostics).toEqual([]);
+  expect(review.find(({ replacement }) => replacement === '1')).toMatchObject({ status: 'allowed' });
 });
 
 test('a setter in a loop, with integers', async () => {
