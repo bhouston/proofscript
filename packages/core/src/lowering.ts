@@ -1,6 +1,7 @@
 import ts from 'typescript';
 import type { TrustedDeclaration } from './assumptions.js';
 import {
+  arrayType,
   declared,
   generic,
   isAny,
@@ -17,7 +18,7 @@ import type { Expr, Fn, Nullable, Param, Scalar, Shape, Sort, Stmt, When } from 
 import { numericAnnotationName } from './jsdoc-numeric.js';
 import { platformFile, type Libraries } from './library.js';
 import type { Scope } from './loop-inference.js';
-import { resolveSymbol, type CheckedFunction, type Constants } from './module-scope.js';
+import { implementation, resolveSymbol, type CheckedFunction, type Constants } from './module-scope.js';
 import { javascriptFile } from './extensions.js';
 import { numericRefinement } from './numeric-refinement.js';
 import { ifPresent } from './tagged-unions.js';
@@ -204,7 +205,7 @@ export function narrowTo(value: Typed, sort: Sort, message?: string): Typed {
 }
 
 export function declaredFunction(symbol: ts.Symbol | undefined, functions: Map<ts.Declaration, string>) {
-  const found = symbol?.declarations?.flatMap((d) => functions.get(d) ?? []);
+  const found = symbol?.declarations?.flatMap((d) => (implementation(d) ? [] : (functions.get(d) ?? [])));
   // Scripts share one scope, so a name can have a function in each. Which one runs depends on their order.
   return found?.length === 1 ? found[0] : undefined;
 }
@@ -504,11 +505,9 @@ export class Lowering {
       };
       return { ...check, expr };
     }
-    const inner =
-      type && ts.isTypeOperatorNode(type) && type.operator === ts.SyntaxKind.ReadonlyKeyword ? type.type : type;
-    const array = inner && ts.isArrayTypeNode(inner) ? inner : undefined;
+    const array = arrayType(type, this.checker);
     const numericType =
-      numericAnnotationName(array ? scalarAnnotation(array.elementType) : type, this.checker) ??
+      numericAnnotationName(array ? scalarAnnotation(array.element) : type, this.checker) ??
       (this.fn.heap ? listedValues(type) : this.listed(type, isArray(sort)));
     if (numericType) {
       const expr = numericRefinement(

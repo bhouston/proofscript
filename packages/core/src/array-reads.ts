@@ -1,5 +1,5 @@
 import ts from 'typescript';
-import { arrayElement } from './declared-sorts.js';
+import { arrayType } from './declared-sorts.js';
 import type { Param } from './ir.js';
 import type { CheckedFunction } from './module-scope.js';
 import { fail } from './unsupported.js';
@@ -9,8 +9,8 @@ export const unsupportedMethod = (method: string) =>
 
 /** The element type of a parameter written without `readonly`, such as number[]. */
 function plainElement(param: ts.ParameterDeclaration, checker: ts.TypeChecker) {
-  const type = param.type ?? ts.getJSDocType(param);
-  return type && arrayElement(type, checker);
+  const array = arrayType(param.type ?? ts.getJSDocType(param), checker);
+  return array && !array.readonly ? array.element : undefined;
 }
 
 // Lowering models all but the last two and explains how to replace those.

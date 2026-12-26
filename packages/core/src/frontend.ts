@@ -89,6 +89,7 @@ import {
   declarations,
   functionBinding,
   functionNames,
+  implementation,
   importUse,
   inexactPower,
   inertArrowBinding,
@@ -102,6 +103,7 @@ import {
   type Constants,
   moduleSpecifier,
 } from './module-scope.js';
+import { checkOverloads } from './overloads.js';
 import {
   arraySort,
   checkClaims,
@@ -156,7 +158,10 @@ function unsupportedStatement(node: ts.Node, native: boolean) {
       if (node.modifiers?.some((m) => m.kind === ts.SyntaxKind.AsyncKeyword))
         return 'an async function. Checked functions must be synchronous, so move the calculation to one';
       return node.name
-        ? 'a function without a body. Overloads are unsupported, so write one signature'
+        ? 'a function without a body. ' +
+            (native
+              ? 'Overloads are unsupported in a .rts file, so write one signature'
+              : 'Expected its implementation')
         : 'a function without a name. Expected a named function';
     }
     if (ts.isArrowFunction(node))
@@ -482,7 +487,7 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
     const fields = records.get(checker.getSymbolAtLocation(node.expression)!);
     if (fields && ts.isPropertyAccessExpression(node)) {
       const field = fields.find((f) => f.name === node.name.text);
-      if (!field) return fail(node, 'Unknown record field');
+      if (!field) return fail(node, 'Unknown record field. The function that returns the record does not declare it');
       return narrowed(
         lowering,
         node,
@@ -1237,6 +1242,8 @@ export function lower(
             if (ts.isEnumDeclaration(node) && !contracted(node, checker)) return;
           }
         }
+        // The signature of the implementation is the one that is checked.
+        if (!isNative(file) && implementation(node)) return;
         if (
           (!ts.isFunctionDeclaration(node) && !ts.isArrowFunction(node)) ||
           (ts.isFunctionDeclaration(node) && !node.name) ||
@@ -1249,6 +1256,7 @@ export function lower(
         ) {
           return fail(node, unsupportedStatement(node, isNative(file)));
         }
+        if (!external) checkOverloads(node, checker);
         const name = names.get(functionBinding(node))!;
         if (signatures.has(name)) fail(node, 'Duplicate function');
         owner = name;
