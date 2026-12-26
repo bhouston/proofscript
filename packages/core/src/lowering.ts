@@ -71,6 +71,8 @@ export interface Use {
   array?: boolean;
   /** Only whether the value is true matters. */
   condition?: boolean;
+  /** The position of the object that `find` gives, or -1. */
+  position?: boolean;
 }
 
 /**
@@ -85,6 +87,16 @@ export function neverMissing(lowering: Lowering, node: ts.Expression, scope: Sco
   if (nil.null || nil.undefined) return false;
   const sort = scope.get(lowering.irName(node));
   return isArray(sort) || isCollection(sort) || !!recordParams.get(checker.getSymbolAtLocation(node)!)?.array;
+}
+
+/** Evaluate a value that `body` uses several times once. */
+export function once(lowering: Lowering, value: Typed, body: (value: Typed) => Typed): Typed {
+  const { kind, loc } = value.expr;
+  // A name or a literal has nothing to evaluate, and gives the same formula as `some`.
+  if (kind === 'literal' || (kind === 'var' && !value.expr.guard)) return body(value);
+  const name = lowering.freshCallbackBinding();
+  const result = body({ sort: value.sort, expr: { kind: 'var', loc, name } });
+  return { ...result, expr: { kind: 'binding', loc, name, value: value.expr, body: result.expr } };
 }
 
 // Recognize the local binding (including import aliases), never the spelling
@@ -246,8 +258,8 @@ export interface RecordPath {
   nil?: Nullable;
   /** A key of an index signature. See `Shape`. */
   indexed?: true;
-  /** The path is `v?.x` or goes on after it, so it gives undefined without an object. */
-  chain?: true;
+  /** For a field behind `?.`, the element or parameter that can be missing. */
+  optional?: RecordPath;
 }
 
 /** The declarations that every function of a module group is lowered with. */

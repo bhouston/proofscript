@@ -16,6 +16,7 @@ async function check(source: string, extension?: string) {
   const { verified, diagnostics } = await verify([save(source, extension)]);
   return { verified, messages: diagnostics.map((d) => d.message) };
 }
+// oxlint-disable-next-line typescript/no-explicit-any -- evaluated fixtures are untyped JS
 async function load(source: string): Promise<any> {
   const { outputs, diagnostics } = await compile([save(source)], { checkedExports: true });
   expect(diagnostics).toEqual([]);
@@ -121,7 +122,15 @@ describe('optional chaining', () => {
     expect((await one(param, body, `!(${post})`, result)).messages).toEqual(['Postcondition failed']);
   });
   test('ends at parentheses', async () => {
-    expect((await one('v: View | null', 'return (v?.at)!.y ?? 0n;')).messages).toEqual(['v can be null']);
+    expect((await one('v: View | null', 'return (v?.at)!.y ?? 0n;')).messages).toEqual([
+      expect.stringContaining('Test the object first'),
+    ]);
+  });
+  test('reads what a missing key gives', async () => {
+    const param = 'r: Record<string, bigint> | null';
+    const f = (post: string) => one(param, 'return r?.a;', post, 'bigint | undefined');
+    expect((await f('r === null ? result === undefined : result === r.a')).verified).toEqual(['f']);
+    expect((await f('r === null || result !== undefined')).messages).toEqual(['Postcondition failed']);
   });
   test('stays rejected for an object that is always there', async () => {
     expect((await one('v: View', 'return v?.x;')).messages).toEqual(['Read record fields by name, as in p.x']);
@@ -168,7 +177,7 @@ describe('calls', () => {
     ['v?: View | null', 'return positive(v!);', 'v can be null or undefined'],
     // The object is read, although the called function does not use the field.
     ['v: View | null', 'return other2({ a: 1n, c: v!.at });', 'v can be null'],
-    ['v: { at: View } | null', 'return g(v?.at);', 'Test the object before the call'],
+    ['v: { at: View } | null', 'return g(v?.at);', 'Test the object first'],
   ])('%s fails with %s', async (param, body, message, post = 'true') => {
     const { verified, messages } = await check(
       `${callee}function other2(o: { a: bigint; c?: { y: bigint | null } }): bigint { return o.a; }
