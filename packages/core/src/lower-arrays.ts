@@ -3,7 +3,7 @@ import { arraySort, declared, nullableElements, primitive, refuseAny } from './d
 import { instantiateSort } from './generics.js';
 import { arrayOf, elementSort, isArray, isCollection, isGeneric, isNullable, nullable, sortParts } from './ir.js';
 import { unsupportedMethod } from './array-reads.js';
-import type { ArrayMethod, ArraySort, Expr, Sort, Stmt } from './ir.js';
+import type { ArrayMethod, ArraySort, Expr, Shape, Sort, Stmt } from './ir.js';
 import { numericAnnotationName } from './jsdoc-numeric.js';
 import type { Scope } from './loop-inference.js';
 import {
@@ -11,12 +11,14 @@ import {
   executable,
   marker,
   numericDeclaration,
+  once,
   parameterName,
   type Lowering,
   type Mode,
   type RecordPath,
 } from './lowering.js';
 import { bindPath, firstField, recordPath, unsupportedCall } from './lower-records.js';
+import { leaves } from './records.js';
 import { binary, numeric, untested, type Typed } from './scalar.js';
 import { fail, holesUnsupported, location } from './unsupported.js';
 
@@ -188,8 +190,10 @@ export function recordCall(lowering: Lowering, node: ts.CallExpression, scope: S
   const { name, sort } = firstField(records);
   if (method === 'map') fail(node, 'Bind a map result directly to a const or return it');
   if (method === 'reduce') return reduce(lowering, node, scope, mode, name, sort, records);
-  const { expr } = iterate(lowering, node, scope, mode, name, sort, method, undefined, records);
-  return { sort: method === 'findIndex' ? 'number' : 'boolean', expr };
+  // The element that `find` gives is a way to its fields, so only its position is a value. See `recordPath`.
+  const found = method === 'find' ? 'findIndex' : method;
+  const { expr } = iterate(lowering, node, scope, mode, name, sort, found, undefined, records);
+  return { sort: found === 'findIndex' ? 'number' : 'boolean', expr };
 }
 
 // Lower an inline pure arrow over a readonly dense array. The body is a
@@ -277,16 +281,6 @@ export function search(
       expr: { kind: 'iterate', loc, method: method === 'includes' ? 'some' : 'findIndex', name, element, body },
     };
   });
-}
-
-/** Evaluate a value that `body` uses several times once. */
-export function once(lowering: Lowering, value: Typed, body: (value: Typed) => Typed): Typed {
-  const { kind, loc } = value.expr;
-  // A name or a literal has nothing to evaluate, and gives the same formula as `some`.
-  if (kind === 'literal' || (kind === 'var' && !value.expr.guard)) return body(value);
-  const name = lowering.freshCallbackBinding();
-  const result = body({ sort: value.sort, expr: { kind: 'var', loc, name } });
-  return { ...result, expr: { kind: 'binding', loc, name, value: value.expr, body: result.expr } };
 }
 
 /** Whether two values are equal, where NaN equals itself, as in `includes` and the keys of a Map or Set. */
@@ -422,6 +416,13 @@ function joined(
   return { sort: sort!, expr: { kind: 'join', loc: location(node), sort: sort!, arrays } };
 }
 
+export function sliced(lowering: Lowering, node: ts.CallExpression, name: string, scope: Scope, mode: Mode): Expr {
+  if (node.typeArguments || node.arguments.length > 2)
+    fail(node, 'Expected slice(start, end) with at most two positions');
+  const [from, to] = node.arguments.map((e) => lowering.expected(e, scope, mode, 'number'));
+  return { kind: 'slice', loc: location(node), name, ...(from && { from }), ...(to && { to }) };
+}
+
 // Array-valued expressions: a binding, a dense literal, a literal with spreads, map, filter, slice or a call to a
 // function with an array result. Returns undefined for anything else.
 export function arrayValue(
@@ -477,12 +478,8 @@ export function arrayValue(
     const sort = scope.get(name);
     if (!isArray(sort)) return;
     if (records && method !== 'map') fail(node, unsupportedCall(method));
-    if (method === 'slice') {
-      if (node.typeArguments || node.arguments.length > 2)
-        fail(node, 'Expected slice(start, end) with at most two positions');
-      const [from, to] = node.arguments.map((e) => lowering.expected(e, scope, mode, 'number'));
-      result = { sort, expr: { kind: 'slice', loc, name, ...(from && { from }), ...(to && { to }) } };
-    } else {
+    if (method === 'slice') result = { sort, expr: sliced(lowering, node, name, scope, mode) };
+    else {
       const mapped = iterate(
         lowering,
         node,
@@ -560,4 +557,52 @@ export function push(lowering: Lowering, call: ts.CallExpression, scope: Scope):
   });
   const loc = location(call);
   return [{ loc, kind: 'assign', name, expr: { kind: 'push', loc, name, values } }];
+}
+
+/**
+ * `const ys = xs.filter(...)` or `const ys = xs.slice(...)`. The method runs on the positions of the elements. The
+ * fields of the new array are those of the elements at the positions that it keeps.
+ */
+export function pickedLocal(lowering: Lowering, d: ts.VariableDeclaration, scope: Scope): Stmt[] | undefined {
+  let call = d.initializer!;
+  while (ts.isParenthesizedExpression(call)) call = call.expression;
+  if (!ts.isCallExpression(call) || !ts.isPropertyAccessExpression(call.expression)) return;
+  const { expression: object, name: method } = call.expression;
+  if (!['filter', 'slice'].includes(method.text) || !ts.isIdentifier(object)) return;
+  const records = recordPath(lowering, object, scope, executable);
+  if (!records?.array) return;
+  if (ts.isOptionalChain(call)) fail(call, 'Optional chaining is unsupported');
+  if (!ts.isIdentifier(d.name) || (d.parent.flags & ts.NodeFlags.BlockScoped) !== ts.NodeFlags.Const)
+    return fail(d, 'Array locals must be const');
+  const loc = location(d);
+  const [all, at] = ['#all' + d.pos, '#at' + d.pos];
+  const sort = 'number[]';
+  const position = lowering.freshCallbackBinding();
+  const here: Expr = { kind: 'var', name: position, loc };
+  const made: Stmt[] = [];
+  const add = (name: string, elements: ArraySort, expr: Expr) => {
+    scope.set(name, elements);
+    made.push({ kind: 'const', name, expr, loc });
+  };
+  const first = firstField(records).name;
+  const element = lowering.freshCallbackBinding();
+  add(all, sort, { kind: 'iterate', method: 'map', name: first, element, position, body: here, sort, loc });
+  add(
+    at,
+    sort,
+    method.text === 'slice'
+      ? sliced(lowering, call, all, scope, executable)
+      : iterate(lowering, call, scope, executable, all, sort, 'filter', undefined, records).expr,
+  );
+  const name = lowering.introduce(d.name, scope, true);
+  lowering.recordParams.set(lowering.checker.getSymbolAtLocation(d.name)!, { name, sort: records.sort, array: true });
+  const fields = leaves('', records.sort as Shape);
+  for (const { name: field, sort: own } of fields)
+    add(`${name}[]${field}`, arrayOf(own as Exclude<Sort, 'object' | 'unknown'>), {
+      kind: 'pick',
+      name: `${records.name}[]${field}`,
+      at,
+      loc,
+    });
+  return made;
 }

@@ -259,12 +259,11 @@ test('reports classes and statements without a contract, and checks the function
   ]);
   expect(skipped.verified).toEqual(['one']);
   expect(skipped.diagnostics.map((d) => d.message)).toEqual([expect.stringContaining('Unsupported top-level class')]);
-  for (const statement of [
-    'class Base {}\nclass Child extends Base {}',
-    'class Counter { static count = 1; }',
-    "class Keyed { ['k']() { return 1; } }",
-    'Date.now();',
-  ]) {
+  for (const inert of ['class Base {}\nclass Child extends Base {}', 'class Counter { static count = 1; }']) {
+    const report = await verify([write('fields.ts', fn + inert + '\n')]);
+    expect(report).toMatchObject({ verified: ['one'], diagnostics: [], unchecked: inert.split('\n').length });
+  }
+  for (const statement of ["class Keyed { ['k']() { return 1; } }", 'Date.now();']) {
     const report = await verify([write('effect.ts', fn + statement + '\n')]);
     expect(report.verified).toEqual(['one']);
     expect(report.diagnostics.length).toBeGreaterThan(0);

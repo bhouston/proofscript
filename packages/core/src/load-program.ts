@@ -1,4 +1,5 @@
 import { basename, dirname, resolve } from 'node:path';
+import { registerClasses } from './class-fields.js';
 import ts from 'typescript';
 import type { MethodFields } from './field-access.js';
 import {
@@ -48,8 +49,6 @@ export interface ClassInputs {
   globals: readonly ts.Identifier[];
   /** The classes of each file that no proof may rely on. */
   distrusted: ReadonlyMap<string, ReadonlySet<string>>;
-  /** Why objects may inherit more than the language says. */
-  inherited: string | undefined;
 }
 
 /** What a caller of {@link loadProgram} needs besides the program itself. */
@@ -234,7 +233,6 @@ function rewriteProgram(
     // The diagnostics come from the load of the whole program.
     () => (libs ??= loadContracts(readPacks(), packs).libs),
   );
-  methodSources.inherited = classes?.inherited;
   // Functions that contracts call by name. Native clauses read only `implies` that way.
   const calls = new Set(native.size ? ['implies'] : []);
   const originals = new Map<string, string>();
@@ -476,6 +474,7 @@ export function loadProgram(paths: string[], config: Settings, request: LoadRequ
   );
   // Bind declarations before reading JSDoc contract tags.
   const checker = program.getTypeChecker();
+  registerClasses(program);
   const globals = [...(classes?.globals ?? []), ...packs.globals];
   if (!config.projected)
     globals.push(

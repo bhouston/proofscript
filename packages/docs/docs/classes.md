@@ -89,6 +89,49 @@ A literal is accepted if no checked method relies on the class, or if the checke
 
 A literal whose type TypeScript infers is not found, as in `const rates: Rate[] = [1, 2].map(() => ({ get: () => 3 }))` or `new Map([['a', { get: () => 3 }]])`. Write the type at the literal, as in `new Map<string, Rate>(...)`, and RattleScript reports it. Other ways to pass an object that the class did not make are not found either. See [what you still have to trust](verification.md#what-you-still-have-to-trust).
 
+### Read an instance in a function
+
+A checked function can take an instance of a class and read its fields, as it does for an [object of an interface](rts.md#pass-a-record). The class does not need contracts. RattleScript [reports a class](supported.md#code-that-is-not-checked) with methods or accessors but without contracts in a file that it checks, and `import type` does not add the file of the class to the check:
+
+```ts
+// view.ts
+export class View {
+  readonly width: number;
+  scale = 1;
+
+  constructor(width: number) {
+    this.width = width;
+  }
+
+  get pixels(): number {
+    return this.width * this.scale;
+  }
+}
+
+// layout.ts
+import type { View } from './view.js';
+
+/** @ensures Object.is(result, view.width * factor) */
+export function scaled(view: View, factor: number): number {
+  return view.width * factor;
+}
+```
+
+The fields of base classes, a class as the type of a field or of the elements of an array, and object patterns such as `{ width }: View` work too. In JavaScript, an assignment to `this` in the constructor declares a field. A field without a declared type can be read if TypeScript infers `number`, `bigint`, `boolean` or `string` for it.
+
+The function reads the value that a field has when it is called. No checked function changes an object, so two parameters can be the same instance. A call from checked code has to prove the range of each field, such as `level: uint8`.
+
+A field has to be plain data in every object of the class. These are errors where a function reads them, and other functions can still read the rest:
+
+- **Getters, setters, methods and `accessor` fields,** and a field with a decorator, because reading it can run code. Pass the value of `view.pixels` as a parameter of its own.
+- **A field that a new object may not have,** such as `width!: number`, `declare width: number`, or one that the constructor only assigns in an `if`. Give it an initializer, assign it in the constructor outside of `if`, or add `undefined` to its type.
+- **A field that a subclass or base class replaces** with an accessor or a method, or that a subclass declares again without a value. An abstract field and one that a built-in base class has too, such as `message` in a subclass of `Error`, count here.
+- **[Parameter properties](unsupported.md#parameter-properties).** Declare the field, and assign it in the constructor.
+
+A class is rejected as a whole if its constructor returns a value, if it has a decorator, type arguments or a second declaration, or if its base class cannot be told, as for `extends mixin(Base)`. A class of a declaration file is trusted to have the fields that it declares, unless it writes `get width()`. Functions cannot create an instance, return one or call its methods, and `--isolated` does not read classes in the parameters of functions.
+
+The object must be complete when a function gets it. Code that is not checked can pass `this` in a constructor before each field is set, and neither TypeScript nor RattleScript reports that.
+
 ### `throw` in a method
 
 A caller can catch the error and go on with the object. So the invariants of every object that the method can reach must hold where it throws, like where it returns.
@@ -400,22 +443,21 @@ RattleScript rejects a file when a name may not mean what its declaration says. 
 - A getter that does anything else, such as updating a counter or calling a method.
 - A read such as `this.data.count` when the module gives `data` an object that RattleScript cannot identify. Examples are an untyped `this.data = data`, an untyped field that only holds `null`, a type such as `Inner | null` or `import('./inner.js').Inner`, and an object literal with a method or getter named `count`. Stores outside the class count too, as in `outer.data = new Inner()`. Declare the field with the name of a class that the module declares or imports.
 - An assignment to a property that has a setter or a getter. Update the underlying field instead.
-- A method, getter or setter whose name is written anywhere in the module. Examples are `this.total = () => 2` in a constructor, `Cart.prototype.total = ...`, `Object.defineProperty` and `Object.assign`. A module checked with `--isolated` that uses `Object`, `Reflect`, `Math`, `Number` or `globalThis` indirectly, as in `const M = Math`, is rejected as a whole. `this.total = this.total.bind(this)` is allowed.
-- A write whose property name is known only at run time, such as `this[key] = value`. It could replace any method, so no method of a class in that file, or of a subclass, is checked. The write is accepted if the key is certainly a number, such as a counter or a field of `this` that the file only sets to numbers, or if the object is certainly a literal, an array or another built-in. Declaring types such as `@param {number} index` or `@param {Array<number>} list` helps.
-- A method, getter or field that a checked method uses and a subclass overrides, even with a member that has the same contract. A class with an unknown base class, such as a parameter of a mixin or a value of type `any`, counts as a subclass. A default check looks at the classes of every file that runs with the module. `--isolated` looks only in the checked file and the file that declares the class.
+- A method, getter or setter that the module replaces by name, as in `this.total = () => 2` in a constructor, `Cart.prototype.total = ...` and `Object.assign(Cart.prototype, methods)`. For a method, a write to a property of that name on any other object counts too. For a getter or a setter, only a definition with `Object.defineProperty` does. `this.total = this.total.bind(this)` is allowed.
+- A method, getter or field that a checked method uses and a subclass overrides, even with a member that has the same contract. A class with an unknown base class, such as a parameter of a mixin or a value of type `any`, counts as a subclass. A default check looks at the classes of every file that imports connect to the module. `--isolated` looks only in the checked file and the file that declares the class.
 - A field that a class and its base class declare with different types. A field keeps the type that its base class declares, also when a subclass assigns it without a type.
 - A field whose `@type` stands anywhere else, such as in another method or inside an `if`, unless the class field or a top-level constructor assignment declares the same type or a union that includes it. Only a nested `@type {number}` needs no such declaration. A comment on `other.data = data` counts too, unless `other` has a type or a value that shows it is an object of an unrelated class. Declare the type of `other` if RattleScript cannot tell.
-- A field that the module gives a value of another declared type, as in `this.count = names` with `@param {Array<string>} names`. The type can come from a cast, a parameter, a local, another field or the result of a function or method. A check such as `if (names !== null)` does not narrow it, but a cast does. A value without a known type is accepted and assumed to fit the field, as in `this.count = value` with an untyped `value`. So is a `number` in a field with a narrower numeric type, `null` or `undefined` in a field declared with an object type, and a value stored through an object whose class is unknown, as in `data.count = names`.
+- A field that the module gives, by its name, a value of another declared type, as in `this.count = names` with `@param {Array<string>} names`. The type can come from a cast, a parameter, a local, another field or the result of a function or method. A check such as `if (names !== null)` does not narrow it, but a cast does. A value without a known type is accepted and assumed to fit the field, as in `this.count = value` with an untyped `value`. So is a `number` in a field with a narrower numeric type, `null` or `undefined` in a field declared with an object type, a value stored through an object whose class is unknown, as in `data.count = names`, and [whatever is stored under a calculated key](verification.md#what-you-still-have-to-trust), as in `Object.assign(this, options)`.
 - An object literal in place of an instance of a class, as described in [objects of a class](#objects-of-a-class). So is an instance of an unrelated class that the module stores in a field declared with a class, and an object literal or an instance of a class that it stores in a field that holds an array, a `Map` or a `Set`.
 - A base class that cannot be resolved, such as a mixin call. Export the base class from the module that declares it, since re-exports are not followed.
 - A function or class that is assigned or declared a second time.
 - A declaration that has the name of a JavaScript built-in, such as `String` or `Map`, including a type in a comment such as `@typedef {Q} Array`. A parameter or variable of a function without a contract can have such a name, unless a method calls that function or a type comment next to it uses the name.
-- An assignment to a built-in or one of its members, also through `this`, `window` or any other object that may be the global object. A file that stores the global object under another name, and also writes a property whose name is known only at run time, is rejected as a whole.
+- An assignment to a built-in or one of its members, as in `Math.max = ...` and `window.String = ...`.
 - A [`with`](unsupported.md#with) statement.
 
 These checks read the module and the classes it names, including writes that the module makes to an imported class. With `--isolated` they do not see writes made by other modules. A default check [looks for those too](supported.md#code-that-is-not-checked). Neither sees proxies.
 
-Some unusual ways to replace a built-in or a method are not rejected. See [changes that the search does not find](verification.md#changes-that-the-search-does-not-find).
+Other ways to replace a built-in or a method, such as `target[key] = f`, are assumed not to happen. See [changes to built-ins, prototypes and methods](verification.md#changes-to-built-ins-prototypes-and-methods).
 
 ## Check numeric and boolean getters and setters
 

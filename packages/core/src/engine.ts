@@ -114,7 +114,7 @@ import {
 } from 'z3-solver';
 import { parseRegex, regexTerm } from './regex.js';
 import { casedTest, literalPattern, type Cased } from './string-functions.js';
-import { stringOperation, type StringTerm } from './strings.js';
+import { exactReplacement, stringOperation, type StringTerm } from './strings.js';
 import { Heap, type FieldMap } from './heap.js';
 import { numericRefinement } from './numeric-refinement.js';
 import { admitted, instantiate, isValue, NullableElements, special, strictlyEqual } from './generics.js';
@@ -1175,6 +1175,7 @@ class Execution {
       e.kind === 'elements' ||
       e.kind === 'join' ||
       e.kind === 'slice' ||
+      e.kind === 'pick' ||
       (e.kind === 'iterate' && (e.method === 'map' || e.method === 'filter')) ||
       (e.kind === 'call' && !!this.functions.find((f) => f.name === e.name)?.arrayResult)
     );
@@ -1187,6 +1188,10 @@ class Execution {
         const value = this.array(e.name, env);
         if (!value) throw new Unsupported(e.loc, 'Unknown array ' + e.name);
         return value;
+      }
+      case 'pick': {
+        const [from, at] = [this.array(e.name, env)!, this.array(e.at, env)!];
+        return { length: at.length, sort: from.sort, read: (index) => from.read((at.read(index) as Term).z as Arith) };
       }
       case 'elements': {
         const sort = elementSort(e.sort);
@@ -2307,6 +2312,9 @@ class Execution {
         );
         // Only the first matches are counted, so a counterexample with more of them can be impossible.
         if (e.regex && e.method === 'split().length') this.fresh++;
+        // The same holds for a replacement whose text is unknown.
+        if ((e.method === 'replace' || e.method === 'replaceAll') && !exactReplacement(e.method, args, e.regex))
+          this.fresh++;
         if (missing.length)
           return {
             sort: 'nullable',
@@ -2412,6 +2420,7 @@ class Execution {
       case 'elements':
       case 'join':
       case 'slice':
+      case 'pick':
         throw new Unsupported(loc, 'Arrays support only .length and indexed reads');
       case 'size':
         return { sort: 'number', z: (env.get(e.name) as Coll).z };

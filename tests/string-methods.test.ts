@@ -38,6 +38,7 @@ test.each([
   ["s.replaceAll('_', '-')", "!result.includes('_') && result.length === s.length"],
   ["s.replaceAll('--', '-')", "result.length <= s.length && (s.includes('--') || result === s)"],
   ["s.split('?')[0]", "!result.includes('?') && s.startsWith(result) && (s.includes('?') || result === s)"],
+  ["s.split('ab')[0].charAt(2)", 's.includes(result)'],
   ["s.padStart(2, '0')", 'result.length === Math.max(s.length, 2) && result.endsWith(s)'],
   ['s.padEnd(n)', 'result.length === Math.max(s.length, n) && result.startsWith(s)'],
   ["s.padStart(8, '0')", 'implies(/^[0-9]*$/.test(s), /^[0-9]*$/.test(result))'],
@@ -68,6 +69,7 @@ test.each([
   ["s.replaceAll('a', '')", 'result.length === s.length'],
   ["s.split(',')[0]", 'result === s'],
   ["s.split('ab')[0]", "result !== ''"],
+  ["s.split('ab')[0].charAt(2)", 'result === s.charAt(2)'],
   ["s.padStart(3, '0')", 'result.length === 3'],
   ['s.padEnd(3)', 'result === s'],
   ["s.padEnd(3, 'x')", "result.endsWith('x')"],
@@ -104,11 +106,6 @@ test.each([
   ['s.split(/,|;/)[0]', 'Unsupported regular expression /,|;/: alternatives'],
   ["s.split('')[0]", "s.split('')[0] can be undefined"],
   ["s.split(',')[1]", "s.split(',')[1] can be undefined"],
-  ["s.replaceAll('', '-')", 'String method replaceAll needs a nonempty string literal pattern'],
-  ["s.replaceAll(s, '-')", 'String method replaceAll needs a nonempty string literal pattern'],
-  ["s.replaceAll(/[ab]/g, '-')", 'The g flag is supported only for a regular expression that matches a single text'],
-  ["s.replaceAll('a', s)", 'String method replaceAll needs a string literal replacement without $'],
-  ["s.replaceAll('a', '$&')", 'String method replaceAll needs a string literal replacement without $'],
   ["s.padStart(3, 'ab')", 'String method padStart needs a string literal of one code unit to pad with'],
   ["s.padEnd(3, '')", 'String method padEnd needs a string literal of one code unit to pad with'],
   ["s.padEnd(3, '😀')", 'String method padEnd needs a string literal of one code unit to pad with'],
@@ -322,14 +319,12 @@ test.each(Object.entries(calls))('rejects %s in a file that may replace it', asy
     `${doc}export function f(s) { return ${call}; }`,
     `export class C { constructor() { this.n = 0; }\n${doc}f(s) { return ${call}; } }`,
   ];
-  const key = `const key = '${method.slice(0, 2)}' + '${method.slice(2)}';\n`;
   for (const form of forms) {
     expect((await verify([file(form)], { isolated: true })).verified).toHaveLength(1);
-    for (const patch of [`''.__proto__.${method} = () => 'x';`, `${key}''.__proto__[key] = () => 'x';`]) {
-      const { verified, diagnostics } = await verify([file(`${patch}\n${form}`)], { isolated: true });
-      expect(verified).toEqual([]);
-      expect(diagnostics.map((d) => d.message).join('\n')).toContain('may be replaced');
-    }
+    const patch = `''.__proto__.${method} = () => 'x';\n`;
+    const { verified, diagnostics } = await verify([file(patch + form)], { isolated: true });
+    expect(verified).toEqual([]);
+    expect(diagnostics.map((d) => d.message).join('\n')).toContain('may be replaced');
   }
 });
 

@@ -2,6 +2,7 @@ import ts from 'typescript';
 import { isAny, scalarUnion } from './declared-sorts.js';
 import {
   arrayOf,
+  nullable,
   sortParts,
   type Expr,
   type Fn,
@@ -12,7 +13,16 @@ import {
   type When,
 } from './ir.js';
 import type { Scope } from './loop-inference.js';
-import { contract, convert, executable, narrowTo, type Lowering, type Mode, type RecordPath } from './lowering.js';
+import {
+  contract,
+  convert,
+  executable,
+  narrowTo,
+  type Lowering,
+  type Mode,
+  type RecordPath,
+  once,
+} from './lowering.js';
 import { leaves, missingField, mixedElement, padding, propertyKey } from './records.js';
 import { checked, present, tagValues } from './tagged-unions.js';
 import { platformFile } from './library.js';
@@ -37,28 +47,36 @@ const missing = (node: ts.Node, field: ts.Symbol | undefined, checker: ts.TypeCh
   missingField(node, field?.declarations?.[0], checker, !!field && !!(field.flags & ts.SymbolFlags.Optional), other);
 
 export const unsupportedCall = (method: string) =>
-  `Array method ${method} is unsupported on an array of objects. Use every, some, findIndex, map, reduce or a loop, which can read the fields`;
+  `Array method ${method} is unsupported on an array of objects. Use every, some, find, findIndex, map, reduce or a loop, which can read the fields. The result of filter or slice needs a name, as in const ys = xs.filter(...)`;
+
+const optionalScalar = 'Only a scalar field can be read with ?., as in item?.price. Test the object first';
 
 export function recordPath(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode): RecordPath | undefined {
+  const path = optionalPath(lowering, node, scope, mode);
+  return path?.optional ? fail(node, optionalScalar) : path;
+}
+
+function optionalPath(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode): RecordPath | undefined {
   const { checker, recordParams } = lowering;
   // Neither changes the value. A read of a field still has to prove that the index is inside.
-  if (ts.isParenthesizedExpression(node) || ts.isNonNullExpression(node))
-    return recordPath(lowering, node.expression, scope, mode);
+  if (ts.isParenthesizedExpression(node)) return recordPath(lowering, node.expression, scope, mode);
+  if (ts.isNonNullExpression(node))
+    return (ts.isOptionalChain(node) ? optionalPath : recordPath)(lowering, node.expression, scope, mode);
   if (ts.isIdentifier(node)) {
     const binding = valueSymbol(node, checker);
     return binding && recordParams.get(binding);
   }
   if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)) {
     const { expression: object, name } = node.expression;
-    if (
-      ts.isIdentifier(object) &&
-      !['every', 'some', 'findIndex', 'map', 'reduce'].includes(name.text) &&
-      recordPath(lowering, object, scope, mode)?.array
-    )
-      fail(node, unsupportedCall(name.text));
+    const records = ts.isIdentifier(object) && recordPath(lowering, object, scope, mode);
+    if (!records || !records.array || ['every', 'some', 'findIndex', 'map', 'reduce'].includes(name.text)) return;
+    if (name.text !== 'find' || ts.isOptionalChain(node)) return fail(node, unsupportedCall(name.text));
+    // Without a match, the index is -1, where the array has no element.
+    const { expr } = lowering.expression(node, scope, mode, { position: true });
+    return { name: records.name + '[]', sort: records.sort, index: expr };
   }
   if (!ts.isPropertyAccessExpression(node) && !ts.isElementAccessExpression(node)) return;
-  const parent = recordPath(lowering, node.expression, scope, mode);
+  const parent = optionalPath(lowering, node.expression, scope, mode);
   if (!parent) return;
   const { name, array } = parent;
   if (array) {
@@ -69,21 +87,23 @@ export function recordPath(lowering: Lowering, node: ts.Expression, scope: Scope
     const at = lowering.expected(node.argumentExpression, scope, mode, 'number');
     return { name: name + '[]', sort: parent.sort, index: at };
   }
+  const missable = node.questionDotToken && parent.index && isElement(parent);
   // A string leaf is read by text().
-  if (node.questionDotToken || !ts.isPropertyAccessExpression(node) || typeof parent.sort === 'string')
+  if ((node.questionDotToken && !missable) || !ts.isPropertyAccessExpression(node) || typeof parent.sort === 'string')
     return fail(node, 'Read record fields by name, as in p.x');
   const field = parent.sort.find((f) => f.name === node.name.text);
-  if (field) return fieldOf(parent, field);
+  if (field) return { ...fieldOf(parent, field), ...(missable && { optional: parent }) };
   const symbol = checker.getSymbolAtLocation(node.name);
   if (parent.index && symbol && scalarUnion(checker.getTypeOfSymbol(symbol))) return fail(node, mixedElement);
   const other = 'In a union, give this field the same scalar type in each member that has it, or another name in each';
   return missing(node, symbol, checker, parent.sort.some((f) => f.tag) ? other : undefined);
 }
 
-const fieldOf = ({ name, index }: RecordPath, field: Shape[number]): RecordPath => ({
+const fieldOf = ({ name, index, optional }: RecordPath, field: Shape[number]): RecordPath => ({
   name: name + '.' + field.name,
   sort: field.sort,
   ...(index && { index }),
+  ...(optional && { optional }),
   ...(field.when && { when: { ...field.when, tag: name + '.' + field.when.tag } }),
 });
 
@@ -113,10 +133,27 @@ export function recordValue(lowering: Lowering, node: ts.Expression, scope: Scop
     const object = recordPath(lowering, node.expression, scope, mode);
     if (object?.array) return { sort: 'number', expr: { kind: 'length', name: firstField(object).name, loc } };
   }
-  const path = recordPath(lowering, node, scope, mode);
+  const path = optionalPath(lowering, node, scope, mode);
   if (!path) return;
-  const { sort, index } = path;
+  const { sort, index, optional } = path;
+  if (typeof sort === 'string' && optional) {
+    const { base, ...nil } = sortParts(sort);
+    const wanted = nullable(base, { ...nil, undefined: true });
+    const undef: Typed = { sort: 'undefined', expr: { kind: 'literal', value: undefined, loc } };
+    // The index is evaluated once, whether the element exists or not.
+    return withIndex(lowering, optional, (at) => ({
+      sort: wanted,
+      expr: {
+        kind: 'conditional',
+        test: inside({ ...optional, index: at }, loc),
+        yes: convert({ sort, expr: readField(lowering, { ...path, index: at }, loc) }, wanted, node),
+        else: convert(undef, wanted, node),
+        loc,
+      },
+    }));
+  }
   if (typeof sort === 'string') return { sort, expr: readField(lowering, path, loc) };
+  if (optional) return fail(node, optionalScalar);
   return fail(
     node,
     index || path.array
@@ -127,6 +164,38 @@ export function recordValue(lowering: Lowering, node: ts.Expression, scope: Scop
 
 /** Whether a path is an element itself, not an object that the element holds. */
 const isElement = ({ name }: RecordPath) => name.endsWith('[]');
+
+/** Use the index of an element several times, but evaluate it once. */
+const withIndex = (lowering: Lowering, { index }: RecordPath, body: (index: Expr) => Typed) =>
+  once(lowering, { sort: 'number', expr: index! }, ({ expr }) => body(expr));
+
+/** Whether an array has an element at the index of a path. */
+function inside({ name, sort, index }: RecordPath, loc: Location): Expr {
+  const array = firstField({ name: name.slice(0, -2), sort }).name;
+  const zero: Expr = { kind: 'literal', value: 0, loc };
+  return {
+    kind: 'binary',
+    op: '&&',
+    left: { kind: 'binary', op: '<=', left: zero, right: index!, loc },
+    right: { kind: 'binary', op: '<', left: index!, right: { kind: 'length', name: array, loc }, loc },
+    loc,
+  };
+}
+
+/**
+ * Whether an expression that names an element, such as `xs[i]` or `xs.find(...)`, has a value and is not undefined.
+ * Undefined for any other expression. As a condition, the element must have a type that no false value has.
+ */
+export function hasElement(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode, condition = false) {
+  const path = optionalPath(lowering, node, scope, mode);
+  if (!path?.index || !isElement(path)) return;
+  const { checker } = lowering;
+  const type = checker.getNonNullableType(checker.getTypeAtLocation(node));
+  const falsy = [checker.getStringType(), checker.getNumberType(), checker.getBigIntType(), checker.getFalseType()];
+  if (condition && falsy.some((t) => checker.isTypeAssignableTo(t, type)))
+    fail(node, "TypeScript accepts '' or 0 for the type of this object. Compare it with undefined instead");
+  return withIndex(lowering, path, (at) => ({ sort: 'boolean', expr: inside({ ...path, index: at }, location(node)) }));
+}
 
 /** A read that obliges the element around an object to exist. */
 const existing = ({ name, sort, index }: RecordPath, loc: Location) =>

@@ -271,6 +271,7 @@ export function generate(seed: number): Program {
               () => (chance(unsafe) ? `${xs}[${sub('int')}].x` : `${xs}.length`),
               () => fold(xs),
               () => `${xs}.findIndex(${visitor(depth - 1)})`,
+              () => `(${xs}.find(${visitor(depth - 1)})?.${pick(['x', 'a'])} ?? ${sub('int')})`,
             );
           if (texts.length)
             options.push(
@@ -387,6 +388,8 @@ export function generate(seed: number): Program {
             () => `(${sub(pick(['int', 'big', 'bool', 'str']))}).toString()`,
             () => `${sub('str')}.${pick(['trim', 'trimStart', 'trimEnd', 'toLowerCase', 'toUpperCase'])}()`,
             () => `${sub('str')}.replaceAll(${pick(["'a', ''", "'b', 'ab'", "'ab', 'b'"])})`,
+            () =>
+              `${sub('str')}.${pick(['replace', 'replaceAll'])}(${pick([sub('str'), "''", '/a+/g'])}, ${pick([sub('str'), "'$&b'", '(m) => m + m'])})`,
             () => `${sub('str')}.${pick(['padStart', 'padEnd'])}(${pick(["2, '0'", '3'])})`,
             () => `${sub('str')}.split('a')[0]`,
             () =>
@@ -578,6 +581,15 @@ export function generate(seed: number): Program {
     if (chance(0.3)) return `if (${xs}.length > 0) ${block([element], `const ${id} = ${xs}[${at}];\n`)}`;
     if (chance(0.3))
       return `if (${xs}.length > 0) ${block([inner, index], `const { x: ${id}, a: ${other} } = ${xs}[${at}];\n`)}`;
+    if (chance(0.2)) {
+      const found = `const ${id} = ${xs}.find(${visitor(1)})`;
+      if (typed && chance(unsafe)) return `if (${xs}.length > 0) ${block([element], found + '!;\n')}`;
+      return `if (${xs}.length > 0) {\n${found};\nif (${id}) ${block([element])}\n}`;
+    }
+    if (chance(0.3)) {
+      const kept = pick([() => `filter(${visitor(1)})`, () => `slice(${pick(['', '1', '-1', '0, 1'])})`])();
+      return `if (${xs}.length > 0) ${block([{ ...element, kind: 'recs' }], `const ${id} = ${xs}.${kept};\n`)}`;
+    }
     if (isolated) return declare('int', `${xs}.length`);
     loops++;
     const text = pick([

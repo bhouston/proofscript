@@ -144,7 +144,11 @@ test.each<[string, string, Files]>([
 test.each([
   ['a union with a Date', 'export type T = string | Date;', 'Date is unsupported'],
   ['an array', 'export type T = readonly number[];', 'Expected bigint, number, boolean or string'],
-  ['a class', 'export class T { x = 1; }', 'Expected bigint, number, boolean or string'],
+  [
+    'a class with an unknown base class',
+    'const X: any = Object;\nexport class T extends X { x = 1; }',
+    'The base class of T cannot be told',
+  ],
   ['an enum', 'export enum T { A }', 'Numeric enums are unsupported'],
 ])('%s is rejected', async (_, declaration, message) => {
   const main = "import type { T } from './b.js';\nexport function f(x: T): number { return 1; }";

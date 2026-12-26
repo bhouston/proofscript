@@ -345,7 +345,7 @@ ${body.includes('Own') ? 'class Own {}' : ''}
 export function f(x: any, y: any): ${result} { ${body} }`);
   expect(verified).not.toContain('f');
   expect(messages.at(-1)).toContain(message);
-  expect(messages).toHaveLength(body.includes('Own') ? 2 : 1);
+  expect(messages).toHaveLength(1);
 });
 
 test.each([
