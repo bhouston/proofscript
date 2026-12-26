@@ -533,8 +533,7 @@ export function moduleWrites(file: ts.SourceFile): ModuleWrites {
     else if (name === 'deleteProperty') {
       if (literal !== undefined && namesClass(object)) writes.redefined.add(literal);
       change(literal);
-    }
-    else if (name === 'assign')
+    } else if (name === 'assign')
       for (const source of call.arguments.slice(1)) each(source, (key, value) => change(key, value ?? 'unseen'));
   }
   function variable(name: ts.BindingName): void {
