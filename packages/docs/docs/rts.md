@@ -451,7 +451,7 @@ while (i < items.length && items[i] === 0n) {
 }
 ```
 
-For an integer guard starting with `i < limit`, RattleScript tries `0 <= i && i <= limit` as the invariant and `limit - i` as the decreasing measure. The limit can be an integer variable, literal or array length. A leading comparison in a conjunction works because the loop body runs only when that comparison holds. A disjunction needs explicit annotations.
+For an integer guard `i < limit`, RattleScript tries `0 <= i && i <= limit` as the invariant and `limit - i` as the decreasing measure. The limit can be an integer variable, literal or array length. The comparison can be any operand of a conjunction, as in `xs && i < xs.length`, because the loop body runs only when each operand holds. If several operands compare integers, the first one with a counter or a limit that the body changes gives the bounds. A disjunction needs explicit annotations.
 
 The scan can start anywhere. Unless a declaration such as `let i = 0` directly shows a start of zero, the invariant also admits a start outside the bounds, and `start` in the evidence stands for the value of `i` before the loop. The invariant is then `(0 <= i || start < 0) && (i <= limit || i === start)`, which allows a loop that starts past the limit and runs no iteration. A scan from zero to a variable, which can be negative, gets `0 <= i && (i <= limit || i === 0)`. RattleScript also guesses `start <= i`, which proves that a search from a parameter returns nothing before it:
 
@@ -579,7 +579,7 @@ The checker treats the local as a fresh array with its own length. `push(a, b)` 
 
 ### Use Map and Set
 
-Read a `ReadonlyMap<K, V>` or `ReadonlySet<K>` parameter with `size`, `has` and `get`, or create an empty local with `new Map<K, V>()` or `new Set<K>()` and change it with `set`, `add`, `delete` and `clear`. Keys and values are `bigint`, `number`, `int`, `boolean` or `string`. In [inventory.rts](https://github.com/bhouston/rattlescript/blob/main/examples/native/inventory.rts), `stock` requires the item to be present and `distinct` counts different values.
+Read a `ReadonlyMap<K, V>` or `ReadonlySet<K>` parameter with `size`, `has` and `get`, or create an empty local with `new Map<K, V>()` or `new Set<K>()` and change it with `set`, `add`, `delete` and `clear`. Keys and values are `bigint`, `number`, `int`, `boolean` or `string`, not types with a range such as `uint8`. In [inventory.rts](https://github.com/bhouston/rattlescript/blob/main/examples/native/inventory.rts), `stock` requires the item to be present and `distinct` counts different values.
 
 ```text
 export function stock(counts: ReadonlyMap<string, int>, item: string): int
@@ -645,7 +645,7 @@ spec function isByte(value: number): boolean {
 export type Byte = number where isByte;
 ```
 
-RattleScript checks the predicate on arguments, return values, and writes to explicitly typed locals. This works for direct scalar annotations. The generated declaration exposes `Byte` as a TypeScript alias for `number`. An external TypeScript caller still has to enforce the range.
+RattleScript checks the predicate on arguments, return values, and writes to explicitly typed locals. This works for direct annotations such as `Byte`, also beside `null` or `undefined` as in `Byte | null`, in the file of the type and in files that import it. Any other use is an error, such as a second name in `type Small = Byte` or an array element. The generated declaration exposes `Byte` as a TypeScript alias for `number`. An external TypeScript caller still has to enforce the range.
 
 ### Verify a callback once for all valid implementations
 

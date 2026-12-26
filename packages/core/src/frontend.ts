@@ -43,6 +43,7 @@ import {
   isDestructured,
   Lowering,
   marker,
+  neverMissing,
   postcondition,
   parameterName,
   type Environment,
@@ -105,6 +106,7 @@ import {
   checkClaims,
   knownSort,
   nilOf,
+  scalarAnnotation,
   numericDefaults,
   parameterSort,
   scalarAlias,
@@ -281,20 +283,6 @@ function coalesce(node: ts.BinaryExpression, left: Typed, right: Typed): Typed {
     loc: location(node),
   };
   return { sort, expr };
-}
-
-/**
- * Whether an expression names an array, a Map or a Set. It is true as a condition and equals neither null nor undefined.
- * A record is left out, because TypeScript accepts the false value '' for a type such as { length: number }.
- */
-function neverMissing(lowering: Lowering, node: ts.Expression, scope: Scope): boolean {
-  if (ts.isParenthesizedExpression(node)) return neverMissing(lowering, node.expression, scope);
-  if (!ts.isIdentifier(node)) return false;
-  const { checker, recordParams } = lowering;
-  const nil = nilOf(checker.getTypeAtLocation(node));
-  if (nil.null || nil.undefined) return false;
-  const sort = scope.get(lowering.irName(node));
-  return isArray(sort) || isCollection(sort) || !!recordParams.get(checker.getSymbolAtLocation(node)!)?.array;
 }
 
 /** Whether a name is the global undefined, which has no declaration. */
@@ -1493,19 +1481,25 @@ export function lower(
       )
         fail(alias, 'Expected a unary boolean specification on ' + alias.type.getText());
       predicates.set(alias, pred.name);
-      function checkUse(node: ts.Node) {
-        if (
-          ts.isTypeReferenceNode(node) &&
-          ts.isIdentifier(node.typeName) &&
-          node.typeName.text === name &&
-          !ts.isParameter(node.parent) &&
-          !ts.isFunctionDeclaration(node.parent) &&
-          !ts.isVariableDeclaration(node.parent)
-        )
-          fail(node, 'Use a refinement directly on a parameter, return or local');
+      const checkUse = (node: ts.Node) => {
+        const used = ts.isTypeReferenceNode(node) ? node.typeName : ts.isImportTypeNode(node) && node.qualifier;
+        if (used && resolveSymbol(used, checker)?.declarations?.includes(alias)) {
+          let whole = node;
+          while (ts.isUnionTypeNode(whole.parent) || ts.isParenthesizedTypeNode(whole.parent)) whole = whole.parent;
+          const { parent } = whole;
+          const direct = ts.isParameter(parent) || ts.isFunctionDeclaration(parent) || ts.isVariableDeclaration(parent);
+          if (
+            !direct ||
+            !ts.isIdentifier(used) ||
+            !ts.isTypeReferenceNode(node) ||
+            scalarAnnotation(whole as ts.TypeNode) !== node
+          )
+            fail(node, 'Use a refinement directly on a parameter, return or local');
+        }
         ts.forEachChild(node, checkUse);
-      }
-      checkUse(file);
+      };
+      // Another file can import the refinement and give it a second name.
+      sources.filter(isNative).forEach(checkUse);
     });
   const environment = { signatures, checker, libs, constants, functions: names, predicates, projected };
   for (const entry of signatures.values()) {
