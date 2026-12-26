@@ -649,6 +649,34 @@ export class Teller {
   expect(await verify([file!, other!])).not.toHaveProperty('typesOnly');
 });
 
+test('an invariant of a class with a declaration file next to it is counted', async () => {
+  const account = '/** @invariant this.balance >= 1 */\nexport class Account {\n  balance = 0;\n}';
+  const teller = `/** @import { Account } from './b.js' */
+export class Teller {
+  /** @param {Account} p
+   * @returns {boolean}
+   * @ensures result === true */
+  rich(p) { return p.balance >= 1; }
+}`;
+  const declared = 'export class Account { balance: number; }';
+  const [file, other] = save({ 'a.js': teller, 'b.js': account, 'b.d.ts': declared });
+  const verified = ['Teller.rich'];
+  expect(await verify([file!])).toEqual({
+    verified,
+    diagnostics: [],
+    unchecked: 1,
+    typesOnly: [{ file: other, contracts: 1 }],
+  });
+  // As an input of its own the file is checked.
+  const both = await verify([file!, other!]);
+  expect(both).not.toHaveProperty('typesOnly');
+  expect(both.diagnostics).toHaveLength(1);
+
+  const unread = teller.replace('p.balance >= 1', 'true');
+  const [plain] = save({ 'a.js': unread, 'b.js': account.replace(/^.*\n/, ''), 'b.d.ts': declared });
+  expect(await verify([plain!])).toEqual({ verified, diagnostics: [] });
+});
+
 test('an @import tag of a package or a file without contracts is not counted', async () => {
   const [file] = save({
     'a.js': `/** @import { SourceFile } from 'typescript'

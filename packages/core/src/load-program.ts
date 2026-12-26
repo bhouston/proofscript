@@ -351,6 +351,7 @@ function rewriteProgram(
     suppressions,
     rejectedSources,
     unmodeled: methodSources.unmodeled,
+    used: methodSources.used,
   };
 }
 

@@ -58,6 +58,7 @@ export type ClassRef = {
 
 /** Whether a name in a type is that of a type parameter, or of a type in an inner scope, instead of one of the file. */
 function hides(type: ts.Node, name: string): boolean {
+  let inTypedef = false;
   for (let at = type.parent; at && !ts.isSourceFile(at); at = at.parent) {
     // TypeScript also reads a `@template` in a comment before the last one.
     const docs = ts.isJSDoc(at) ? [at] : at.getChildren().filter(ts.isJSDoc);
@@ -76,6 +77,9 @@ function hides(type: ts.Node, name: string): boolean {
       ...(ts.isClassExpression(at) ? [at] : []),
     ];
     if (declared.some((d) => (d as ts.NamedDeclaration).name?.getText() === name)) return true;
+    // Like TypeScript, leave out the declaration after the comment. Its type parameters are not those of a typedef.
+    if (ts.isJSDoc(at) && inTypedef) at = at.parent;
+    inTypedef = ts.isJSDocTypedefTag(at) || ts.isJSDocCallbackTag(at);
   }
   return false;
 }
@@ -568,6 +572,7 @@ export class Methods {
   ) {}
 
   private load(path: string) {
+    if (!this.consulting) this.checked?.used.add(resolve(path));
     const cached = this.files.get(path) ?? this.consulted.get(path);
     if (cached && !this.consulting) this.files.set(path, cached);
     if (cached) return cached;
