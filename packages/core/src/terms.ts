@@ -1,5 +1,6 @@
 import { Z3_decl_kind as Op, type Arith, type Bool, type Context, type Expr, type FP, type Seq } from 'z3-solver';
-import type { FloatTerm, IntegerTerm } from './float64.js';
+import { inRange, maxTime } from './dates.js';
+import { dateTime, fromWhole, type FloatTerm, type IntegerTerm } from './float64.js';
 import type { GenericTerm } from './generics.js';
 import { isValue } from './generics.js';
 import type { Nullable } from './ir.js';
@@ -46,6 +47,8 @@ export interface UnknownTerm {
   tag: Arith;
   views: { [tag: string]: Term };
   identity?: Arith;
+  /** Its time value is an integer for the solver, in a function that calculates with dates. */
+  wholeTimes?: boolean;
 }
 export const hasTag = ({ tag }: UnknownTerm, ...names: string[]): Bool =>
   tag.ctx.Or(...names.map((name) => tag.eq(tags.indexOf(name))));
@@ -63,10 +66,15 @@ export function classTest(value: UnknownTerm, test: string, of: string): Bool {
   return hasTag(value, ...kinds).and(answers.select(value.identity) as Bool);
 }
 export const isDate = (value: UnknownTerm) => classTest(value, 'instanceof', 'Date');
-/** What `dateTime` makes the time value of an object from. Nothing changes a Date, so each object has one. */
-export function timeOf({ tag: { ctx }, identity }: UnknownTerm): FP {
-  const times = ctx.Array.const('#time', ctx.Int.sort(), ctx.Float.sort64());
-  return times.select(identity ?? ctx.Int.val(0)) as FP;
+/** The time value of an object, if it is a Date. Nothing changes a Date that is not local, so each object has one. */
+export function timeOf({ tag: { ctx }, identity = ctx.Int.val(0), wholeTimes }: UnknownTerm): FloatTerm {
+  if (!wholeTimes) {
+    const times = ctx.Array.const('#time', ctx.Int.sort(), ctx.Float.sort64());
+    return dateTime(times.select(identity) as FP);
+  }
+  const z = ctx.Array.const('#wholeTime', ctx.Int.sort(), ctx.Int.sort()).select(identity) as Arith;
+  const valid = ctx.Array.const('#validTime', ctx.Int.sort(), ctx.Bool.sort()).select(identity) as Bool;
+  return fromWhole({ valid: valid.and(inRange(z)), z, limit: maxTime });
 }
 
 export type AnyTerm = Term | NullableTerm | UnknownTerm;

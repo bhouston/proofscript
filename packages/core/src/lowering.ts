@@ -317,6 +317,8 @@ export class Lowering {
   readonly mutable = new Set<string>();
   /** The IR names of the local Maps and Sets in scope. */
   readonly collections = new Set<string>();
+  /** The IR names of the local Dates in scope, whose sort is that of their time value. */
+  readonly dates = new Set<string>();
   /** The library fields that the function or a method contract mentions. */
   readonly fieldsRead = new Set<string>();
   /**
@@ -457,6 +459,7 @@ export class Lowering {
     // These describe a binding of the same name in a scope that has ended.
     this.mutable.delete(name);
     this.collections.delete(name);
+    this.dates.delete(name);
     this.names.set(this.checker.getSymbolAtLocation(id)!, path ?? name);
     return name;
   }

@@ -85,7 +85,7 @@ import { functionCall, rangedParameters } from './lower-calls.js';
 import { tableRead, wholeTable } from './lower-tables.js';
 import { conversion, mathCall, numberConstant } from './lower-math.js';
 import { switchStatement } from './lower-switch.js';
-import { dateValue } from './lower-dates.js';
+import { dateUse, dateUpdate, dateValue } from './lower-dates.js';
 import { known, typeTest } from './lower-unknown.js';
 import { refuseFeatures } from './refused-features.js';
 import { claimsNever, nullableShape, recordDeclaration, taggedShape, takesNever } from './tagged-unions.js';
@@ -520,6 +520,7 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
     if (!sort) missingBinding(lowering, node);
     if (!sort) return fail(node, `Unknown or unsupported variable '${node.text}'`);
     if (isArray(sort)) fail(node, 'Arrays support only .length and indexed reads');
+    if (lowering.dates.has(name)) fail(node, dateUse(node.text));
     if (isCollection(sort))
       fail(node, 'Use a Map or Set only through size, has, get and its update methods. It cannot be aliased');
     return narrowed(lowering, node, { sort, expr: { loc, kind: 'var', name }, object: methods?.known.get(name) }, mode);
@@ -808,6 +809,8 @@ function statement(lowering: Lowering, node: ts.Statement, scope: Scope): Stmt[]
     }
     const updated = collectionUpdate(lowering, call, scope);
     if (updated) return updated;
+    const dated = dateUpdate(lowering, call, scope);
+    if (dated) return dated;
     const pushed = push(lowering, call, scope);
     if (pushed) return pushed;
     const method = external(lowering, call, scope, executable);
