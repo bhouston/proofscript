@@ -123,6 +123,8 @@ const number: Row[] = [
       'x / 1',
       '1 - x',
       'x * 0.5',
+      'x % 1',
+      'x % 1 === 0',
       'x - x',
       'x / x',
       'Math.abs(x)',

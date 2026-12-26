@@ -12,6 +12,8 @@ export interface FloatTerm {
   atLeastMinusOneOrNaN?: boolean;
   nanCondition?: Bool;
   finiteCondition?: Bool;
+  /** Whether the value is 0 or -0. */
+  zeroCondition?: Bool;
   integer?: IntegerTerm;
   /** The operands of a division of two safe integers. */
   quotient?: { dividend: IntegerTerm; divisor: IntegerTerm };
@@ -199,6 +201,23 @@ export function arithmetic(ctx: Context, op: string, left: FloatTerm, right: Flo
           .or(a.isZero().and(b.isZero()))
           .or(a.isInf().and(b.isInf())),
       };
+    case '%': {
+      if (!b.eqIdentity(one)) return;
+      // Subtracting the integral part is exact, and an infinity minus itself is NaN. A zero has the sign of a.
+      const whole = classify('isInteger', left);
+      const finite = classify('isFinite', left);
+      const sort = ctx.Float.sort64();
+      const zero = ctx.If(a.isNegative(), ctx.Float.zero(sort, true), ctx.Float.zero(sort));
+      const rest = a.sub(rounding, math(ctx, 'trunc', [a])!);
+      // This holds for every finite a that is not whole. Restating it spares the solver the subtraction
+      // where only the range matters, as in 0 <= x % 1 && x % 1 < 1.
+      const inRange = rest.abs().lt(1).and(rest.isNegative().eq(a.isNegative()));
+      return {
+        ...floating(ctx.If(whole.or(finite.and(inRange.not())), zero, rest)),
+        nanCondition: finite.not(),
+        zeroCondition: whole,
+      };
+    }
   }
 }
 
