@@ -388,6 +388,8 @@ export function generate(seed: number): Program {
             () => `(${sub(pick(['int', 'big', 'bool', 'str']))}).toString()`,
             () => `${sub('str')}.${pick(['trim', 'trimStart', 'trimEnd', 'toLowerCase', 'toUpperCase'])}()`,
             () => `${sub('str')}.replaceAll(${pick(["'a', ''", "'b', 'ab'", "'ab', 'b'"])})`,
+            () =>
+              `${sub('str')}.${pick(['replace', 'replaceAll'])}(${pick([sub('str'), "''", '/a+/g'])}, ${pick([sub('str'), "'$&b'", '(m) => m + m'])})`,
             () => `${sub('str')}.${pick(['padStart', 'padEnd'])}(${pick(["2, '0'", '3'])})`,
             () => `${sub('str')}.split('a')[0]`,
             () =>
