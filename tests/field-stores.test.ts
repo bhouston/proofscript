@@ -1,6 +1,6 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
 import { verify } from '../packages/core/src/verify.js';
 
@@ -11,8 +11,10 @@ afterAll(() => rmSync(dir, { recursive: true, force: true }));
 let index = 0;
 async function check(code: string, others: Record<string, string> = {}) {
   const folder = join(dir, String(++index));
-  mkdirSync(folder);
-  for (const [name, text] of Object.entries({ ...others, 'main.js': code })) writeFileSync(join(folder, name), text);
+  for (const [name, text] of Object.entries({ ...others, 'main.js': code })) {
+    mkdirSync(dirname(join(folder, name)), { recursive: true });
+    writeFileSync(join(folder, name), text);
+  }
   const { verified, diagnostics } = await verify([join(folder, 'main.js')], { isolated: true });
   return { verified, messages: diagnostics.map((d) => d.message) };
 }
@@ -204,6 +206,69 @@ export class Lamp extends Base {
 }
 `;
   expect((await check(code, modules)).verified).toEqual(valid ? ['Lamp.read'] : []);
+});
+
+test.each([
+  ['this.f = size()', 'number', true],
+  ['this.f = title()', 'number', false],
+  ['this.f = title()', 'string', true],
+  ['this.f = unknown()', 'number', true],
+])('knows the types that a package declares: %s in a field of type %s', async (store, type, valid) => {
+  const code = `import { size, title } from 'pkg';
+import { unknown } from 'missing';
+${lamp(type as Type, method(store))}`;
+  const { verified } = await check(code, {
+    'node_modules/pkg/package.json': '{ "name": "pkg", "version": "1.0.0", "types": "index.d.ts" }',
+    'node_modules/pkg/index.d.ts': 'export function size(): number;\nexport function title(): string;\n',
+  });
+  expect(verified).toEqual(valid ? ['Lamp.read'] : []);
+});
+
+// TypeScript keeps what a check says about a field, although a call that follows can change the field.
+const undone = (body: string) => `class Point {}
+export class Lamp {
+  constructor() {
+    /** @type {Point} */
+    this.f = new Point();
+    /** @type {Point|null} */
+    this.g = null;
+  }
+  ${reader('Point')}
+  clear() { this.g = null; }
+  /** @param {Lamp} other
+   * @param {() => void} call */
+  store(other, call) { ${body} }
+}
+`;
+test.each([
+  'if (this.g !== null) { this.clear(); this.f = this.g; }',
+  'if (this.g === null) return; call(); this.f = this.g;',
+  'if (this.g) { [1].forEach(call); this.f = this.g; }',
+  'if (this.g) { [1].forEach(() => this.clear()); this.f = this.g; }',
+  'if (this.g) { other.g = null; this.f = this.g; }',
+  'if (this.g) { this.clear(); const g = this.g; this.f = g; }',
+  'if (this.g) { this.clear(); this.f = other ? this.g : new Point(); }',
+  'if (this.g) for (let i = 0; i < 2; i++) { this.f = this.g; this.clear(); }',
+  'this.g = new Point(); this.clear(); this.f = this.g;',
+])('rejects a store after a check that other code can undo: %s', async (body) => {
+  const { verified, messages } = await check(undone(body));
+  expect(verified).toEqual([]);
+  expect(messages).toEqual([
+    expect.stringMatching(/this\.g has the type Point \| null, .* Copy it to a constant and check that$/),
+  ]);
+});
+test.each([
+  'if (this.g !== null) this.f = this.g;',
+  'this.clear(); if (this.g !== null) this.f = this.g;',
+  'if (this.g) { this.f = this.g; this.clear(); }',
+  'const g = this.g; if (g !== null) { this.clear(); this.f = g; }',
+  'if (this.g) { Math.max(1, 2); this.f = this.g; }',
+  'if (this.g) { this.clear(); this.f = this.g ?? new Point(); }',
+  'if (this.g) { this.clear(); this.f = /** @type {Point} */ (this.g); }',
+  'if (this.g) { this.clear(); this.g = this.g; }',
+  'for (let i = 0; i < 2; i++) { if (this.g) { this.f = this.g; this.clear(); } }',
+])('accepts a store that no other code can make wrong: %s', async (body) => {
+  expect(await check(undone(body))).toEqual({ verified: ['Lamp.read'], messages: [] });
 });
 
 const constants = {

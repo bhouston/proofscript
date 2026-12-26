@@ -91,7 +91,7 @@ function display(ctx: Context, model: Model, term: AnyTerm | Coll): string {
     const view = term.views[tag];
     if (view) return display(ctx, model, view) + (tag === 'bigint' ? 'n' : '');
     if (tag === 'object' && ctx.isTrue(model.eval(isDate(term), true)))
-      return `new Date(${fp.displayFloat(ctx, model, fp.dateTime(timeOf(term)).z)})`;
+      return `new Date(${fp.displayFloat(ctx, model, timeOf(term).z)})`;
     return `${tag} ${term.identity ? evaluated(term.identity) : ''}`.trim();
   }
   if (term.sort === 'nullable') {

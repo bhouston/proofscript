@@ -95,6 +95,22 @@ function sameSpelling(a: ts.TypeNode, b: ts.TypeNode) {
   return spelling(a) === spelling(b) && String(hidden(a)) === String(hidden(b));
 }
 
+/** Whether an import gives something the name in the file. */
+function importsName(clause: ts.ImportClause | undefined, name: string) {
+  const bindings = clause?.namedBindings;
+  if (clause?.name?.text === name) return true;
+  if (!bindings) return false;
+  return ts.isNamespaceImport(bindings)
+    ? bindings.name.text === name
+    : bindings.elements.some((e) => e.name.text === name);
+}
+
+/** The module of a class that the JavaScript form of a TypeScript file cannot show. */
+export const otherClass = 'class without a JavaScript form';
+export const supportedClass =
+  'In TypeScript, a method can only use a class without extends or implements, decorators, computed names, ' +
+  'initialized static fields, parameter properties and optional members';
+
 export function namedType(type: ts.TypeNode | undefined): ClassRef | undefined {
   if (
     type &&
@@ -494,6 +510,16 @@ function typedef({ file, name }: ClassRef) {
         if ((ts.isJSDocTypedefTag(tag) || ts.isJSDocCallbackTag(tag)) && tag.name?.getText() === name) return tag;
 }
 
+// The file of the class that a JSDoc alias imports under its own name.
+function typedefFile(ref: ClassRef) {
+  const tag = typedef(ref);
+  const type = tag && ts.isJSDocTypedefTag(tag) && tag.typeExpression;
+  if (!type || !ts.isJSDocTypeExpression(type) || !ts.isImportTypeNode(type.type)) return;
+  const { argument, qualifier } = type.type;
+  if (qualifier?.getText() !== ref.name || !ts.isLiteralTypeNode(argument)) return;
+  return resolve(dirname(ref.file.fileName), (argument.literal as ts.StringLiteral).text);
+}
+
 // The `@import` tags at the top level of a file.
 const importTags = (file: ts.SourceFile) =>
   [...file.statements, file.endOfFileToken].flatMap((node) =>
@@ -558,7 +584,7 @@ export class Methods {
     const cached = this.files.get(path) ?? this.consulted.get(path);
     if (cached && !this.consulting) this.files.set(path, cached);
     if (cached) return cached;
-    const text = ts.sys.readFile(path);
+    const text = this.checked?.generated?.get(path)?.text ?? ts.sys.readFile(path);
     if (text === undefined) throw new Error('Cannot resolve method dependency ' + path);
     const source = ts.createSourceFile(path, text, ts.ScriptTarget.ES2022, true, ts.ScriptKind.JS);
     if ((source as ts.SourceFile & { parseDiagnostics: readonly ts.Diagnostic[] }).parseDiagnostics.length)
@@ -682,13 +708,14 @@ export class Methods {
     let cls =
       this.declaration(type, ts.isClassDeclaration) ??
       this.declaration(type, ts.isClassDeclaration, importTags(type.file));
-    if (!cls && /^\w+$/.test(type.name) && !this.bound(type)) {
-      // A JSDoc-only type can name a class in a sibling module.
+    if (!cls && !this.checked?.generated && /^\w+$/.test(type.name) && !this.bound(type)) {
+      // A type that only JSDoc names can be a class in a sibling module.
       const { fileName } = type.file;
       const path = [extensionOf(fileName), '.js', '.mjs', '.cjs', '.jsx']
         .map((extension) => resolve(dirname(fileName), type.name + extension))
         .find((candidate) => ts.sys.fileExists(candidate));
-      if (path) cls = this.declaration({ file: this.load(path), name: type.name }, ts.isClassDeclaration);
+      if (path && (!this.imported(type) || typedefFile(type) === path))
+        cls = this.declaration({ file: this.load(path), name: type.name }, ts.isClassDeclaration);
     }
     return cls;
   }
@@ -956,7 +983,12 @@ export class Methods {
         throw new Error(
           `${type.hidden} is a type parameter or a type of an inner scope here, so ${key} may be an accessor. Use the type of a class instead`,
         );
-      if (type && (type.generic || this.imported(type) || this.bound(type))) throw new Error(problem);
+      if (type && (type.generic || this.imported(type) || this.bound(type)))
+        throw new Error(
+          key === 'length' && !type.generic
+            ? `${problem}. If ${type.name} is an array type, write it out, such as ${type.field ? '' : 'readonly '}number[]`
+            : problem + (this.hasNoForm(type) ? '. ' + supportedClass : ''),
+        );
       this.undeclared(type, key);
       if (type && !declaresData(type, key))
         throw new Error(problem + '. Import the class with `import` or `@import`, or list the fields in a `@typedef`');
@@ -1080,7 +1112,7 @@ export class Methods {
     return true;
   }
 
-  // The name denotes a class expression, or another type, in its own file.
+  // The name denotes a class expression, a function, or another type, in its own file.
   private bound({ file, name }: ClassRef) {
     const aliases = (tag: ts.JSDocTag) => {
       if (!ts.isJSDocTypedefTag(tag) || tag.name?.getText() !== name) return false;
@@ -1097,6 +1129,7 @@ export class Methods {
     return [...file.statements, file.endOfFileToken].some(
       (node) =>
         (ts.isVariableStatement(node) && node.declarationList.declarations.some((d) => d.name.getText() === name)) ||
+        (ts.isFunctionDeclaration(node) && node.name?.text === name) ||
         node
           .getChildren(file)
           .filter(ts.isJSDoc)
@@ -1104,26 +1137,29 @@ export class Methods {
     );
   }
 
+  /** Whether the name is that of a class that the JavaScript form of a TypeScript file cannot show. */
+  hasNoForm({ file, name }: ClassRef) {
+    return file.statements.some(
+      (node) =>
+        ts.isImportDeclaration(node) &&
+        ts.isStringLiteral(node.moduleSpecifier) &&
+        node.moduleSpecifier.text === otherClass &&
+        importsName(node.importClause, name),
+    );
+  }
+
   // The name comes from another module, through an import or a JSDoc typedef.
   private imported({ file, name }: ClassRef) {
-    const binds = (clause: ts.ImportClause | undefined) => {
-      const bindings = clause?.namedBindings;
-      if (clause?.name?.text === name) return true;
-      if (!bindings) return false;
-      return ts.isNamespaceImport(bindings)
-        ? bindings.name.text === name
-        : bindings.elements.some((e) => e.name.text === name);
-    };
     return [...file.statements, file.endOfFileToken].some(
       (node) =>
-        (ts.isImportDeclaration(node) && binds(node.importClause)) ||
+        (ts.isImportDeclaration(node) && importsName(node.importClause, name)) ||
         node
           .getChildren(file)
           .filter(ts.isJSDoc)
           .flatMap((doc) => [...(doc.tags ?? [])])
           .some(
             (tag) =>
-              (ts.isJSDocImportTag(tag) && binds(tag.importClause)) ||
+              (ts.isJSDocImportTag(tag) && importsName(tag.importClause, name)) ||
               (ts.isJSDocTypedefTag(tag) && tag.name?.getText() === name && /\bimport\s*\(/.test(tag.getText())),
           ),
     );
@@ -1354,8 +1390,7 @@ export class Methods {
         // The solver knows the contract, as in `@requires value !== null`.
         const [first] = hasContract(node) ? wrong.filter(({ provable }) => !provable) : wrong;
         if (!first || this.mayHold(object, cls) !== true) continue;
-        const line = file.getLineAndCharacterOfPosition(node.getStart()).line + 1;
-        return `Field ${key} is given a value of another type in line ${line}: ${first.message}`;
+        return `Field ${key} is given a value of another type in ${this.place(node)}: ${first.message}`;
       }
     }
   }
@@ -1368,13 +1403,19 @@ export class Methods {
     return [...this.filesOf(cls)].flatMap((file) => placesOf(file).get(key) ?? []);
   }
 
+  // The line of a node, for a message about the checked file.
+  private place(node: ts.Node) {
+    const file = node.getSourceFile();
+    const line =
+      this.checked?.line(file, node.getStart()) ?? file.getLineAndCharacterOfPosition(node.getStart()).line + 1;
+    return `line ${line}` + (this.roots.includes(file) ? '' : ` of ${shortName(file)}`);
+  }
+
   // How to settle that the class of a receiver is unknown.
   private resolveReceiver(node: ts.Node, object: ts.Expression) {
-    const file = node.getSourceFile();
-    const { line } = file.getLineAndCharacterOfPosition(node.getStart());
     const name = object.getText();
     return (
-      `The assignment to ${node.getText()} in line ${line + 1} may reach this field, because the class of ${name} is unknown. ` +
+      `The assignment to ${node.getText()} in ${this.place(node)} may reach this field, because the class of ${name} is unknown. ` +
       (name === 'this' ? 'Use an arrow function here' : `Declare the type of ${name} with a class that can be found`)
     );
   }

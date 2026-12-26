@@ -149,7 +149,7 @@ export function negativeOrZero(xs: readonly int[]): int {
 - `xs.includes(null)` and `xs.indexOf(undefined)` tell the two missing values apart.
 - `x!` is an obligation. If `x` can be missing, the check reports `x can be null` or `x can be undefined`. JavaScript code has no `!`, but a contract in a comment of a `.js` file can use it. What a type predicate such as `x is number` claims is checked in the same way. One that claims more, such as `x is 0 | 1`, is an error, and so is a cast such as `/** @type {0 | 1} */ (x)`. Test the value with `x === 0 || x === 1` instead.
 - A contract is about the value that is really there, also where TypeScript has narrowed the type. A comparison with `===` or `!==`, `??` or a condition takes a missing value as JavaScript does. Any other use, such as `x >= 1`, also claims that `x` is there. If a loop assigns `let x: int | undefined = 1`, write `@invariant x >= 1` or `@invariant x !== undefined` to use `x` in the loop and after it. If `x` can be missing before the loop or after an iteration, the check fails.
-- A caller can omit an argument for an optional parameter. For a function of a package, pass a value that is not `undefined`, because its declaration does not show whether the parameter has a default. A function whose result type includes `undefined` can end without a `return`.
+- A caller can omit an argument for an optional parameter. A default also replaces the argument `undefined`. For a function of a package, pass a value that is not `undefined`, because its declaration does not show whether the parameter has a default. A function whose result type includes `undefined` can end without a `return`.
 - Give a local that starts without a value a type, as in `let best: int | null = null`.
 - Arithmetic and templates need a value: `x + 1` with `x: number | null` reports `Compare it with null or undefined first`. A [condition](#values-as-conditions) takes a missing value as false.
 - `?.` is unsupported, and so is `as` for these values.
@@ -271,14 +271,33 @@ export function timeOf(date: Date | null): number {
 ```
 
 - **Time value.** `date.getTime()`, `date.valueOf()`, `+date` and `<`, `<=`, `>`, `>=` between two dates read it, in code and in contracts. It is `NaN` or a whole number of at most 8.64e15 in size, and two reads of one `Date` agree. `===` compares the objects, as in JavaScript.
-- **`new Date(x)`** takes one number, string or `Date`. A number is cut to a whole number, and one that is out of range gives `NaN`. Use the time value at once, as in `+new Date(x)` or `new Date(x).getTime()`. A `new Date(x)` in a local, as an argument or as a result is unsupported.
+- **`new Date(x)`** takes one number, string or `Date`. A number is cut to a whole number, and one that is out of range gives `NaN`. Use the time value at once, as in `+new Date(x)` or `new Date(x).getTime()`, or keep the `Date` in a [`const`](#change-a-date). A `new Date(x)` as an argument or as a result is unsupported.
 - **Strings.** The result of parsing a string is `NaN` or any time value. Two parses of the same string are unrelated, so no proof can use that they agree. Parse the string once and keep the number, or take a number or a `Date` as the parameter. `new Date(x)` for a string is unsupported in an array callback and in a `spec` function.
 - **Getters** such as `getMonth()`, `getUTCDay()` and `getTimezoneOffset()` are supported in executable code. Each result is in [its range](https://github.com/bhouston/rattlescript/blob/main/packages/core/contracts/es/README.md#dates), and is `NaN` exactly if the time value is. Two calls are unrelated, so keep the result in a local. The local getters do not follow from the time value: a subclass such as `TZDate` of date-fns uses a time zone of its own, so it can give another day than a `Date` with the same time.
 - **Tests.** `date instanceof Date`, `typeof date === 'number'` and `date === null` tell the types apart.
-- **Unsupported.** Setters are rejected, because a checked function cannot change a `Date`. So are `new Date()`, `Date.now()`, `Date.parse`, `Date.UTC`, `new Date(year, month)`, methods that give text, and a `Date` as a result, in a record or an array, in a class method, for a type parameter or for a function of a package. Pass the time as a number there.
+- **Unsupported.** A checked function can change only a `Date` that it [makes itself](#change-a-date). Also unsupported are `new Date()`, `Date.now()`, `Date.parse`, `Date.UTC`, `new Date(year, month)`, methods that give text, and a `Date` as a result, in a record or an array, in a class method, for a type parameter or for a function of a package. Pass the time as a number there.
 - With [`--checked-exports`](jsdoc.md#check-calls-at-run-time), an exported function tests that the value is a `Date`.
 
 A proof [assumes](verification.md#what-you-still-have-to-trust) that a subclass does not override `getTime` or `valueOf`.
+
+#### Change a Date
+
+A function can make a `Date` in a `const`, and call setters on it as statements:
+
+```ts
+/** @ensures Number.isNaN(result) || (result <= +date && +date - result < 86400000) */
+export function startOfUTCDay(date: Date): number {
+  const day = new Date(date);
+  day.setUTCHours(0, 0, 0, 0);
+  return day.getTime();
+}
+```
+
+- **Uses.** The `Date` must stay in the function. Call its methods, write `+d` or `new Date(d)`, and compare it with `<`, `<=`, `>` and `>=`. A second name for it, a use in a nested function, and the `Date` as a result, as an argument or in another value are rejected. Return `d.getTime()` instead. The result of a setter is unsupported.
+- **UTC setters** and `setTime` are exact, and so are the UTC getters of such a `Date`, which contracts of loops and assertions can use too. An hour, a day or a month that is out of range moves the date, as in `setUTCMonth(12)` or `setUTCDate(0)`. An argument that is `NaN` or infinite, and a time beyond 8.64e15, give an invalid date. Only `setUTCFullYear` and `setTime` make an invalid date valid.
+- **Local setters** depend on the time zone, and a proof covers every one. A change of the clock can skip or repeat an hour, and Samoa skipped the whole of 30 December 2011. So after `setHours(0, 0, 0, 0)`, `getHours()` can be 1, and the time can be later than before. A proof knows that the local time follows the setter, but not the offset from UTC before and after it, only that each is at most 26 hours and a whole number of seconds. That is enough to prove that a date stays valid, or to limit how far it moves. Use the UTC setters where an exact time matters.
+- **Large arguments.** Only the range of the new time is known for a year or a month above one million in size, and for another argument above one billion.
+- Proofs are fastest where the time comes from a `Date` or an `int`. A fractional `number` can reach the solver limit.
 
 ### Type parameters
 

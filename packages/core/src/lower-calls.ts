@@ -21,7 +21,18 @@ import { aliasCall } from './lower-math.js';
 import { checkFields, elementsArgument, nullableArgument, recordArgument, unbound } from './lower-records.js';
 import { overloadResult } from './overloads.js';
 import type { CheckedFunction } from './module-scope.js';
-import { convert, marker, parameterName, type Lowering, type Mode, type Signature, type Use } from './lowering.js';
+import {
+  convert,
+  hasCall,
+  isUndefined,
+  marker,
+  once,
+  parameterName,
+  type Lowering,
+  type Mode,
+  type Signature,
+  type Use,
+} from './lowering.js';
 import { common, numeric, parameterName as typeParameterName, type Typed } from './scalar.js';
 import { fail, location } from './unsupported.js';
 
@@ -333,6 +344,15 @@ function instantiation(
   return { types: Object.keys(types).length ? types : undefined, lowered, sortOf };
 }
 
+/** The index with a call, if any, in the path to an object. */
+function indexCall(lowering: Lowering, node: ts.Expression | undefined): ts.Expression | undefined {
+  if (!node) return;
+  if (ts.isParenthesizedExpression(node) || ts.isNonNullExpression(node) || ts.isPropertyAccessExpression(node))
+    return indexCall(lowering, node.expression);
+  if (!ts.isElementAccessExpression(node) || lowering.updates.has(node.argumentExpression)) return;
+  return hasCall(node.argumentExpression, lowering.checker) ? node.argumentExpression : undefined;
+}
+
 // A call by name: a proof operation, the callback parameter or a verified function.
 export function functionCall(lowering: Lowering, node: ts.CallExpression, scope: Scope, mode: Mode, use: Use): Typed {
   const { checker, declaration, fn, mutable } = lowering;
@@ -395,6 +415,29 @@ export function functionCall(lowering: Lowering, node: ts.CallExpression, scope:
           ? `The implementation of ${target.fn.name} takes fewer arguments, although an overload takes more`
           : 'Wrong argument count',
     );
+  // Each field of an object is an input, and all of them read the same element. A method could change what is read
+  // before the index, and the call has to stay the outer expression for a result that is an object or an array.
+  const index =
+    lowering.nullable &&
+    !target.fn.fields &&
+    !target.fn.recordResult &&
+    !target.fn.arrayResult &&
+    inputs
+      .map((input, i) =>
+        target.fn.records?.some((r) => r.name === input && !r.array)
+          ? indexCall(lowering, node.arguments[offset + i])
+          : undefined,
+      )
+      .find(Boolean);
+  if (index) {
+    const value: Typed = { sort: 'number', expr: lowering.expected(index, scope, mode, 'number') };
+    return once(lowering, value, (at) => {
+      lowering.updates.set(index, at);
+      const result = functionCall(lowering, node, scope, mode, use);
+      lowering.updates.delete(index);
+      return result;
+    });
+  }
   const callback = target.fn.callback
     ? checkCallback(node.arguments[0], lowering.signatureOf(node.arguments[0]), checker, generic)
     : undefined;
@@ -411,7 +454,9 @@ export function functionCall(lowering: Lowering, node: ts.CallExpression, scope:
   const { types, lowered, sortOf } = instantiation(lowering, node, target.fn, inputs, offset, scope, mode);
   const unread: Expr[] = [];
   const args = inputs.flatMap((input, i): Expr[] => {
-    const arg = node.arguments[offset + i];
+    const passed = node.arguments[offset + i];
+    // A default also replaces undefined.
+    const arg = passed && defaults[i] && isUndefined(lowering, passed, scope) ? undefined : passed;
     const shape = target.fn.records?.find((r) => r.name === input);
     if (shape?.array) {
       const values = elementsArgument(lowering, arg!, shape.sort as Shape, scope, mode);

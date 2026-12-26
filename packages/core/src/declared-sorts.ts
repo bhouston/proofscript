@@ -163,6 +163,8 @@ export function isDate(type: ts.Type) {
 /** Whether a type is a Date or a union with one. */
 export const hasDate = (type: ts.Type) => (type.isUnion() ? type.types : [type]).some(isDate);
 
+const arrayNames = new Set(['Array', 'ReadonlyArray', 'Readonly']);
+
 const scalarKinds = ['number', 'string', 'bigint', 'boolean'];
 /**
  * The kinds and values of a union of different scalar types as a refinement, as in `number|"auto"|null`. A value of it
@@ -196,6 +198,15 @@ export function scalarUnion(type: ts.Type, nil = nilOf(type), dates = false): st
     ...(nil.null ? ['null'] : []),
     ...(nil.undefined ? ['undefined'] : []),
   ].join('|');
+}
+
+/** Whether an alias stands for a type of the project with type arguments, such as `List<number>`. */
+function namesGeneric(alias: ts.Declaration): boolean {
+  let type = ts.isTypeAliasDeclaration(alias) ? alias.type : undefined;
+  if (ts.isJSDocTypedefTag(alias) && alias.typeExpression && ts.isJSDocTypeExpression(alias.typeExpression))
+    type = alias.typeExpression.type;
+  while (type && ts.isParenthesizedTypeNode(type)) type = type.type;
+  return !!type && ts.isTypeReferenceNode(type) && !!type.typeArguments && !arrayNames.has(type.typeName.getText());
 }
 
 /** The sort of a scalar type. `nil` names the null or undefined beside it, which the caller has removed. */
@@ -234,8 +245,9 @@ export function primitive(type: ts.Type, node: ts.Node, nil?: string): Sort {
       : ', found ' + name + '. Map and Set results are unsupported';
   const elements = /\b(?:unknown|any)\b/.exec(written(node).getText());
   if (/^(?:Readonly)?Array$/.test(type.getSymbol()?.name ?? '')) {
-    const { aliasSymbol: alias, aliasTypeArguments: given } = type;
+    const { aliasSymbol: alias, aliasTypeArguments } = type;
     const own = alias && !builtIn(alias.declarations?.[0]);
+    const given = aliasTypeArguments ?? (own && namesGeneric(alias.declarations![0]!));
     const array = own ? `${alias.name}, which is an array` : 'an array';
     found =
       own && given
@@ -319,8 +331,14 @@ export function reliedOn(node: ts.Expression, checker: ts.TypeChecker, proved: (
     const operator = parent.operatorToken.getText();
     if (calculation.test(operator)) return false;
     // A comparison with another variable can narrow the type of that one.
-    if (/^[!=]==?$/.test(operator)) return ![parent.left, parent.right].some((side) => ts.isLiteralExpression(side));
+    const literal = (side: ts.Expression) =>
+      ts.isLiteralExpression(side) ||
+      side.kind === ts.SyntaxKind.NullKeyword ||
+      (ts.isIdentifier(side) && checker.isUndefinedSymbol(checker.getSymbolAtLocation(side)!));
+    if (/^[!=]==?$/.test(operator)) return !(literal(parent.left) || literal(parent.right));
   }
+  // `typeof x` has an answer for every value.
+  if (ts.isTypeOfExpression(parent)) return false;
   if (ts.isPrefixUnaryExpression(parent) || ts.isIfStatement(parent) || ts.isWhileStatement(parent)) return false;
   const stored = ts.isVariableDeclaration(parent) || ts.isBinaryExpression(parent);
   const context = checker.getContextualType(at as ts.Expression);
@@ -586,8 +604,13 @@ export function numericDefaults(
   const mode = tags[0]?.comment;
   if (tags.length && (tags.length !== 1 || (mode !== 'int' && mode !== 'float64')))
     fail(tags[0], 'Expected @numeric int or @numeric float64');
+  const seen = new Set<ts.Node>();
   function annotated(n: ts.Node): boolean {
+    // An alias of an array is the same as the array type that it names.
+    const element = ts.isTypeReferenceNode(n) || ts.isImportTypeNode(n) ? arrayType(n, checker)?.element : undefined;
+    const inner = element && !seen.has(element) && !!seen.add(element) && annotated(element);
     return (
+      inner ||
       ((ts.isTypeReferenceNode(n) || ts.isImportTypeNode(n)) && !!annotationSort(n, checker)) ||
       (ts.isVariableDeclaration(n) && !!annotationSort(scalarAnnotation(ts.getJSDocType(n)), checker)) ||
       !!ts.forEachChild(n, annotated)
@@ -686,29 +709,33 @@ export function aliased(type: ts.TypeNode, checker: ts.TypeChecker): ts.TypeNode
 
 /**
  * The type of the elements that an array type names, and whether the array is readonly. The TypeScript type does not say
- * that an element is a `uint8`, so this follows parentheses, `Readonly` and aliases to the place that names it.
+ * that an element is a `uint8`, so this follows parentheses, `Readonly` and aliases to the place that names it. `type`
+ * is what is written there, such as `uint8[]` or `Array<uint8>`.
  */
 export function arrayType(
   type: ts.TypeNode | undefined,
   checker: ts.TypeChecker,
-): { element: ts.TypeNode; readonly: boolean } | undefined {
+): { type: ts.TypeNode; element: ts.TypeNode; readonly: boolean } | undefined {
   if (!type) return;
+  const plain = (node: ts.TypeNode): ts.TypeNode => (ts.isParenthesizedTypeNode(node) ? plain(node.type) : node);
   if (ts.isParenthesizedTypeNode(type)) return arrayType(type.type, checker);
   const frozen = (inner: ts.TypeNode) => {
     const array = arrayType(inner, checker);
     return array && { ...array, readonly: true };
   };
   if (ts.isTypeOperatorNode(type) && type.operator === ts.SyntaxKind.ReadonlyKeyword) return frozen(type.type);
-  if (ts.isArrayTypeNode(type)) return { element: type.elementType, readonly: false };
+  if (ts.isArrayTypeNode(type)) return { type, element: plain(type.elementType), readonly: false };
   const name = ts.isTypeReferenceNode(type) ? type.typeName.getText() : '';
   const argument = ts.isTypeReferenceNode(type) && type.typeArguments?.[0];
   // The project can declare a type of the same name.
   if (
     argument &&
-    ['Array', 'ReadonlyArray', 'Readonly'].includes(name) &&
+    arrayNames.has(name) &&
     builtIn(checker.getSymbolAtLocation((type as ts.TypeReferenceNode).typeName)?.declarations?.[0])
   )
-    return name === 'Readonly' ? frozen(argument) : { element: argument, readonly: name === 'ReadonlyArray' };
+    return name === 'Readonly'
+      ? frozen(argument)
+      : { type, element: plain(argument), readonly: name === 'ReadonlyArray' };
   return arrayType(aliased(type, checker), checker);
 }
 

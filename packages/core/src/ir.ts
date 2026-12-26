@@ -191,7 +191,10 @@ export type Expr = { loc: Location } & (
   // asks whether that global exists, and has no operand.
   | { kind: 'test'; test: 'typeof' | 'instanceof' | 'isArray' | 'defined'; of: string; operand?: Expr }
   // The time value of a Date, or of `new Date(x)` for a number, a string or a Date. Oblige the operand to be one.
-  | { kind: 'date'; of: 'time' | 'new'; operand: Expr }
+  // The operand can also be the time value of a Date that the function makes itself. `own` is that value, `get` the value
+  // of a getter in UTC, and `set` the time value after a setter. Their names have no `set` or `get`, as in `UTCHours`.
+  | { kind: 'date'; of: 'time' | 'new' | 'own'; operand: Expr }
+  | { kind: 'date'; of: 'get' | 'set'; name: string; operand: Expr; args: Expr[] }
   | { kind: 'var'; name: string; guard?: Guard }
   // `==`, `!=` and `??` have an operand that can be null or undefined. Other operands compare with `===` and `!==`.
   | { kind: 'binary'; op: string; left: Expr; right: Expr }
@@ -324,8 +327,9 @@ export function mapChildren(e: Expr, f: (child: Expr) => Expr): Expr {
       return { ...e, array: f(e.array) };
     case 'slice':
       return { ...e, ...(e.from && { from: f(e.from) }), ...(e.to && { to: f(e.to) }) };
-    case 'convert':
     case 'date':
+      return { ...e, operand: f(e.operand), ...('args' in e && { args: e.args.map((x) => f(x)) }) };
+    case 'convert':
     case 'unary':
     case 'increase':
     case 'parts':

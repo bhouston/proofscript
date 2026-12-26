@@ -34,6 +34,7 @@ function render(expr: Expr, bindings: Map<string, string>): string | undefined {
       return expr.test === 'isArray' ? `Array.isArray(${operand})` : `(${operand} instanceof ${expr.of})`;
     }
     case 'date': {
+      if (expr.of !== 'time' && expr.of !== 'new') return;
       const operand = print(expr.operand);
       return operand && `new Date(${operand}).getTime()`;
     }

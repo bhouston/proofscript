@@ -104,6 +104,7 @@ function predicate(e: Expr): string | undefined {
       return e.test === 'isArray' ? `globalThis.Array.isArray(${value})` : `(${value} instanceof globalThis.${e.of})`;
     }
     case 'date': {
+      if (e.of !== 'time' && e.of !== 'new') return;
       const value = predicate(e.operand);
       return (
         value && `globalThis.Date.prototype.getTime.call(${e.of === 'new' ? `new globalThis.Date(${value})` : value})`

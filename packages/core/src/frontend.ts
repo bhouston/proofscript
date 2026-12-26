@@ -93,7 +93,7 @@ import { functionCall, rangedParameters } from './lower-calls.js';
 import { tableRead, wholeTable } from './lower-tables.js';
 import { conversion, mathCall, numberConstant } from './lower-math.js';
 import { switchStatement } from './lower-switch.js';
-import { dateValue } from './lower-dates.js';
+import { dateUse, dateUpdate, dateValue } from './lower-dates.js';
 import { known, typeTest } from './lower-unknown.js';
 import { refuseFeatures } from './refused-features.js';
 import { claimsNever, nullableShape, recordDeclaration, taggedShape, takesNever } from './tagged-unions.js';
@@ -249,10 +249,10 @@ function narrowed(lowering: Lowering, node: ts.Expression, value: Typed, mode: M
   const { base, ...nil } = sortParts(value.sort);
   const { checker } = lowering;
   const symbol = nil.undefined && ts.isIdentifier(node) && checker.getSymbolAtLocation(node);
-  if (symbol && !nilOf(checker.getTypeOfSymbol(symbol)).undefined && takesUndefined(lowering, node)) return value;
+  const hidden = !!symbol && hidesUndefined(symbol, checker) && takesUndefined(lowering, node);
   const found = checker.getTypeAtLocation(node);
   // Only null or undefined is left, which has to be proved like any other claim.
-  if (base && !isGeneric(base) && !sortParts(knownSort(found) ?? base).base)
+  if (!hidden && base && !isGeneric(base) && !sortParts(knownSort(found) ?? base).base)
     return {
       sort: value.sort,
       expr: convert(
@@ -262,12 +262,20 @@ function narrowed(lowering: Lowering, node: ts.Expression, value: Typed, mode: M
       ),
     };
   const type = nilOf(found);
-  const admits = { null: nil.null && type.null, undefined: nil.undefined && type.undefined };
+  const admits = { null: nil.null && type.null, undefined: nil.undefined && (type.undefined || hidden) };
   return base ? narrowTo(value, nullable(base, admits), message) : value;
 }
 
 /** A read that gives undefined if there is nothing to read, although its type may not say so. */
 const maybeMissing = (...read: Parameters<typeof tableRead>) => tableRead(...read) ?? optionalRead(...read);
+
+/** Whether a name can be undefined where TypeScript says it is not, because of its type or its first value. */
+function hidesUndefined(symbol: ts.Symbol, checker: ts.TypeChecker): boolean {
+  const d = symbol.valueDeclaration;
+  const types = [checker.getTypeOfSymbol(symbol)];
+  if (d && ts.isVariableDeclaration(d) && d.initializer) types.push(checker.getTypeAtLocation(d.initializer));
+  return types.some((type) => !nilOf(type).undefined);
+}
 
 /**
  * Whether the code around an expression has a meaning for undefined. TypeScript leaves it out of the type of `T[key]`,
@@ -278,25 +286,45 @@ function takesUndefined(lowering: Lowering, node: ts.Expression): boolean {
   if (ts.isParenthesizedExpression(parent)) return takesUndefined(lowering, parent);
   if (ts.isBinaryExpression(parent)) {
     const op = parent.operatorToken.getText();
+    if (op === '=') return nilOf(lowering.checker.getTypeAtLocation(parent.left)).undefined;
     if (!/^([!=]==?|\?\?|&&|\|\|)$/.test(op)) return false;
-    return parent.left === node || /^[!=]/.test(op) || takesUndefined(lowering, parent);
+    // The left operand of && can be the result.
+    return (parent.left === node && op !== '&&') || /^[!=]/.test(op) || takesUndefined(lowering, parent);
   }
+  if (ts.isConditionalExpression(parent)) return parent.condition === node || takesUndefined(lowering, parent);
   if (ts.isReturnStatement(parent) || parent === lowering.declaration) return sortParts(lowering.fn.sort).undefined;
+  if (ts.isCallExpression(parent)) return takesMissing(lowering, parent, parent.arguments.indexOf(node));
   if (ts.isVariableDeclaration(parent)) {
-    if (parent.type || ts.getJSDocType(parent) || !ts.isIdentifier(parent.name)) return false;
+    const type = parent.type ?? ts.getJSDocType(parent);
+    if (type) return nilOf(lowering.checker.getTypeFromTypeNode(type)).undefined;
+    if (!ts.isIdentifier(parent.name)) return false;
     // Without a test, the place to report is the one that reads the value.
     const symbol = lowering.checker.getSymbolAtLocation(parent.name);
-    const uses = namesOf(node.getSourceFile()).get(parent.name.text) ?? [];
-    return uses.some(
-      (use) =>
-        use.pos > parent.end && lowering.checker.getSymbolAtLocation(use) === symbol && takesUndefined(lowering, use),
+    const uses = (namesOf(node.getSourceFile()).get(parent.name.text) ?? []).filter(
+      (use) => use.pos > parent.end && lowering.checker.getSymbolAtLocation(use) === symbol,
     );
+    return !uses.length || uses.some((use) => takesUndefined(lowering, use));
   }
   return (
+    ts.isTypeOfExpression(parent) ||
     (ts.isPrefixUnaryExpression(parent) && parent.operator === ts.SyntaxKind.ExclamationToken) ||
-    (ts.isConditionalExpression(parent) && parent.condition === node) ||
     ((ts.isIfStatement(parent) || ts.isWhileStatement(parent)) && parent.expression === node)
   );
+}
+
+/** Whether a call has a meaning for undefined as its argument at a position: `Boolean(x)` or a checked function. */
+function takesMissing(lowering: Lowering, { expression: callee }: ts.CallExpression, at: number) {
+  const target = lowering.signatureOf(callee);
+  // The declaration of a package does not show whether the parameter has a default.
+  if (!target || target.trusted)
+    return (
+      ts.isIdentifier(callee) &&
+      callee.text === 'Boolean' &&
+      builtIn(lowering.checker.getSymbolAtLocation(callee)?.valueDeclaration)
+    );
+  const name = target.declaration.parameters[at]?.name.getText();
+  const sort = target.fn.params.find((p) => p.name === name)?.sort;
+  return sort === 'unknown' || (isNullable(sort) && sortParts(sort).undefined);
 }
 
 /** Whether the code around an expression in a clause tests for a missing value, so that the result has a value. */
@@ -511,6 +539,7 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
     if (!sort) missingBinding(lowering, node);
     if (!sort) return fail(node, `Unknown or unsupported variable '${node.text}'`);
     if (isArray(sort)) fail(node, 'Arrays support only .length and indexed reads');
+    if (lowering.dates.has(name)) fail(node, dateUse(node.text));
     if (isCollection(sort))
       fail(node, 'Use a Map or Set only through size, has, get and its update methods. It cannot be aliased');
     return narrowed(lowering, node, { sort, expr: { loc, kind: 'var', name }, object: methods?.known.get(name) }, mode);
@@ -808,6 +837,8 @@ function statement(lowering: Lowering, node: ts.Statement, scope: Scope): Stmt[]
     }
     const updated = collectionUpdate(lowering, call, scope);
     if (updated) return updated;
+    const dated = dateUpdate(lowering, call, scope);
+    if (dated) return dated;
     const pushed = push(lowering, call, scope);
     if (pushed) return pushed;
     const method = external(lowering, call, scope, executable);
@@ -1506,6 +1537,8 @@ export function lower(
             (nil.null || nil.undefined) && !library && !dated && !external
               ? nullableShape(type, checker, numericPolicy, reading(keys))
               : undefined;
+          if (omitted && external && shape)
+            fail(param, 'it takes an object that can be undefined, which only a checked function can take');
           if (omitted && !maybe && (shape || elements || library)) fail(param, onlyScalars);
           if (maybe) {
             firstOrder(param, 'Objects that can be null or undefined');

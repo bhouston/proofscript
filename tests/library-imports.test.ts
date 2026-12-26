@@ -454,6 +454,11 @@ describe('unsupported declarations', () => {
       'parameter can be optional',
     ],
     [
+      'an optional object',
+      '/** @ensures true */ export declare function half(x?: { readonly y: bigint }): bigint;',
+      'it takes an object that can be undefined, which only a checked function can take',
+    ],
+    [
       'a mutable array',
       '/** @ensures true */ export declare function half(x: bigint[]): bigint;',
       'can change the array x',
