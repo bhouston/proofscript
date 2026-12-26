@@ -119,6 +119,23 @@ import {
 import { parseRegex, regexTerm } from './regex.js';
 import { casedTest, literalPattern, type Cased } from './string-functions.js';
 import { exactReplacement, splitParts, stringOperation, type StringTerm } from './strings.js';
+import {
+  dayOf,
+  madeFrom,
+  sameDay,
+  setCalendar,
+  setClock,
+  field,
+  inRange,
+  isCivil,
+  maxArgument,
+  maxField,
+  maxOffset,
+  maxTime,
+  setters,
+  values,
+  type Civil,
+} from './dates.js';
 import { Heap, type FieldMap } from './heap.js';
 import { numericRefinement } from './numeric-refinement.js';
 import { admitted, instantiate, isValue, NullableElements, special, strictlyEqual } from './generics.js';
@@ -466,7 +483,13 @@ function select(
     for (const [tag, view] of Object.entries(a.views))
       if (b.views[tag]) views[tag] = select<Term>(ctx, test, view, b.views[tag], loc);
     const identity = a.identity && b.identity ? ctx.If(test, a.identity, b.identity) : (a.identity ?? b.identity);
-    return { sort: 'unknown', tag: ctx.If(test, a.tag, b.tag), views, ...(identity && { identity }) };
+    return {
+      sort: 'unknown',
+      tag: ctx.If(test, a.tag, b.tag),
+      views,
+      ...(identity && { identity }),
+      wholeTimes: a.wholeTimes ?? b.wholeTimes,
+    };
   }
   if (a.sort === 'object' && b.sort === 'object')
     return a.z.eqIdentity(b.z) ? a : { sort: 'object', z: ctx.If(test, a.z, b.z) };
@@ -494,8 +517,13 @@ function select(
       nils: nils(a.nils, b.nils),
     };
   if (a.sort === 'generic' && b.sort === 'generic' && a.type === b.type) return { ...a, z: ctx.If(test, a.z, b.z) };
-  if (a.sort === 'float64' && b.sort === 'float64')
+  if (a.sort === 'float64' && b.sort === 'float64') {
+    const [x, y] = a.whole || b.whole ? [fp.wholeOf(a), fp.wholeOf(b)] : [];
+    const limit = x && y && Math.max(x.limit, y.limit);
+    if (limit && limit <= Number.MAX_SAFE_INTEGER && !a.integer?.negativeZero && !b.integer?.negativeZero)
+      return fp.fromWhole({ valid: ctx.If(test, x!.valid, y!.valid), z: ctx.If(test, x!.z, y!.z), limit });
     return { ...fp.floating(ctx.If(test, a.z, b.z)), ...fp.unitBounds(ctx, 'select', [a, b]) };
+  }
   if ((a.sort === 'number' || a.sort === 'bigint') && a.sort === b.sort) {
     return {
       sort: a.sort,
@@ -751,7 +779,13 @@ class Execution {
         bigint: this.symbol('bigint', name + 'bigint'),
         string,
       };
-      const term: UnknownTerm = { sort: type, tag, views, identity: this.ctx.Int.const(name + 'identity') };
+      const term: UnknownTerm = {
+        sort: type,
+        tag,
+        views,
+        identity: this.ctx.Int.const(name + 'identity'),
+        wholeTimes: this.wholeTimes,
+      };
       // Nothing reads the string of another type, so its length can have the limit too, which the solver finds simpler.
       const domain = this.ctx.And(tag.ge(0), tag.lt(tags.length), lengthBound(string));
       return { term, domain };
@@ -909,8 +943,198 @@ class Execution {
     return classTest(value, e.test, e.of);
   }
 
+  /** Whether the function makes a Date and changes it, so that time values are integers for the solver. */
+  private wholeTimes = false;
+  /** An integer that the assumption determines for the value of a term. */
+  private readonly defined = {
+    time: new Map<number, Arith>(),
+    cut: new Map<number, Arith>(),
+    civil: new Map<number, Civil & { day: Arith }>(),
+  };
+  private define<T>(known: Map<number, T>, { z }: { z: FP | Arith }, make: () => [T, Bool]): T {
+    const previous = known.get(z.id());
+    if (previous) return previous;
+    const [value, assume] = make();
+    known.set(z.id(), value);
+    this.queries.push({ assume });
+    return value;
+  }
+
+  /** The integer of a value, if it is a time value, is calculated from one or is a safe integer. */
+  private whole(x: fp.FloatTerm): fp.Whole | undefined {
+    const known = fp.wholeOf(x);
+    // An assumption in a quantifier could depend on its variable.
+    if (known || !x.time || this.quantifierDepth) return known;
+    const valid = fp.classify('isNaN', x).not();
+    const z = this.define(this.defined.time, x, () => {
+      const n = this.ctx.Int.const('#time' + this.fresh++);
+      return [n, valid.implies(x.z.eq(fp.promote(n)).and(inRange(n)))];
+    });
+    return { valid, z, limit: maxTime };
+  }
+
+  /** The date of a time in UTC. */
+  private civil(time: Arith): Civil {
+    const day = dayOf(time);
+    const { civil: dates } = this.defined;
+    return this.define(dates, { z: time }, () => {
+      const id = this.fresh++;
+      const { Int } = this.ctx;
+      const date = {
+        year: Int.const('#year' + id),
+        month: Int.const('#month' + id),
+        date: Int.const('#date' + id),
+        day,
+      };
+      const others = [...dates.values()].map((other) => sameDay(day, date, other.day, other));
+      const made = this.made.get(time.id());
+      return [
+        date,
+        this.ctx.And(isCivil(day, date), ...others, ...(made ? [made.when.implies(madeFrom(date, made.from))] : [])),
+      ];
+    });
+  }
+  /** The date that a setter asked for, by the time that it made. */
+  private readonly made = new Map<number, { when: Bool; from: Civil }>();
+
+  /** Compare or calculate with a time value in integer arithmetic. The other side can be a safe integer. */
+  private wholes(op: string, a: fp.FloatTerm, b: fp.FloatTerm): Bool | fp.Whole | undefined {
+    if (!a.whole && !b.whole) return;
+    const [x, y] = [this.whole(a), this.whole(b)];
+    if (!x || !y) return;
+    const valid = x.valid.and(y.valid);
+    const zero = (t: fp.FloatTerm) => (t.integer ? minusZero(t.integer) : this.ctx.Bool.val(false));
+    const rounded = (t: fp.Whole) => t.limit > Number.MAX_SAFE_INTEGER;
+    if (op === '+' || op === '-') {
+      // -0 - 0 is -0, and every other sum or difference of these is 0 or not zero.
+      if (rounded(x) || rounded(y) || (op === '-' && a.integer?.negativeZero)) return;
+      return { valid, z: op === '+' ? x.z.add(y.z) : x.z.sub(y.z), limit: x.limit + y.limit };
+    }
+    if (rounded(x) && rounded(y)) return;
+    if (op === 'is') {
+      const equal = valid.and(x.z.eq(y.z)).and(zero(a).or(zero(b)).not());
+      return equal.or(x.valid.or(y.valid).not());
+    }
+    if (op === '!==') return valid.and(x.z.eq(y.z)).not();
+    const comparison = compareIntegers(op, x.z, y.z);
+    return comparison && valid.and(comparison);
+  }
+
+  /** An argument of a setter as an integer, whether it is finite, and whether it is small enough to calculate with. */
+  private dateArgument(x: fp.FloatTerm, most: number): { finite: Bool; small?: Bool; z: Arith } {
+    const { ctx } = this;
+    const literal = fp.constant(x.z);
+    if (literal !== undefined) {
+      const small = Math.abs(literal) <= most;
+      return {
+        finite: ctx.Bool.val(Number.isFinite(literal)),
+        small: small ? undefined : ctx.Bool.val(false),
+        z: ctx.Int.val(small ? Math.trunc(literal) : 0),
+      };
+    }
+    const fits = (z: Arith) => z.ge(-most).and(z.le(most));
+    const whole = this.whole(x);
+    if (whole)
+      return {
+        finite: whole.valid,
+        small: whole.limit <= most ? undefined : fits(whole.z),
+        z: whole.z,
+      };
+    const small = x.z.abs().le(most);
+    const z = this.define(this.defined.cut, x, () => {
+      const n = ctx.Int.const('#cut' + this.fresh++);
+      const cut = fp.math(ctx, 'trunc', [x.z])!;
+      const largest = maxArgument.other;
+      const holds = fp.compare('===', cut, fp.promote(n))!.and(n.ge(-largest)).and(n.le(largest));
+      return [n, x.z.abs().le(largest).implies(holds)];
+    });
+    return { finite: fp.classify('isFinite', x), small, z };
+  }
+
+  /** The offset of some time zone at some time. Zones change, and a change can skip or repeat a time. */
+  private offset(): Arith {
+    const seconds = this.ctx.Int.const('#offset' + this.fresh++);
+    const most = maxOffset / 1000;
+    this.queries.push({ assume: seconds.ge(-most).and(seconds.le(most)) });
+    return seconds.mul(1000);
+  }
+
+  /** Any time value. */
+  private someTime(): fp.FloatTerm {
+    const id = this.fresh++;
+    if (!this.wholeTimes) return fp.dateTime(this.ctx.Float.const('parsed' + id, this.ctx.Float.sort64()));
+    const z = this.ctx.Int.const('#time' + id);
+    return fp.fromWhole({ valid: this.ctx.Bool.const('#valid' + id).and(inRange(z)), z, limit: maxTime });
+  }
+
+  /** The time value of a Date that the function makes, after a setter. */
+  private setDate(e: Extract<Expr, { of: 'get' | 'set' }>, date: fp.Whole, env: Env, path: Bool): fp.FloatTerm {
+    const { ctx } = this;
+    const utc = e.name.startsWith('UTC');
+    const name = utc ? e.name.slice(3) : e.name;
+    const args = e.args.map((arg, i) =>
+      this.dateArgument(this.expr(arg, env, path) as fp.FloatTerm, maxArgument[setters[name]![i]!]),
+    );
+    // The host uses the offset before a change for a local time that the change skips or repeats. So a local setter is
+    // one in UTC between two offsets, which can differ.
+    const local = utc ? date.z : date.z.add(this.offset());
+    // Only this setter gives a valid time to a Date that has none.
+    const revives = name === 'FullYear';
+    const from = revives ? ctx.If(date.valid, local, ctx.Int.val(0)) : local;
+    const integers = args.map(({ z }) => z);
+    const clock = setClock(name, from, integers);
+    const calendar = clock ? undefined : setCalendar(name, from, integers, this.civil(from));
+    const made = clock ?? calendar!.time;
+    const time = utc ? made : made.sub(this.offset());
+    const finite = ctx.And(...args.map((x) => x.finite), ...(revives ? [] : [date.valid]));
+    const limits = args.flatMap((x) => x.small ?? []);
+    const small = ctx.And(...limits);
+    let whole = { valid: inRange(time), z: time };
+    if (limits.length) {
+      // Nothing is known of the time for a larger argument, except that it is a time value.
+      const { valid, z } = this.whole(this.someTime())!;
+      whole = { valid: ctx.If(small, whole.valid, valid), z: ctx.If(small, time, z) };
+    }
+    if (utc && calendar) this.made.set(whole.z.id(), { when: small, from: calendar.from });
+    return fp.fromWhole({ valid: finite.and(whole.valid), z: whole.z, limit: maxTime });
+  }
+
+  /** The value of a getter. Calculating with each month, day or hour spares the solver the rounding. */
+  private dateField(name: string, known: { valid: Bool; z: Arith }): fp.FloatTerm {
+    const whole = { ...known, limit: maxField };
+    const { valid, z } = whole;
+    if (!Object.hasOwn(values, name)) return fp.fromWhole(whole);
+    const [from, to] = values[name]!;
+    const choices = Array.from({ length: to - from + 1 }, (_, i) => ({
+      test: valid.and(z.eq(from + i)),
+      value: from + i,
+    }));
+    return { ...fp.choose(this.ctx, choices), nanCondition: valid.not(), finiteCondition: valid, whole };
+  }
+
+  /** The time value of `new Date(x)` for a literal or an integer. */
+  private clipped({ z, integer }: fp.FloatTerm): fp.Whole | undefined {
+    const literal = fp.constant(z);
+    const { Int, Bool } = this.ctx;
+    if (literal === undefined) return integer && { valid: inRange(integer.z), z: integer.z, limit: maxTime };
+    const time = +new Date(literal);
+    return { valid: Bool.val(!Number.isNaN(time)), z: Int.val(time || 0), limit: maxTime };
+  }
+
   /** The time value of a Date, or of `new Date(x)`. */
   private dateValue(e: Extract<Expr, { kind: 'date' }>, env: Env, path: Bool): fp.FloatTerm {
+    if (e.of === 'own' || e.of === 'get' || e.of === 'set') {
+      const operand = this.expr(e.operand, env, path) as fp.FloatTerm;
+      // Nothing says that the value after a loop is a time value.
+      const date = operand.whole || operand.time ? operand : fp.dateTime(operand.z);
+      const whole = this.whole(date);
+      if (!whole) throw new Unsupported(e.loc, 'A Date that the function makes is unsupported in a quantifier');
+      if (e.of === 'set') return this.setDate(e, whole, env, path);
+      if (e.of !== 'get') return { ...date, whole };
+      const z = field(e.name, whole.z, () => this.civil(whole.z));
+      if (!z) throw new Unsupported(e.loc, 'Unknown getter ' + e.name);
+      return this.dateField(e.name, { valid: whole.valid, z });
+    }
     const value = this.untyped(this.anyExpr(e.operand, env, path), e.loc);
     const date = isDate(value);
     const kinds = e.of === 'new' ? ['number', 'string'] : [];
@@ -919,14 +1143,20 @@ class Execution {
       message: `${named(e.operand)} can be something other than ${kinds.length ? 'a number, a string or a Date' : 'a Date'}`,
       formula: path.and(date.or(hasTag(value, ...kinds)).not()),
     });
-    let { z } = fp.dateTime(timeOf(value));
-    if (e.of === 'time') return fp.floating(z);
+    let time = timeOf(value);
+    if (e.of === 'time') return time;
+    const choose = (kind: string, x: fp.FloatTerm) => ({
+      ...select<fp.FloatTerm>(this.ctx, hasTag(value, kind), x, time, e.loc),
+      time: true,
+    });
     // The parser is not modelled, and it uses the time zone of the host, which can change.
-    const parsed = value.views.string && this.symbol('float64', 'parsed' + this.fresh++);
-    if (parsed) z = this.ctx.If(hasTag(value, 'string'), fp.dateTime(parsed.z as FP).z, z);
-    const { number } = value.views;
-    if (number) z = this.ctx.If(hasTag(value, 'number'), fp.timeClip((number as fp.FloatTerm).z), z);
-    return fp.floating(z);
+    if (value.views.string) time = choose('string', this.someTime());
+    const number = value.views.number as fp.FloatTerm | undefined;
+    if (!number) return time;
+    const clipped = { ...fp.floating(fp.timeClip(number.z)), time: true };
+    const whole = this.wholeTimes ? (this.clipped(number) ?? this.whole(clipped)) : undefined;
+    const given = whole ? fp.fromWhole(whole) : clipped;
+    return this.ctx.isIntVal(value.tag) ? given : choose('number', given);
   }
 
   /**
@@ -1712,6 +1942,15 @@ class Execution {
               fp.promote(source.z, source.negativeZero));
         if (e.target === 'number') {
           if (source.sort === 'float64' && source.integer) return source.integer;
+          if (source.sort === 'float64' && source.whole) {
+            const { valid, z } = source.whole;
+            this.queries.push({
+              loc,
+              message: e.message ?? 'Conversion to int requires a safe integer',
+              formula: path.and(valid.and(safe(z)).not()),
+            });
+            return { sort: 'number', z, original: source.z };
+          }
           const product = source.sort === 'float64' && !this.quantifierDepth ? source.floorProduct : undefined;
           const guard =
             product &&
@@ -1943,6 +2182,8 @@ class Execution {
         }
         if (a.sort === 'float64' || b.sort === 'float64') {
           if (a.sort !== 'float64' || b.sort !== 'float64') throw new Unsupported(loc, 'Expected two floats');
+          const wholes = this.wholes(e.op, a, b);
+          if (wholes && !('limit' in wholes)) return bool(wholes);
           const integerPart = (t: fp.FloatTerm, x: Expr): fp.Sum | undefined => {
             const value = floatingLiteral(x);
             if (t.integer) return fp.part(t.integer.z);
@@ -2028,7 +2269,11 @@ class Execution {
             }
             return bool(test);
           }
+          const [m, n] = this.wholeTimes ? [fp.constant(a.z), fp.constant(b.z)] : [];
+          if (e.op === '*' && m !== undefined && n !== undefined)
+            return fp.floating(this.ctx.Float.val(m * n, this.ctx.Float.sort64()));
           const result = fp.arithmetic(this.ctx, e.op, a, b);
+          if (result && wholes) return { ...result, whole: wholes };
           const quotient = e.op === '/' &&
             a.integer &&
             b.integer && { quotient: { dividend: a.integer, divisor: b.integer } };
@@ -2258,7 +2503,9 @@ class Execution {
             return fp.trig(this.ctx, e.method, args);
           }
           if (e.method === 'fround' && terms[0].binary32) return terms[0];
-          const { choices } = terms[0] as fp.FloatTerm;
+          const { choices, whole } = terms[0] as fp.FloatTerm;
+          if (whole && ['floor', 'ceil', 'trunc', 'round'].includes(e.method)) return terms[0];
+          const size = whole && e.method === 'abs' ? this.ctx.If(whole.z.lt(0), whole.z.neg(), whole.z) : undefined;
           if (choices && ['floor', 'ceil', 'trunc', 'round', 'sign', 'abs'].includes(e.method))
             return fp.choose(this.ctx, choices, Math[e.method as 'floor']);
           const value = e.method === 'fround' ? fp.fround(args[0]) : fp.math(this.ctx, e.method, args);
@@ -2280,6 +2527,7 @@ class Execution {
               atLeastMinusOneOrNaN: true,
               atMostOneOrNaN: terms[0].atLeastMinusOneOrNaN && terms[0].atMostOneOrNaN,
               nanCondition: fp.classify('isNaN', terms[0]),
+              whole: size && { ...whole!, z: size },
             };
           const result: fp.FloatTerm = {
             ...fp.floating(value),
@@ -2621,7 +2869,12 @@ class Execution {
         env.set(name, cells);
         continue;
       }
-      const fresh = this.symbol(old.sort, symbol);
+      // The time value of a Date that the function makes is one after each iteration too.
+      const isTime = (s: Stmt) =>
+        s.kind !== 'assign' || s.name !== name || (s.expr.kind === 'date' && s.expr.of !== 'get');
+      const time =
+        old.sort === 'float64' && old.whole && old.whole.limit <= maxTime && [...statements(body)].every(isTime);
+      const fresh = time ? this.someTime() : this.symbol(old.sort, symbol);
       if (fresh.sort === 'number') path = path.and(safe(fresh.z));
       path = bounded(fresh, path);
       env.set(name, fresh);
@@ -2889,23 +3142,11 @@ class Execution {
     }
   }
 
-  /** What a getter of a Date gives. Its contract can list the values, as for a month. */
-  private getter({ ensures }: ExternalCall['spec'], invalid: Bool): fp.FloatTerm {
-    const parts = (e: Expr): Expr[] =>
-      e.kind === 'binary' && e.op === '||' ? [...parts(e.left), ...parts(e.right)] : [e];
-    const values =
-      ensures.length === 1
-        ? parts(ensures[0])
-            .slice(1)
-            .map((e) => e.kind === 'binary' && e.op === '===' && e.right.kind === 'literal' && e.right.value)
-        : [];
-    const name = 'getter' + this.fresh;
-    if (!values.length || values.some((value) => typeof value !== 'number'))
-      return this.symbol('float64', name) as fp.FloatTerm;
-    const position = this.ctx.Int.const(name);
-    // The assumption about NaN makes the position one of the list for a valid date.
-    const choices = values.map((value, i) => ({ test: invalid.not().and(position.eq(i)), value: value as number }));
-    return fp.choose(this.ctx, choices);
+  /** What a getter of a Date gives. Its contract says more. Only the offset can have a fraction. */
+  private getter({ name }: ExternalCall['spec'], invalid: Bool): fp.FloatTerm {
+    const id = 'getter' + this.fresh;
+    if (name.endsWith('getTimezoneOffset')) return this.symbol('float64', id) as fp.FloatTerm;
+    return this.dateField(name.replace(/^.*get(UTC)?/, ''), { valid: invalid.not(), z: this.ctx.Int.const(id) });
   }
 
   private external(call: ExternalCall, caller: Env, path: Bool): Term | undefined {
@@ -3290,6 +3531,9 @@ class Execution {
   /** Execute the function on arbitrary inputs. For evidence, keep each declared field range as a separate assumption. */
   build(fn: Fn, evidence: boolean): Problem {
     this.words = this.usesWords(fn);
+    dependencies(fn, (e) => {
+      if (e.kind === 'date' && e.of === 'own') this.wholeTimes = true;
+    });
     let path = this.ctx.Bool.val(true);
     // What the type alone says about each parameter.
     const domains: Bool[] = [];

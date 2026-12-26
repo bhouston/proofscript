@@ -1,5 +1,6 @@
 import { limitSolver, resourceCount, resourceLimits } from './solver-limits.js';
 import { Z3_decl_kind as Op, type Expr, type Arith, type Bool, type Context, type FP, type Model } from 'z3-solver';
+import { maxTime } from './dates.js';
 import { corners, hull, operations, type Binary64Range } from './bounds.js';
 import type { Word } from './int32.js';
 
@@ -39,8 +40,41 @@ export interface FloatTerm {
   floorProduct?: { factor: FloatTerm; bound: IntegerTerm };
   /** The value is that of the first test that holds, and NaN if none does. */
   choices?: { test: Bool; value: number }[];
+  /** The value as an integer, for a time value and what is calculated from one. */
+  whole?: Whole;
+  /** The value is a time value. The engine finds its integer when it needs it. */
+  time?: boolean;
   /** An enclosure of the value that holds whenever 0 <= unit && unit < 1. */
   scaledUnit?: { unit: FP; range: Binary64Range };
+}
+
+/**
+ * A value that is `z` if it is valid, and NaN if it is not. It is never -0. If `z` can pass 2^53, the value is `z` after
+ * one rounding, so it compares with a safe integer as `z` does. See `Sum`.
+ */
+export interface Whole {
+  valid: Bool;
+  z: Arith;
+  /** The largest size of `z`. */
+  limit: number;
+}
+/** What is known without an assumption: a value of this kind, a literal or a safe integer, which can also be -0. */
+export function wholeOf(x: FloatTerm): Whole | undefined {
+  if (x.whole) return x.whole;
+  const { ctx } = x.z;
+  const valid = ctx.Bool.val(true);
+  const literal = constant(x.z);
+  if (literal !== undefined)
+    return Number.isSafeInteger(literal) && !Object.is(literal, -0)
+      ? { valid, z: ctx.Int.val(literal), limit: Math.abs(literal) }
+      : undefined;
+  return x.integer && { valid, z: x.integer.z, limit: Number.MAX_SAFE_INTEGER };
+}
+export function fromWhole(whole: Whole): FloatTerm {
+  const { valid, z } = whole;
+  const { ctx } = z;
+  const value = ctx.If(valid, promote(z), ctx.Float.NaN(ctx.Float.sort64()));
+  return { ...floating(value), nanCondition: valid.not(), finiteCondition: valid, whole };
 }
 
 /** A safe integer as a sum of one part. */
@@ -269,6 +303,8 @@ function integer(x: FP): Bool {
 export function classify(method: string, term: FloatTerm): Bool {
   const x = term.z;
   if (term.integer) return x.ctx.Bool.val(method !== 'isNaN');
+  if (term.whole && term.whole.limit <= Number.MAX_SAFE_INTEGER)
+    return method === 'isNaN' ? term.whole.valid.not() : term.whole.valid;
   if (term.scaled) {
     const { base, exponent } = term.scaled;
     if (method === 'isNaN' || method === 'isFinite') return x.ctx.Bool.val(method === 'isFinite');
@@ -378,12 +414,11 @@ export function promote(x: Arith, negativeZero?: Bool): FP {
   return negativeZero ? ctx.If(negativeZero, ctx.Float.zero(sort, true), value) : value;
 }
 
-const maxTime = 8.64e15;
 /** Any binary64 value as a time value, which is NaN or an integer in range and not -0. */
 export function dateTime(x: FP): FloatTerm {
   const { ctx } = x;
   const valid = x.abs().le(maxTime).and(integer(x)).and(x.isZero().and(x.isNegative()).not());
-  return floating(ctx.If(valid, x, ctx.Float.NaN(ctx.Float.sort64())));
+  return { ...floating(ctx.If(valid, x, ctx.Float.NaN(ctx.Float.sort64()))), time: true };
 }
 /** The time value of `new Date(x)` for a number, as TimeClip gives it (ECMA-262 §21.4.1.31). */
 export function timeClip(x: FP): FP {
