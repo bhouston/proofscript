@@ -440,6 +440,18 @@ export function f(xs: readonly S[]): boolean {
   ]);
 });
 
+test('a counterexample shows what is read of a long array with a range for each element', async () => {
+  const report = await check(`export function f(xs: readonly { readonly a: uint8 }[], ns: readonly uint8[]): boolean {
+  requires(xs.length > 9 && ns.length > 9);
+  ensures((r: boolean) => r);
+  return ns.length > 20 ? ns[2] === 0 || true : xs[0].a !== 3 || ns[1] !== 4;
+}`);
+  expect(report.diagnostics).toMatchObject([
+    { message: 'Postcondition failed', counterexample: { 'xs[0].a': '3', 'ns[1]': '4' } },
+  ]);
+  expect(report.diagnostics[0]!.counterexample).not.toHaveProperty('ns[2]');
+});
+
 test('a counterexample with elements that no objects can be is a solver model', async () => {
   const report = await check(`interface A { readonly a: int }
 export function apart(xs: readonly S[], zs: readonly A[]): boolean {
