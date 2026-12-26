@@ -252,6 +252,13 @@ export function guess(
     seen.add(k);
     out.push(e);
   };
+  // The type of a variable restricts each value that the body assigns, as in `let side: 'left' | 'right'`.
+  const items = [...statements(body)];
+  items.forEach((item, at) => {
+    const before = items[at - 1];
+    if (item.kind === 'assert' && item.refinement && before?.kind === 'assign' && scope.has(before.name))
+      add(item.expr);
+  });
   // The first index of a countdown is a common read of an array.
   const arrays = new Set<string>();
   if (down)

@@ -11,8 +11,9 @@ export function numericRefinement(
   sort?: Sort,
 ): Expr | undefined {
   const admitted = (operand: Expr): Expr | undefined => {
-    if (!isNullable(sort)) return predicate(type, operand);
-    const test = predicate(type, { kind: 'convert', target: sortParts(sort).base as Scalar, operand, loc });
+    const base = sort && sortParts(sort).base;
+    if (!isNullable(sort)) return predicate(type, operand, base);
+    const test = predicate(type, { kind: 'convert', target: base as Scalar, operand, loc }, base);
     if (!test) return;
     const nothing: Expr = { kind: 'literal', value: null, loc };
     const missing: Expr = { kind: 'binary', op: '==', left: operand, right: nothing, loc };
@@ -35,19 +36,36 @@ export function numericRefinement(
   };
 }
 
-function predicate(type: string, value: Expr): Expr | undefined {
+/** The values of a literal union, from listedValues or literalValues. */
+const listed = (type: string) =>
+  /^(?:["\d-]|true$|false$)/.test(type)
+    ? type
+        .match(/"(?:[^"\\]|\\.)*"|[^"|]+/g)!
+        .map((text) =>
+          text.endsWith('n') ? BigInt(text.slice(0, -1)) : (JSON.parse(text) as string | number | boolean),
+        )
+    : undefined;
+
+function predicate(type: string, value: Expr, sort: Sort | undefined): Expr | undefined {
   const { loc } = value;
-  // The values of a literal union, from listedValues.
-  if (type.startsWith('"'))
-    return (JSON.parse('[' + type.replaceAll('"|"', '","') + ']') as string[])
-      .map((text): Expr => ({
-        kind: 'binary',
-        op: '===',
-        left: value,
-        right: { kind: 'literal', value: text, loc },
-        loc,
-      }))
+  const values = listed(type);
+  if (values) {
+    const integer = sort === 'number';
+    const kind = sort && ['string', 'boolean', 'bigint'].includes(sort) ? sort : 'number';
+    // Not every value has the sort, as with 'a' | 1 for a type parameter or 0.5 | 1 for an integer.
+    if (sort && !values.every((one) => typeof one === kind && (!integer || Number.isSafeInteger(one)))) return;
+    return values
+      .map((one): Expr => {
+        const right: Expr = {
+          kind: 'literal',
+          value: one,
+          ...(typeof one === 'number' && { floating: !integer }),
+          loc,
+        };
+        return { kind: 'binary', op: '===', left: value, right, loc };
+      })
       .reduce((left, right) => ({ kind: 'binary', op: '||', left, right, loc }));
+  }
   if (type === 'FiniteNumber') return { kind: 'math', method: 'isFinite', args: [value], loc };
   const floating = type === 'NormalizedFloat';
   function bound(limit: number): Expr {

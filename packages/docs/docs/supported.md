@@ -118,7 +118,7 @@ Other code in the file follows the rules of the mode. Imports such as `import Re
 | Optional parameters          | Partial     | Scalars, as in `b?: number`, or with a constant default, such as `b = 1`.                                                                                                                                                                                                                                                                                                                                                                                                        |
 | Records                      | Partial     | [Object parameters](rts.md#pass-a-record) with fields such as `int`, that can nest. The function can only read them. A field with a scalar can be [optional or `null`](#values-that-can-be-null-or-undefined). TypeScript and `.rts` functions can [return one](rts.md#verify-a-record-result). JSDoc functions cannot.                                                                                                                                                          |
 | Changing an object parameter | Unsupported | `Object parameter p.x is changed here, but a checked function can only read it`. [Class methods](classes.md) can change fields.                                                                                                                                                                                                                                                                                                                                                  |
-| Literal unions               | Partial     | Accepted, but `'a' \| 'b'` is checked as any string and `0 \| 1` as any number. Add a `@requires` for the allowed values.                                                                                                                                                                                                                                                                                                                                                        |
+| Literal unions               | Partial     | [Parameters and results](#literal-types) of functions, fields of record parameters and elements of array parameters have one of the listed values.                                                                                                                                                                                                                                                                                                                               |
 | Generic functions            | Partial     | A function can pass on, return and compare values of a type parameter `T`. [The rules](#type-parameters) say what else it can do.                                                                                                                                                                                                                                                                                                                                                |
 | `unknown` and `any`          | Partial     | [Parameters, results and locals](#values-of-any-type) of functions. Test the value first, as in `typeof x === 'number'`.                                                                                                                                                                                                                                                                                                                                                         |
 | `as` casts                   | Partial     | On a value of type `unknown` or `any`, as in `x as number`. The checker must prove it. On a literal, `as const`.                                                                                                                                                                                                                                                                                                                                                                 |
@@ -242,6 +242,29 @@ export function firstPositive(xs: readonly number[]): number {
 - In a call, each `T` must be one scalar type, a nullable scalar type or a type parameter of the caller. A contract says nothing about `uint8` or `int` through `T`: a result has such a type only when the postcondition proves it.
 - Callback parameters, `T` in a record, `Map` or `Set`, arrays such as `(T | null)[]`, comparisons of a `T` in class methods, a default value for a `T`, `keyof` and generic functions of packages are unsupported. `.rts` has one [generic callback](rts.md#verify-a-callback-once-for-all-valid-implementations) form.
 
+### Literal types
+
+A type that lists strings, numbers, bigints or booleans, such as `'up' | 'down'`, `0 | 1` or `true`, is a precondition of a parameter. A caller proves it, and the body can rely on it:
+
+```ts
+type Dir = 'up' | 'down';
+
+/** @ensures result === 1 || result === -1 */
+export function step(d: Dir): number {
+  if (d === 'up') return 1;
+  if (d === 'down') return -1;
+  return 0;
+}
+```
+
+- This also applies to an alias, a JSDoc type, `keyof typeof table`, the constraint of a type parameter, a field of a record parameter and the elements of an array parameter. `null` and `undefined` can join the union.
+- A result with such a type, a declared local and each assignment to one are proved too. A caller can rely on the result.
+- `-0` has the type `0`, and `NaN` has no literal type.
+- For a package function, a call proves the types of the parameters and assumes the type of the result.
+- The proof knows nothing about the keys and values of a `Map` or `Set` with a literal type. Test a value before you pass it on, as in `v === 0 || v === 1`.
+- Enums and template literal types such as `` `#${string}` `` are not included, and neither are the parameters of `spec` functions, which are defined for every value of `string` or `number`.
+- With [`--checked-exports`](jsdoc.md#check-calls-at-run-time), an exported function tests the values.
+
 ## Arrays and collections
 
 | Feature                                               | Status      | Notes                                                                                                                                                                                                                                        |
@@ -295,7 +318,7 @@ export function escapeChar(char: string): string {
 
 - **Entries.** Keys and values are literals or other [constant expressions](#imports-and-exports), and there are at most 128 entries. Every read becomes a comparison with each entry, so a large table takes the solver longer. A spread, a computed name, a getter, a method, `__proto__` and a table built from another array, as in `new Set(OTHER)`, are rejected. So are `null`, `undefined` and a unary `+` as entries. All keys of a table need one type, and so do all values. Only an object whose fields are read by name, as in `T.small`, can mix them.
 - **Changes.** Code in the file can read the table. Code that can change it or pass it on, such as `T.add(3)`, `T.a = 5`, `const alias = T` or `use(T)`, makes the contents unknown, and the error names that line. So does an `export`. `Object.freeze({ small: 1 })` and `Object.freeze([2, 3])` allow all of this. They do not protect a `Set` or a `Map`, so do not export those. Writing to a value, as in `T[k][m] = v`, is always rejected, because `T['__proto__']` is the prototype of every object.
-- **Missing keys.** TypeScript says that `SIZES[name]` is a `number`, but it is `undefined` for a missing key. The proof uses the real value: compare it, write `SIZES[k] ?? 0`, or prove that the key is there. A union as the type of the key, such as `k: 'small' | 'large'`, proves nothing, because nobody reports a value outside it. Write `@requires k === 'small' || k === 'large'` or `@requires Object.hasOwn(SIZES, k)`.
+- **Missing keys.** TypeScript says that `SIZES[name]` is a `number`, but it is `undefined` for a missing key. The proof uses the real value: compare it, write `SIZES[k] ?? 0`, or prove that the key is there. A parameter `k: 'small' | 'large'` or `k: keyof typeof T` [has one of the listed values](#literal-types), so the key is there. For a parameter of type `string`, write `@requires Object.hasOwn(SIZES, k)`.
 - **Names such as `toString`.** Every object inherits members from `Object.prototype`, so `SIZES[name] ?? 0` gives a function for `'toString'`. For an unknown string, ask `Object.hasOwn(SIZES, name)` first, require it with `@requires`, or use a `Map`. A number as a key needs none of this. `name in SIZES` is true for inherited names too.
 - **Equality.** `has`, `get` and `includes` find `NaN` and treat `0` and `-0` as equal. If a key occurs twice, the last one counts.
 - **JavaScript.** An object that is read with a string needs a type, such as `/** @type {Record<string, number>} */`.
@@ -312,7 +335,7 @@ export function escapeChar(char: string): string {
 | `++` and `--` as values             | Partial     | Only [at the start of a `while` condition](rts.md#update-the-counter-in-the-condition), as in `while (++i < n)` or `while (n--)`.     |
 | `break`, `continue`                 | Supported   | Labels are rejected.                                                                                                                  |
 | `for...in`                          | Unsupported | Use `for...of` over a readonly array, or a counted loop.                                                                              |
-| `switch`                            | Partial     | Only [some forms in class methods](classes.md#check-class-methods-in-isolation). Use `if` in functions.                               |
+| `switch`                            | Supported   | [Cases need constants](#switch). Class methods accept only [some forms](classes.md#check-class-methods-in-isolation).                 |
 | Recursion                           | Supported   | Needs `@decreases` with a value that shrinks on every call.                                                                           |
 | Calls between checked functions     | Supported   | The caller knows only what the callee's contract promises. A call can be a [statement of its own](#calls-as-statements).              |
 | `throw`                             | Supported   | `throw new RangeError(message)`, with any [standard error class](#functions-that-throw).                                              |
@@ -367,7 +390,7 @@ export function limit(n: number): number {
 
 - `a && b` and `a || b` give one of the operands, as in JavaScript. The operands need one type, beside which either can be `null` or `undefined`. In a condition they can have different types: `if (s && n)` checks with a string and a number, but `const x = s && n` is rejected.
 - The right operand and its checks count only where it runs. `n && 10n / n` never divides by zero.
-- TypeScript gives `n && 1` with `n: number` the type `0 | 1`, although it is `NaN` for `NaN`. RattleScript accepts it in calculations and where only a `number` is wanted, as in `const y: number = n && 1`, but not for a parameter `x: 0 | 1`. The same goes for a left operand of a [type parameter](#type-parameters) or of a type such as `Uppercase<string>`, which TypeScript never takes for a false value. With `n: int` there is no `NaN`, so `n && 1` is `0` or `1`.
+- TypeScript gives `n && 1` with `n: number` the type `0 | 1`, although it is `NaN` for `NaN`. RattleScript accepts it in calculations and where only a `number` is wanted, as in `const y: number = n && 1`, and as an argument or a result of type [`0 | 1`](#literal-types), where the proof has to exclude `NaN`. It is an error where nothing proves the type `0 | 1`, as in a field of an object that you pass or in an assignment. The same goes for a left operand of a [type parameter](#type-parameters) or of a type such as `Uppercase<string>`, which TypeScript never takes for a false value. With `n: int` there is no `NaN`, so `n && 1` is `0` or `1`.
 - A contract clause is a boolean. Write `@requires !!s`, not `@requires s`.
 - The name of an array, `Map` or `Set` is true as a condition and equals neither `null` nor `undefined`, because its type says that it is there. So guards for callers without types are accepted, such as `xs == null ? 0 : xs.length` and `if (xs && xs.length)`. `xs && xs.length` has the value `xs.length`, but `xs || other` is rejected.
 - Records, objects, values of a [type parameter](#type-parameters) and values of type `unknown` or `any` are rejected as conditions. So is a class field that can be `null` or `undefined`: compare it with `!== null` instead.
@@ -400,6 +423,31 @@ export function firstNegative(array) {
 - Methods follow the same rules, but cannot use a top-level `var` of a file that imports anything except `@rattlescript/core` and `node:` modules. Functions checked with `--isolated` cannot use a top-level `var`.
 
 Every other `var` is an error that says which rule it breaks. Use `let` or `const` there.
+
+### `switch`
+
+A `switch` works over a string, number, bigint or boolean, a value that can be `null` or `undefined`, a value of type `unknown`, and `typeof x`:
+
+```ts
+/** @ensures result === (d === 'up' ? 1 : d === 'down' ? -1 : 0) */
+export function delta(d: 'up' | 'down' | 'left' | 'right'): number {
+  switch (d) {
+    case 'up':
+      return 1;
+    case 'down':
+      return -1;
+    case 'left':
+    case 'right':
+      return 0;
+  }
+}
+```
+
+- Cases compare like `===`, so `NaN` matches no case and `-0` matches `case 0`. A clause without `break` goes on with the next one, and `default` can be anywhere.
+- Each case needs a constant: a literal, a calculation with literals or a top-level `const`. Use `if` and `else` for `switch (true)` and for cases that depend on variables.
+- A `switch` without `default` needs no `return` after it if its cases cover every possible value. That is proved from the [listed values of the parameter](#literal-types) and other known facts, not from the TypeScript type. For example, the values of a `Map<string, 0 | 1>` need a `default`.
+- A `break` leaves the `switch`, and a `continue` goes on with the loop around it.
+- A variable declared in one clause cannot be used in another. Declare it before the `switch`.
 
 ### Functions that throw
 
