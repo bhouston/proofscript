@@ -227,7 +227,7 @@ Facts that mix the digits of a symbolic integer with other string operations can
 
 ## Numeric modes and solver limits
 
-Strings work in every numeric mode. Lengths and indices are safe integers. In float64 mode they widen to binary64. Comparisons between lengths and integer literals stay exact integer comparisons. Index arithmetic on binary64 parameters requires converting the result back to an integer, which is often inconclusive. In mixed mode, declare index parameters as `int`.
+Strings work in every numeric mode. Lengths and indices are safe integers. In float64 mode they widen to binary64. Comparisons between lengths and integer literals stay exact integer comparisons. So does a comparison of a length with a sum of lengths and literals, as in `result.length === a.length + b.length + 2`, or with a difference of two of them, as in `a.length - 1`. Index arithmetic on binary64 parameters requires converting the result back to an integer, which is often inconclusive. In mixed mode, declare index parameters as `int`.
 
 The checker never treats an inconclusive answer as success. Quantified string properties and prefix facts about slices of concatenations, such as `label.startsWith(result.slice(0, -1))`, can exceed the solver budget. Restate them as equalities between slices where possible, as in the example above.
 

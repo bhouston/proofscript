@@ -4,6 +4,16 @@ import { corners, hull, operations, type Binary64Range } from './bounds.js';
 import type { Word } from './int32.js';
 
 export type IntegerTerm = { sort: 'number' | 'bigint'; z: Arith; negativeZero?: Bool; original?: FP; word?: Word };
+/**
+ * A sum or a difference of two safe integers, or a sum of more that are not negative. If its size is at most 2^53, every
+ * rounded step is exact. Otherwise the rounded value also has at least that size, with the same sign, because rounding is
+ * monotone. So it compares with a safe integer as the exact sum does. Two such sums can round to the same value.
+ */
+export interface Sum {
+  z: Arith;
+  nonnegative: boolean;
+}
+
 export interface FloatTerm {
   sort: 'float64';
   z: FP;
@@ -19,6 +29,8 @@ export interface FloatTerm {
   quotient?: { dividend: IntegerTerm; divisor: IntegerTerm };
   /** The exact value base * 2^exponent of a scaled safe integer. */
   scaled?: { base: IntegerTerm; exponent: number };
+  /** The exact sum or difference of safe integers, of which the value is the rounded one. */
+  sum?: Sum;
   /** The value is a binary32 value, so Math.fround returns it unchanged. */
   binary32?: boolean;
   /** A product of a floating factor and a safe-integer term. */
@@ -29,6 +41,13 @@ export interface FloatTerm {
   choices?: { test: Bool; value: number }[];
   /** An enclosure of the value that holds whenever 0 <= unit && unit < 1. */
   scaledUnit?: { unit: FP; range: Binary64Range };
+}
+
+/** A safe integer as a sum of one part. */
+export function part(z: Arith): Sum {
+  const { ctx } = z;
+  const length = ctx.isApp(z) && z.decl().kind() === Op.Z3_OP_SEQ_LENGTH;
+  return { z, nonnegative: length || (ctx.isIntVal(z) && z.value() >= 0n) };
 }
 
 export function floating(z: FP): FloatTerm {
