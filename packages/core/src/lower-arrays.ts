@@ -456,7 +456,7 @@ export function count(lowering: Lowering, node: ts.Expression, scope: Scope, mod
   return { sort: 'number', expr: { kind: 'count', array, loc: location(node) } };
 }
 
-interface Source {
+export interface Source {
   name: string;
   records?: RecordPath;
 }
@@ -551,6 +551,10 @@ export function arrayValue(
       );
       result = { sort: mapped.sort!, expr: mapped.expr };
     }
+  } else if (naming && ts.isConditionalExpression(node)) {
+    const source = naming(node, target);
+    if (!source) return;
+    result = { sort: scope.get(source.name) as ArraySort, expr: { kind: 'array', name: source.name, loc } };
   } else {
     result = splitArray(lowering, node, scope, mode);
     if (!result) return;

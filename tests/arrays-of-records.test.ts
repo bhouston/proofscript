@@ -803,6 +803,46 @@ test('a statement can read an array that has no name', async () => {
   expect(report.diagnostics.filter((d) => !d.message.startsWith('Postcondition failed'))).toEqual([]);
 });
 
+test('a const can choose between two arrays', async () => {
+  const xs = 'xs: readonly S[], b: boolean';
+  const ns = 'ns: readonly int[], b: boolean';
+  const big = 'xs.filter((x) => x.a > 1)';
+  const cases: [name: string, params: string, result: string, ensures: string, body: string][] = [
+    ['right0', xs, 'int', 'r <= xs.length', `const ys = b ? ${big}.slice(1) : xs; return ys.length;`],
+    ['wrong0', xs, 'int', 'r === xs.length', `const ys = b ? ${big}.slice(1) : xs; return ys.length;`],
+    ['right1', xs, 'boolean', 'r || !b', `const ys = b ? ${big} : xs; return ys.every((x) => x.a > 1);`],
+    ['wrong1', xs, 'boolean', 'r || b', `const ys = b ? ${big} : xs; return ys.every((x) => x.a > 1);`],
+    [
+      'right2',
+      xs,
+      'S | undefined',
+      'b ? r === undefined : r === xs[1]',
+      'const ys = b ? [] : xs.slice(1); return ys[0];',
+    ],
+    ['wrong2', xs, 'S | undefined', 'r === xs[1]', 'const ys = b ? [] : xs.slice(1); return ys[0];'],
+    ['right3', ns, 'int', 'r === (b ? 0 : ns.length)', 'const ks = b ? [] : ns; return ks.length;'],
+    ['wrong3', ns, 'int', 'r === ns.length', 'const ks = b ? ns.slice(0, 1) : ns; return ks.length;'],
+    ['right4', ns, 'readonly int[]', 'r.length <= 2', 'return (b ? ns.slice(1) : ns).slice(0, 2);'],
+    // Each array has its own path: `ns[0]` exists, and `none` may not return where `b` holds.
+    ['right5', ns, 'int', 'r === 1', 'const ks = ns.length > 0 ? [ns[0]] : [1]; return ks.length;'],
+    ['right6', 'n: int, b: boolean', 'int', 'n <= 0 || !b', 'const ks = b ? none(n) : [2]; return ks[0];'],
+    ['wrong6', 'n: int, b: boolean', 'int', 'n <= 0', 'const ks = b ? none(n) : [2]; return ks[0];'],
+  ];
+  const source = cases.map(
+    ([name, params, result, after, body]) =>
+      `export function ${name}(${params}): ${result} { ensures((r: ${result}) => ${after}); ${body} }`,
+  );
+  const report = await check(`function none(n: int): readonly int[] {
+  ensures((r: readonly int[]) => r.length === 1 && n <= 0);
+  if (n > 0) throw new Error();
+  return [n];
+}\n${source.join('\n')}`);
+  expect(report.verified.filter((name) => /^(right|wrong)/.test(name))).toEqual(
+    cases.map(([name]) => name).filter((name) => name.startsWith('right')),
+  );
+  expect(new Set(report.diagnostics.map((d) => d.message))).toEqual(new Set(['Postcondition failed']));
+});
+
 test('a call that a statement may not reach has no contract to rely on', async () => {
   const report = await check(`function none(n: int): readonly int[] {
   ensures((r: readonly int[]) => r.length === 1 && n <= 0);

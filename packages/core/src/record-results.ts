@@ -3,7 +3,7 @@ import { aliased, allKinds, arrayType, nilOf, type Policy } from './declared-sor
 import { elementSort, identities, nullable, sortParts } from './ir.js';
 import type { ArraySort, Expr, Fn, Shape, Stmt } from './ir.js';
 import type { Scope } from './loop-inference.js';
-import { arrayValue, iterate, sliced, type Naming } from './lower-arrays.js';
+import { arrayValue, iterate, sliced, type Naming, type Source } from './lower-arrays.js';
 import {
   bindPath,
   checkFields,
@@ -123,6 +123,10 @@ function created(
   scope: Scope,
 ): { path: RecordPath; made: Stmt[] } | undefined {
   const call = strip(node);
+  if (ts.isConditionalExpression(call)) {
+    const value = chosen(lowering, call, name, scope);
+    return value?.source.records && { path: value.source.records, made: value.made };
+  }
   // A read of a field still has to prove that there is an element.
   if (ts.isNonNullExpression(call)) return created(lowering, call.expression, name, scope);
   if (!ts.isCallExpression(call)) return;
@@ -149,6 +153,64 @@ function created(
   return { path: { name, sort: records.sort, array: true }, made: [...(source?.made ?? []), ...made] };
 }
 
+/** `test ? xs.filter(...) : xs`, with a name for each array. Each arm runs only where the test leads to it. */
+function chosen(
+  lowering: Lowering,
+  node: ts.ConditionalExpression,
+  name: string,
+  scope: Scope,
+  target?: ArraySort,
+): { source: Source; made: Stmt[] } | undefined {
+  const { checker } = lowering;
+  const values = [node.whenTrue, node.whenFalse].map(strip);
+  if (!values.every((value) => checker.isArrayType(checker.getTypeAtLocation(value)))) return;
+  const loc = location(node);
+  const test: Expr = { kind: 'var', name: '#test' + node.end, loc };
+  const made: Stmt[] = [
+    { kind: 'const', name: test.name, expr: lowering.condition(node.condition, scope, executable), loc },
+  ];
+  scope.set(test.name, 'boolean');
+  const isEmpty = (value: ts.Expression) => ts.isArrayLiteralExpression(value) && !value.elements.length;
+  const arm = (value: ts.Expression, before: Stmt[], like?: Source): Source | undefined => {
+    if (like?.records && isEmpty(value)) {
+      const path = { ...like.records, name: '#part' + value.end };
+      for (const { name: field, sort } of fieldArrays(path.name, path.sort as Shape)) {
+        scope.set(field, sort);
+        before.push({ kind: 'const', name: field, expr: { kind: 'elements', values: [], sort, loc }, loc });
+      }
+      return { name: firstField(path).name, records: path };
+    }
+    const records = ts.isIdentifier(value) ? recordPath(lowering, value, scope, executable) : undefined;
+    if (records?.array) return { name: firstField(records).name, records };
+    return chained(lowering, scope, before)(value, target ?? (like && (scope.get(like.name) as ArraySort)));
+  };
+  const before: [Stmt[], Stmt[]] = [[], []];
+  // An empty literal has the type of the other array.
+  const first = isEmpty(values[0]!) ? 1 : 0;
+  const known = arm(values[first]!, before[first]);
+  const other = known && arm(values[1 - first]!, before[(1 - first) as 0 | 1], known);
+  if (!other) return;
+  const [yes, no] = first ? [other, known] : [known, other];
+  made.push({ kind: 'if', test, yes: before[0], else: before[1], loc });
+  const add = (own: string, sort: ArraySort, a: string, b: string) => {
+    if (scope.get(a) !== sort || scope.get(b) !== sort)
+      fail(node, 'Expected two arrays with elements of the same type');
+    scope.set(own, sort);
+    const [left, right] = [a, b].map((array): Expr => ({ kind: 'array', name: array, loc }));
+    made.push({ kind: 'const', name: own, expr: { kind: 'conditional', test, yes: left!, else: right!, loc }, loc });
+  };
+  if (!yes.records || !no.records) {
+    add(name, scope.get(yes.name) as ArraySort, yes.name, no.name);
+    return { source: { name }, made };
+  }
+  const { sort } = yes.records;
+  if (JSON.stringify(sort) !== JSON.stringify(no.records.sort)) fail(node, 'Expected two arrays of the same objects');
+  const [a, b] = [yes.records, no.records].map((path) => fieldArrays(path.name, sort as Shape));
+  fieldArrays(name, sort as Shape).forEach((field, i) => add(field.name, field.sort, a![i]!.name, b![i]!.name));
+  const records: RecordPath = { name, sort, array: true };
+  return { source: { name: firstField(records).name, records }, made };
+}
+
 /** Names for the arrays of a chain, such as `xs.filter(...)` in `xs.filter(...).slice(1)`. They go in `before`. */
 export function chained(lowering: Lowering, scope: Scope, before: Stmt[]): Naming {
   const naming: Naming = (node, target) => {
@@ -157,6 +219,12 @@ export function chained(lowering: Lowering, scope: Scope, before: Stmt[]): Namin
     if (records?.path.array) {
       before.push(...records.made);
       return { name: firstField(records.path).name, records: records.path };
+    }
+    const value = strip(node);
+    if (ts.isConditionalExpression(value)) {
+      const part = chosen(lowering, value, name, scope, target);
+      before.push(...(part?.made ?? []));
+      return part?.source;
     }
     const array = arrayValue(lowering, node, scope, executable, target, false, naming);
     if (!array) return;

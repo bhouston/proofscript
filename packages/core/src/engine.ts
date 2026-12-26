@@ -1440,8 +1440,9 @@ class Execution {
     return at(count.z);
   }
 
-  private isArrayExpr(e: Expr) {
+  private isArrayExpr(e: Expr): boolean {
     return (
+      (e.kind === 'conditional' && this.isArrayExpr(e.yes)) ||
       e.kind === 'array' ||
       e.kind === 'elements' ||
       e.kind === 'join' ||
@@ -1560,6 +1561,15 @@ class Execution {
               value: body.value && moved(body.value),
             };
           },
+        };
+      }
+      case 'conditional': {
+        const test = predicate(this.expr(e.test, env, path), e.loc);
+        const [yes, no] = [this.arrayValue(e.yes, env, path), this.arrayValue(e.else, env, path)];
+        return {
+          length: this.ctx.If(test, yes.length, no.length),
+          sort: yes.sort,
+          read: (index) => select(this.ctx, test, yes.read(index), no.read(index), e.loc),
         };
       }
       case 'call': {
