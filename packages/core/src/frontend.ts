@@ -43,6 +43,7 @@ import {
   isDestructured,
   Lowering,
   marker,
+  narrowTo,
   neverMissing,
   postcondition,
   parameterName,
@@ -128,7 +129,7 @@ import {
   sortParts,
   statements,
 } from './ir.js';
-import type { Diagnostic, Expr, Fn, Location, Nullable, Param, Shape, Sort, Stmt } from './ir.js';
+import type { Diagnostic, Expr, Fn, Location, Param, Shape, Sort, Stmt } from './ir.js';
 import { libraryTypes, platformFile, type Libraries } from './library.js';
 // oxlint-disable-next-line import/no-cycle -- the verifier stages call each other; breaking the cycle needs a redesign
 import { importProblem, type LibraryImport, type LibraryImports, type LibraryUse } from './library-imports.js';
@@ -203,20 +204,12 @@ const nothing = (value: null | undefined, loc: Location): Typed => ({
   expr: { kind: 'literal', loc, value },
 });
 
-/** The value with a sort that admits less. The engine has to prove that the value is one of the sort. */
-function narrowTo(value: Typed, sort: Sort, message?: string): Typed {
-  if (sort === value.sort) return value;
-  const { loc } = value.expr;
-  return {
-    sort,
-    expr: { kind: 'convert', target: sort as Nullable, operand: value.expr, loc, ...(message && { message }) },
-  };
-}
-
 /** The value of a name, a field or an element where TypeScript has excluded null or undefined. */
-function narrowed(lowering: Lowering, node: ts.Expression, value: Typed, message?: string): Typed {
+function narrowed(lowering: Lowering, node: ts.Expression, value: Typed, mode: Mode, message?: string): Typed {
   if (value.sort === 'unknown') return known(lowering, node, value);
   if (!isNullable(value.sort)) return value;
+  // An invariant also holds before the test and the assignments that TypeScript has taken into account in its type.
+  if (lowering.proofContext(mode) && isTested(node)) return value;
   const { base, ...nil } = sortParts(value.sort);
   const { checker } = lowering;
   const symbol = nil.undefined && ts.isIdentifier(node) && checker.getSymbolAtLocation(node);
@@ -267,6 +260,23 @@ function takesUndefined(lowering: Lowering, node: ts.Expression): boolean {
     (ts.isPrefixUnaryExpression(parent) && parent.operator === ts.SyntaxKind.ExclamationToken) ||
     (ts.isConditionalExpression(parent) && parent.condition === node) ||
     ((ts.isIfStatement(parent) || ts.isWhileStatement(parent)) && parent.expression === node)
+  );
+}
+
+/** Whether the code around an expression in a clause tests for a missing value, so that the result has a value. */
+function isTested(node: ts.Expression): boolean {
+  const { parent } = node;
+  if (ts.isParenthesizedExpression(parent)) return isTested(parent);
+  if (ts.isBinaryExpression(parent)) {
+    const op = parent.operatorToken.getText();
+    if (/^[!=]==?$/.test(op)) return true;
+    if (/^(\?\?|\|\|)$/.test(op) && parent.left === node) return true;
+    // It can be the result.
+    return /^(\?\?|&&|\|\|)$/.test(op) && isTested(parent);
+  }
+  return (
+    (ts.isPrefixUnaryExpression(parent) && parent.operator === ts.SyntaxKind.ExclamationToken) ||
+    (ts.isConditionalExpression(parent) && parent.condition === node)
   );
 }
 
@@ -340,7 +350,7 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
     const missing = `${node.getText()} can be undefined`;
     // A method has no undefined values, so the value must be present there.
     if (!lowering.nullable) return narrowTo(entry, sortParts(entry.sort).base ?? entry.sort, missing);
-    return takesUndefined(lowering, node) ? entry : narrowed(lowering, node, entry, missing);
+    return takesUndefined(lowering, node) ? entry : narrowed(lowering, node, entry, mode, missing);
   }
   if (lowering.nullable) {
     if (node.kind === ts.SyntaxKind.NullKeyword) return nothing(null, loc);
@@ -425,7 +435,7 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
     return { sort: 'float64', expr: { loc, kind: 'literal', floating: true, value: Math.PI } };
   }
   const field = recordValue(lowering, node, scope, mode);
-  if (field) return narrowed(lowering, node, field);
+  if (field) return narrowed(lowering, node, field, mode);
   if (ts.isIdentifier(node)) {
     if (objectPath(lowering, node)) whole(lowering, node);
     const named = fieldPath(lowering, node);
@@ -434,7 +444,7 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
       ? checker.getShorthandAssignmentValueSymbol(node.parent)
       : checker.getSymbolAtLocation(node);
     const callbackLocal = binding && mode.callbackLocals?.get(binding);
-    if (callbackLocal) return narrowed(lowering, node, callbackLocal);
+    if (callbackLocal) return narrowed(lowering, node, callbackLocal, mode);
     if (binding && mode.callbackDeclared?.has(binding)) fail(node, 'Callback local used before its declaration');
     if (binding && ghosts.has(binding) && !lowering.proofContext(mode))
       fail(node, 'Ghost values cannot affect executable code');
@@ -450,7 +460,7 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
     if (isArray(sort)) fail(node, 'Arrays support only .length and indexed reads');
     if (isCollection(sort))
       fail(node, 'Use a Map or Set only through size, has, get and its update methods. It cannot be aliased');
-    return narrowed(lowering, node, { sort, expr: { loc, kind: 'var', name }, object: methods?.known.get(name) });
+    return narrowed(lowering, node, { sort, expr: { loc, kind: 'var', name }, object: methods?.known.get(name) }, mode);
   }
   const accessed =
     (ts.isElementAccessExpression(node) || ts.isPropertyAccessExpression(node)) && !node.questionDotToken
@@ -473,10 +483,15 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
     if (fields && ts.isPropertyAccessExpression(node)) {
       const field = fields.find((f) => f.name === node.name.text);
       if (!field) return fail(node, 'Unknown record field');
-      return narrowed(lowering, node, {
-        sort: field.sort,
-        expr: { kind: 'var', name: name + '.' + field.name, loc, ...(field.payload && { guard: [name + '.ok'] }) },
-      });
+      return narrowed(
+        lowering,
+        node,
+        {
+          sort: field.sort,
+          expr: { kind: 'var', name: name + '.' + field.name, loc, ...(field.payload && { guard: [name + '.ok'] }) },
+        },
+        mode,
+      );
     }
     if (spelling === 'Number' && ts.isPropertyAccessExpression(node)) {
       const constant = numberConstant(lowering, node);
@@ -493,7 +508,7 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
       return { sort: 'number', expr: { loc, kind: 'length', name } };
     }
     const index = lowering.expected(node.argumentExpression, scope, mode, 'number');
-    return narrowed(lowering, node, { sort: elementSort(sort), expr: { loc, kind: 'index', name, index } });
+    return narrowed(lowering, node, { sort: elementSort(sort), expr: { loc, kind: 'index', name, index } }, mode);
   }
   // `m.f(x)` for a namespace import is a call of `f`, whatever the two names are.
   const member = ts.isCallExpression(node) && functions.has(node.expression as ts.PropertyAccessExpression);
@@ -527,7 +542,7 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
       const { expr } = iterate(lowering, node, scope, mode, bound, receiverSort, method);
       const found = sortParts(elementSort(receiverSort));
       if (method === 'find')
-        return narrowed(lowering, node, { sort: nullable(found.base, { ...found, undefined: true }), expr });
+        return narrowed(lowering, node, { sort: nullable(found.base, { ...found, undefined: true }), expr }, mode);
       return { sort: method === 'findIndex' ? 'number' : 'boolean', expr };
     }
     return (

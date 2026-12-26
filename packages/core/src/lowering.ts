@@ -13,7 +13,7 @@ import {
   type Policy,
 } from './declared-sorts.js';
 import { elementSort, isArray, isCollection, isGeneric, isNullable, sortParts } from './ir.js';
-import type { Expr, Fn, Param, Scalar, Shape, Sort, Stmt, When } from './ir.js';
+import type { Expr, Fn, Nullable, Param, Scalar, Shape, Sort, Stmt, When } from './ir.js';
 import { numericAnnotationName } from './jsdoc-numeric.js';
 import { platformFile, type Libraries } from './library.js';
 import type { Scope } from './loop-inference.js';
@@ -191,6 +191,16 @@ export type CheckedSignature = Omit<Signature, 'declaration'>;
 
 export function convert(value: Typed, sort: Sort, node: ts.Node): Expr {
   return convertScalar(value, sort, node, fail);
+}
+
+/** The value with a sort that admits less. The engine has to prove that the value is one of the sort. */
+export function narrowTo(value: Typed, sort: Sort, message?: string): Typed {
+  if (sort === value.sort) return value;
+  const { loc } = value.expr;
+  return {
+    sort,
+    expr: { kind: 'convert', target: sort as Nullable, operand: value.expr, loc, ...(message && { message }) },
+  };
 }
 
 export function declaredFunction(symbol: ts.Symbol | undefined, functions: Map<ts.Declaration, string>) {

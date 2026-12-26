@@ -148,6 +148,7 @@ export function negativeOrZero(xs: readonly int[]): int {
 - `xs.find((x) => x > 0)` gives an element or `undefined`, and `m.get(k)` gives a value or `undefined`. If the elements or values can be `undefined` themselves, the result does not show whether there was a match. Ask `findIndex` or `m.has(k)`.
 - `xs.includes(null)` and `xs.indexOf(undefined)` tell the two missing values apart.
 - `x!` is an obligation. If `x` can be missing, the check reports `x can be null` or `x can be undefined`. JavaScript code has no `!`, but a contract in a comment of a `.js` file can use it. What a type predicate such as `x is number` claims is checked in the same way. One that claims more, such as `x is 0 | 1`, is an error, and so is a cast such as `/** @type {0 | 1} */ (x)`. Test the value with `x === 0 || x === 1` instead.
+- A contract is about the value that is really there, also where TypeScript has narrowed the type. A comparison with `===` or `!==`, `??` or a condition takes a missing value as JavaScript does. Any other use, such as `x >= 1`, also claims that `x` is there. If a loop assigns `let x: int | undefined = 1`, write `@invariant x >= 1` or `@invariant x !== undefined` to use `x` in the loop and after it. If `x` can be missing before the loop or after an iteration, the check fails.
 - A caller can omit an argument for an optional parameter. For a function of a package, pass a value that is not `undefined`, because its declaration does not show whether the parameter has a default. A function whose result type includes `undefined` can end without a `return`.
 - Give a local that starts without a value a type, as in `let best: int | null = null`.
 - Arithmetic and templates need a value: `x + 1` with `x: number | null` reports `Compare it with null or undefined first`. A [condition](#values-as-conditions) takes a missing value as false.
@@ -173,7 +174,7 @@ export function firstWithin(xs: readonly (int | null)[], options: Options): int 
 - An `int[]` cannot stand for an `(int | null)[]`. Convert it with `const ys: readonly (int | null)[] = xs.map((x) => x)`.
 - In `xs.reduce((n: int, x) => ..., 0)` give the first parameter a type. TypeScript would give it the type of the elements.
 - A field that is absent and one that holds `undefined` are the same in a proof, because both read as `undefined`. This does not depend on `exactOptionalPropertyTypes`, so handle both. An argument with another record type must declare the optional field. Otherwise the check reports `The type of the argument needs a field ... of a supported type`.
-- A function of a package needs a value that is not `undefined` for an optional field too.
+- A function of a package needs a value that is not `undefined` for an optional field too. To pass a record `o` by name, prove that the field is there, with a test such as `if (o.b === undefined) return 0n` or with `@requires o.b !== undefined`. Otherwise the check reports `o.b can be undefined`.
 
 ### Values of any type
 
