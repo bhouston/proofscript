@@ -31,6 +31,8 @@ export type ModuleWrites = {
   redefined: Set<string>;
   /** What changes in a class that is known, as in `Object.assign(Counter.prototype, methods)`. */
   classes: ClassChange[];
+  /** Properties of the global object, such as `one` in `window.one = f`. A function of a script is one of them. */
+  globals: Map<string, ts.Node>;
 };
 
 /** Whether a change of a class can replace a member: a method, an accessor or a field. */
@@ -473,6 +475,7 @@ export function moduleWrites(file: ts.SourceFile): ModuleWrites {
     accessors: new Set(),
     redefined: new Set(),
     classes: [],
+    globals: new Map(),
   };
   const declared = new Set<string>();
 
@@ -484,6 +487,11 @@ export function moduleWrites(file: ts.SourceFile): ModuleWrites {
     writes.properties.add(key);
     if (value) store(key, value);
     if (!ownInstance(object)) writes.foreign.add(key);
+    // `window.one = one` keeps the function.
+    if (!globalObject(object) || (value && value !== 'unseen' && value.getText() === key)) return;
+    writes.globals.set(key, object);
+    const replaces = (node: ts.Statement) => ts.isFunctionDeclaration(node) && node.name?.text === key;
+    if (!ts.isExternalModule(file) && file.statements.some(replaces)) writes.bindings.add(key);
   }
   function unknownNames(object: ts.Expression, accessors: boolean) {
     const name = className(object);

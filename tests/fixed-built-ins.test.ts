@@ -220,6 +220,29 @@ test('a script that declares its own name of the global object', async () => {
   }
 });
 
+test('a function of a script that is replaced through the global object', async () => {
+  const module = js.slice(0, js.indexOf('/** @param {number} x\n * @returns {number}\n * @ensures result === Math'));
+  const calls = module.replace('same(x) { return x; }', 'calls(x) { return same(x); }');
+  const script = (module + calls).replaceAll('export ', '');
+  for (const code of [
+    'globalThis.same = () => 3;',
+    "globalThis['same'] = () => 3;",
+    'Object.assign(globalThis, { same: () => 3 });',
+    "Object.defineProperty(globalThis, 'same', { value: () => 3 });",
+    "Reflect.set(globalThis, 'same', () => 3);",
+  ]) {
+    for (const isolated of [true, false]) {
+      expect(await verified({ 'a.js': `${script}${code}\n` }, isolated), code).toEqual([]);
+      // A function of a module is no property of the global object.
+      expect(await verified({ 'a.js': `${module}${calls}${code}\n` }, isolated), code).toEqual(['calls', 'same']);
+    }
+  }
+  for (const isolated of [true, false])
+    expect(
+      await verified({ 'a.js': `${script}globalThis.same = same;\nglobalThis.app = () => 3;\n` }, isolated),
+    ).toEqual(['calls', 'same']);
+});
+
 test('a method that a class sets itself', async () => {
   for (const code of ['this.next = () => 2;', 'Object.assign(this, { next: () => 2 });']) {
     const source = js.replace('export class Counter {', `export class Counter {\n  constructor() { ${code} }`);
