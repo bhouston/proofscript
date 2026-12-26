@@ -211,12 +211,14 @@ function walk(
   // The name of a class expression has the type of the constructor.
   const instance = ts.isClassExpression(cls) ? type.getConstructSignatures()[0]?.getReturnType() : type;
   // TypeScript does not count a store as a declaration if the class declares the field, or with `??=`.
-  const stores: { field?: ts.Declaration; right: ts.Expression }[] = [];
+  const stores: { name: ts.MemberName | ts.StringLiteralLike; store: ts.BinaryExpression }[] = [];
   const collect = (node: ts.Node): void => {
     if (ts.isBinaryExpression(node) && storing.includes(node.operatorToken.kind)) {
       const left = unwrap(node.left);
-      const name = ts.isElementAccessExpression(left) ? left.argumentExpression : left;
-      stores.push({ field: checker.getSymbolAtLocation(name)?.valueDeclaration, right: node.right });
+      const name = ts.isElementAccessExpression(left)
+        ? left.argumentExpression
+        : ts.isPropertyAccessExpression(left) && left.name;
+      if (name && (ts.isMemberName(name) || ts.isStringLiteralLike(name))) stores.push({ name, store: node });
     }
     ts.forEachChild(node, collect);
   };
@@ -232,8 +234,11 @@ function walk(
     if (declared && (declared.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown) || nilOf(declared).undefined)) continue;
     const key = fieldName(property);
     fields.add(key);
-    const own = (property.declarations ?? []).filter(ts.isBinaryExpression);
-    for (const { right } of declared ? [] : [...own, ...stores.filter(({ field }) => field === d)]) {
+    const own: ts.BinaryExpression[] = (property.declarations ?? []).filter(ts.isBinaryExpression);
+    for (const { name, store } of declared ? [] : stores)
+      if (name.text === key && !own.includes(store) && checker.getSymbolAtLocation(name)?.valueDeclaration === d)
+        own.push(store);
+    for (const { right } of declared ? [] : own) {
       const stored = checker.getTypeAtLocation(right);
       // Such a field is never used as a number, and `this.data.count` throws without a value.
       const nilOrObject = ts.TypeFlags.Object | ts.TypeFlags.Null | ts.TypeFlags.Undefined;
