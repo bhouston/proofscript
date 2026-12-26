@@ -94,7 +94,7 @@ function splitOfLocal({ checker }: Lowering, node: ts.Expression): ts.CallExpres
 }
 const splitSource = (name: string) => name + '#split';
 
-/** `const parts = s.split(',')`. The local keeps the string, and each read of the array becomes a read of the string. */
+/** `const parts = s.split(',')`. The local keeps the string for reads of one part, and the array if another use needs it. */
 export function splitLocal(
   lowering: Lowering,
   d: ts.VariableDeclaration,
