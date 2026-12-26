@@ -79,7 +79,15 @@ import {
 } from './lower-records.js';
 import { arrayValue, count, iterate, push, recordCall, reduce, search } from './lower-arrays.js';
 import { assign, variables } from './lower-locals.js';
-import { literalResult, noElement, recordResult, resultPath, returnedRecords, sameElement } from './record-results.js';
+import {
+  chained,
+  literalResult,
+  noElement,
+  recordResult,
+  resultPath,
+  returnedRecords,
+  sameElement,
+} from './record-results.js';
 import { forLoop, forOf, measure, whileLoop } from './lower-loops.js';
 import { functionCall, rangedParameters } from './lower-calls.js';
 import { tableRead, wholeTable } from './lower-tables.js';
@@ -651,10 +659,19 @@ function returned(lowering: Lowering, value: ts.Expression, scope: Scope, loc: L
   const { fn } = lowering;
   if (fn.recordResult) return returnedRecords(lowering, value, scope, fn.recordResult);
   if (fn.arrayResult) {
-    const array = arrayValue(lowering, value, scope, executable, fn.arrayResult, true);
+    const before: Stmt[] = [];
+    const array = arrayValue(
+      lowering,
+      value,
+      scope,
+      executable,
+      fn.arrayResult,
+      true,
+      chained(lowering, scope, before),
+    );
     if (!array)
       fail(value, 'Expected an array binding, a dense literal, map, filter, slice or an array-returning call');
-    return [{ loc, kind: 'return', expr: array.expr }];
+    return [...before, { loc, kind: 'return', expr: array.expr }];
   }
   if (fn.fields) {
     const fields = recordValues(value, fn.fields, (e, sort) => lowering.expected(e, scope, executable, sort), fail);
@@ -1602,9 +1619,7 @@ export function lower(
           proofOnly(node) ||
           (float64 && !numericPolicy.mixed)
         );
-        const recordsResult = first
-          ? recordResult(node.type ?? ts.getJSDocReturnType(node), checker, numericPolicy)
-          : undefined;
+        const recordsResult = first ? recordResult(node, result, checker, numericPolicy) : undefined;
         // TypeScript accepts any object here, but only inline type syntax declares record fields.
         const returnTag = !node.type && !arrayResult && !recordsResult && ts.getJSDocReturnTag(node);
         if (returnTag && result.getProperties().length && result.symbol?.flags & ts.SymbolFlags.TypeLiteral)

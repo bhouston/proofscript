@@ -93,7 +93,7 @@ export function nullableShape(
   type: ts.TypeNode | undefined,
   checker: ts.TypeChecker,
   policy: Policy,
-  reading: Reading,
+  reading?: Reading,
 ) {
   let given = type;
   while (given && (ts.isParenthesizedTypeNode(given) || ts.isJSDocNullableType(given) || ts.isJSDocOptionalType(given)))
@@ -111,8 +111,9 @@ export function recordDeclaration(node: ts.Node, checker: ts.TypeChecker): boole
   if (ts.isInterfaceDeclaration(node)) return !!node.heritageClauses || node.members.length > 0;
   try {
     if (!ts.isTypeAliasDeclaration(node)) return false;
-    const union = taggedShape(node.type, checker, { mixed: false, floating: true, defaultSort: 'float64' });
-    return !!union || !!members(node.type, checker)?.list.length;
+    const policy: Policy = { mixed: false, floating: true, defaultSort: 'float64' };
+    if (taggedShape(node.type, checker, policy) || members(node.type, checker)?.list.length) return true;
+    return !!nullableShape(node.type, checker, policy);
   } catch {
     return false;
   }

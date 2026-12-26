@@ -141,6 +141,15 @@ test.each<[string, string, Files]>([
   }
 });
 
+test('an imported alias can name an object type beside undefined', async () => {
+  const main = `import { ensures } from '@rattlescript/core';
+import type { Item, Match } from './b.js';
+export function f(xs: readonly Item[]): Match { ensures((r: Match) => r === undefined || r.n > 1); return xs.find((x) => x.n > 1); }
+export function g(x: Match): number { ensures((r: number) => r > 1); return x === undefined ? 2 : x.n; }`;
+  const b = 'export interface Item { readonly n: number }\nexport type Match = Item | undefined;';
+  expect(await check({ 'a.ts': main, 'b.ts': b })).toEqual({ verified: ['f'], messages: ['Postcondition failed'] });
+});
+
 test.each([
   ['a union with a RegExp', 'export type T = string | RegExp;', 'Expected bigint, number, boolean or string'],
   ['a tuple', 'export type T = readonly [number, number];', 'Expected bigint, number, boolean or string'],
