@@ -23,7 +23,7 @@ rts build clamp.rts
 node --input-type=module -e "import { clamp } from './build/clamp.js'; console.log(clamp(12n, 0n, 10n))"
 ```
 
-`rts build` writes to a `build` folder in the current directory, or to the folder given with `--outDir`. The last command prints `10n`. Open `build/clamp.js` to see what ships. The contract is now a JSDoc comment, and the assertion is gone.
+`rts build` writes to a `build` folder in the current directory, or to the folder given with `--outDir`, and prints the path of each file it writes. The folder of a source does not matter: `rts build /tmp/e.rts` writes `build/e.js` here too. Two sources with the same name in one build are an error, but a later build replaces the files of an earlier one. The last command prints `10n`. Open `build/clamp.js` to see what ships. The contract is now a JSDoc comment, and the assertion is gone.
 
 ```js
 /**

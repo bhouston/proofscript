@@ -388,9 +388,16 @@ export interface CompileReport extends Report {
   outputs: Output[];
 }
 
-function distinct(names: string[]) {
-  if (new Set(names.map((name) => name.toLowerCase())).size < names.length)
-    throw new Error('Duplicate output file names');
+function distinct(outputs: { name: string; source: string }[]) {
+  const sources = new Map<string, string>();
+  for (const { name, source } of outputs) {
+    const other = sources.get(name.toLowerCase());
+    if (other)
+      throw new Error(
+        `Duplicate output file names: ${other} and ${source} both compile to ${name}.js. Rename one, or build them separately into different folders`,
+      );
+    sources.set(name.toLowerCase(), source);
+  }
 }
 
 /**
@@ -415,9 +422,9 @@ export async function compile(paths: string[], config: CompileOptions = {}): Pro
   const native = sources.filter((file) => file.endsWith('.rts'));
   if (native.length < sources.length && !config.checkedExports)
     throw new Error('Build expects .rts source files. Other files need checked exports');
-  distinct(native.map((path) => basename(path)));
+  distinct(native.map((source) => ({ name: basename(source, '.rts'), source })));
   const report = await analyze(paths, true, config);
-  distinct(report.outputs.map(({ name }) => name));
+  distinct(report.outputs);
   return report;
 }
 
