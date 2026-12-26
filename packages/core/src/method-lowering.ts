@@ -385,7 +385,7 @@ function lowerWith(
   function classSequences(type: ClassRef) {
     if (!methods.invariants(type).some(({ comment }) => sequenceClause.test(String(comment)))) return;
     const { copy, checker } = withContracts(sources, methods.resolve(type));
-    return sequencePaths((copy.members.at(-1) as ts.MethodDeclaration).body!, checker, storedIn(type));
+    return sequencePaths((copy.members.at(-1) as ts.MethodDeclaration).body!, checker);
   }
 
   function field(name: string, declared: Declared, node: ts.Node) {

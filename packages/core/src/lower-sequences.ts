@@ -34,7 +34,7 @@ export type Slot = (key: Key, declared: Omit<HeapField, 'name'>) => void;
  * The paths of the fields that the preconditions in a body declare as arrays of records and as their capacities.
  * `stored` gives the path of the field behind a getter.
  */
-export function sequencePaths(body: ts.Block, checker: ts.TypeChecker, stored: (path: string) => string) {
+export function sequencePaths(body: ts.Block, checker: ts.TypeChecker, stored = (path: string) => path) {
   const arrays = new Set<string>();
   const capacities = new Set<string>();
   // Only a condition that always holds declares something.
