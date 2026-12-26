@@ -88,7 +88,7 @@ export function variables(lowering: Lowering, list: ts.VariableDeclarationList, 
     const sort = !annotation
       ? initial.sort
       : lowering.nullable
-        ? scalarSort(type, d, annotation, checker, policy)
+        ? scalarSort(type, d, annotation, checker, policy, true)
         : declared(primitive(type, d), annotation, checker, policy);
     if (!sortParts(sort).base)
       fail(d, 'Declare the type of a local that starts without a value, such as number | null');

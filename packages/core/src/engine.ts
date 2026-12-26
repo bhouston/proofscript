@@ -38,7 +38,10 @@ import {
   safe,
   slicePosition,
   stringLiteral,
+  classTest,
+  isDate,
   tags,
+  timeOf,
   type AnyTerm,
   type Apart,
   type NullableTerm,
@@ -900,12 +903,27 @@ class Execution {
     if (!e.operand) return this.ctx.Bool.const('#defined ' + e.of);
     const value = this.untyped(this.anyExpr(e.operand, env, path), e.loc);
     if (e.test === 'typeof') return e.of === 'object' ? hasTag(value, 'object', 'null') : hasTag(value, e.of);
-    // Nothing is known of the answer, except that one object always gets the same one.
-    if (!value.identity) return this.ctx.Bool.val(false);
-    const answers = this.ctx.Array.const(`#${e.test} ${e.of}`, value.identity.sort, this.ctx.Bool.sort());
-    // The Proxy of an array has the type 'object' too.
-    const kinds = e.test === 'isArray' ? ['object'] : ['object', 'function'];
-    return hasTag(value, ...kinds).and(answers.select(value.identity) as Bool);
+    return classTest(value, e.test, e.of);
+  }
+
+  /** The time value of a Date, or of `new Date(x)`. */
+  private dateValue(e: Extract<Expr, { kind: 'date' }>, env: Env, path: Bool): fp.FloatTerm {
+    const value = this.untyped(this.anyExpr(e.operand, env, path), e.loc);
+    const date = isDate(value);
+    const kinds = e.of === 'new' ? ['number', 'string'] : [];
+    this.queries.push({
+      loc: e.loc,
+      message: `${named(e.operand)} can be something other than ${kinds.length ? 'a number, a string or a Date' : 'a Date'}`,
+      formula: path.and(date.or(hasTag(value, ...kinds)).not()),
+    });
+    let { z } = fp.dateTime(timeOf(value));
+    if (e.of === 'time') return fp.floating(z);
+    // The parser is not modelled, and it uses the time zone of the host, which can change.
+    const parsed = value.views.string && this.symbol('float64', 'parsed' + this.fresh++);
+    if (parsed) z = this.ctx.If(hasTag(value, 'string'), fp.dateTime(parsed.z as FP).z, z);
+    const { number } = value.views;
+    if (number) z = this.ctx.If(hasTag(value, 'number'), fp.timeClip((number as fp.FloatTerm).z), z);
+    return fp.floating(z);
   }
 
   /**
@@ -2076,6 +2094,8 @@ class Execution {
       }
       case 'test':
         return bool(this.typeTest(e, env, path));
+      case 'date':
+        return this.dateValue(e, env, path);
       case 'conditional': {
         const value = evaluate(e.test);
         const test = predicate(value, loc);
@@ -2192,6 +2212,9 @@ class Execution {
             return fp.trig(this.ctx, e.method, args);
           }
           if (e.method === 'fround' && terms[0].binary32) return terms[0];
+          const { choices } = terms[0] as fp.FloatTerm;
+          if (choices && ['floor', 'ceil', 'trunc', 'round', 'sign', 'abs'].includes(e.method))
+            return fp.choose(this.ctx, choices, Math[e.method as 'floor']);
           const value = e.method === 'fround' ? fp.fround(args[0]) : fp.math(this.ctx, e.method, args);
           if (e.method === 'fround' && value) return { ...fp.floating(value), binary32: true };
           if (!value) throw new Unsupported(loc, 'Unsupported float64 Math.' + e.method);
@@ -2811,6 +2834,25 @@ class Execution {
     }
   }
 
+  /** What a getter of a Date gives. Its contract can list the values, as for a month. */
+  private getter({ ensures }: ExternalCall['spec'], invalid: Bool): fp.FloatTerm {
+    const parts = (e: Expr): Expr[] =>
+      e.kind === 'binary' && e.op === '||' ? [...parts(e.left), ...parts(e.right)] : [e];
+    const values =
+      ensures.length === 1
+        ? parts(ensures[0])
+            .slice(1)
+            .map((e) => e.kind === 'binary' && e.op === '===' && e.right.kind === 'literal' && e.right.value)
+        : [];
+    const name = 'getter' + this.fresh;
+    if (!values.length || values.some((value) => typeof value !== 'number'))
+      return this.symbol('float64', name) as fp.FloatTerm;
+    const position = this.ctx.Int.const(name);
+    // The assumption about NaN makes the position one of the list for a valid date.
+    const choices = values.map((value, i) => ({ test: invalid.not().and(position.eq(i)), value: value as number }));
+    return fp.choose(this.ctx, choices);
+  }
+
   private external(call: ExternalCall, caller: Env, path: Bool): Term | undefined {
     const { spec, receiver, loc } = call;
     this.guard(call, caller, path);
@@ -2843,13 +2885,16 @@ class Execution {
       spec.params.length === fp.trigArity(method) &&
       spec.params.every((p) => p.sort === 'float64');
     if (abstractTrig) this.hasExpensiveMath = true;
-    const result = abstractTrig
-      ? fp.trig(
-          this.ctx,
-          method,
-          spec.params.map((p) => (env.get(p.name) as fp.FloatTerm).z),
-        )
-      : this.symbol(this.termSort(spec.sort), 'external' + this.fresh);
+    const invalid = call.date && fp.classify('isNaN', this.expr(call.date, caller, path) as fp.FloatTerm);
+    const result = invalid
+      ? this.getter(spec, invalid)
+      : abstractTrig
+        ? fp.trig(
+            this.ctx,
+            method,
+            spec.params.map((p) => (env.get(p.name) as fp.FloatTerm).z),
+          )
+        : this.symbol(this.termSort(spec.sort), 'external' + this.fresh);
     this.fresh++;
     if (result.sort === 'number')
       this.queries.push({ source: { kind: 'external', name: spec.name }, assume: path.implies(safe(result.z)) });
@@ -2863,6 +2908,10 @@ class Execution {
         source: { kind: 'external', name: spec.name },
         assume: path.implies(result.z.eq(fp.fround(result.z))),
       });
+    if (invalid) {
+      const same = fp.classify('isNaN', result as fp.FloatTerm).eq(invalid);
+      this.queries.push({ source: { kind: 'external', name: spec.name }, assume: path.implies(same) });
+    }
     env.set('result', result);
     for (const post of spec.ensures) {
       const test = predicate(this.expr(post, env, path), post.loc);

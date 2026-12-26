@@ -13,7 +13,7 @@ import { simplestModel, type Special } from './simplest-model.js';
 import { defaultTimeoutMs, limitSolver, resourceCount, resourceLimits, simplerTimeoutMs } from './solver-limits.js';
 import { showString } from './strings.js';
 import { shows } from './tagged-unions.js';
-import { bool, tags, type AnyTerm, type Term } from './terms.js';
+import { bool, isDate, tags, timeOf, type AnyTerm, type Term } from './terms.js';
 import { queryDuration, sampleClock } from './verified-clock.js';
 import type { Settings } from './settings.js';
 import type { QueryTiming } from './verify.js';
@@ -90,6 +90,8 @@ function display(ctx: Context, model: Model, term: AnyTerm | Coll): string {
     if (tag === 'undefined' || tag === 'null') return tag;
     const view = term.views[tag];
     if (view) return display(ctx, model, view) + (tag === 'bigint' ? 'n' : '');
+    if (ctx.isTrue(model.eval(isDate(term), true)))
+      return `new Date(${fp.displayFloat(ctx, model, fp.dateTime(timeOf(term)).z)})`;
     return `${tag} ${term.identity ? evaluated(term.identity) : ''}`.trim();
   }
   if (term.sort === 'nullable') {

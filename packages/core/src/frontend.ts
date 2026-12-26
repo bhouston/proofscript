@@ -71,6 +71,7 @@ import { functionCall, rangedParameters } from './lower-calls.js';
 import { tableRead, wholeTable } from './lower-tables.js';
 import { conversion, mathCall, numberConstant } from './lower-math.js';
 import { switchStatement } from './lower-switch.js';
+import { dateValue } from './lower-dates.js';
 import { known, typeTest } from './lower-unknown.js';
 import { refuseFeatures } from './refused-features.js';
 import { claimsNever, recordDeclaration, taggedShape, takesNever } from './tagged-unions.js';
@@ -103,6 +104,7 @@ import { checkOverloads } from './overloads.js';
 import {
   arraySort,
   checkClaims,
+  hasDate,
   knownSort,
   nilOf,
   scalarUnion,
@@ -117,8 +119,10 @@ import { isLemma, isNative, proofOnly, refinement } from './syntax.js';
 import { builtIn, javascriptFile, relativePath } from './extensions.js';
 import {
   arrayOf,
+  children,
   declaredName,
   elementSort,
+  expressions,
   isArray,
   isCollection,
   isGeneric,
@@ -368,7 +372,7 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
     if (ts.isNonNullExpression(node)) {
       const value = lowering.expression(node.expression, scope, mode);
       if (value.sort === 'unknown') {
-        const kinds = scalarUnion(checker.getTypeAtLocation(node)) ?? fail(node, untested('!'));
+        const kinds = scalarUnion(checker.getTypeAtLocation(node), undefined, true) ?? fail(node, untested('!'));
         return oneOf(lowering, value.expr, kinds, `${node.expression.getText()} can be null or undefined`);
       }
       return narrowTo(value, sortParts(value.sort).base ?? fail(node, 'Expected a value before !'));
@@ -419,7 +423,9 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
         expr: differs ? present : { kind: 'unary', op: '!', operand: present, loc },
       };
   }
-  const tested = lowering.nullable ? typeTest(lowering, node, scope, mode) : undefined;
+  const tested = lowering.nullable
+    ? (typeTest(lowering, node, scope, mode) ?? dateValue(lowering, node, scope, mode))
+    : undefined;
   if (tested) return tested;
   const simple = scalar(
     node,
@@ -647,6 +653,13 @@ function thrown(lowering: Lowering, node: ts.ThrowStatement, scope: Scope): Stmt
   return { loc: location(node), kind: 'throw', values: message ? parts(message) : [] };
 }
 
+/** Whether a function uses the time value of a Date. */
+function readsDate({ requires, ensures, body }: Fn): boolean {
+  const reads = (e: Expr): boolean => e.kind === 'date' || children(e).some(reads);
+  const own = [...requires, ...ensures.map(({ expr }) => expr), ...[...statements(body)].flatMap(expressions)];
+  return own.some(reads);
+}
+
 /** The first use of a binding that passes the test. */
 function mention(
   node: ts.Node,
@@ -752,6 +765,8 @@ function statement(lowering: Lowering, node: ts.Statement, scope: Scope): Stmt[]
     if (pushed) return pushed;
     const method = external(lowering, call, scope, executable);
     if (method) return [method];
+    // This names the problem with a call of `date.setHours(0)`.
+    if (lowering.nullable) dateValue(lowering, call, scope, executable);
     if (!call.questionDotToken && marker(checker, call) === 'assert' && call.arguments.length === 1) {
       const arg = call.arguments[0]!;
       // An `@assert` comment has the form `(condition) ? true : false`.
@@ -1370,6 +1385,11 @@ export function lower(
             callback = id;
             continue;
           }
+          const given = checker.getTypeAtLocation(param);
+          const union = scalarUnion(given, undefined, true);
+          const dated = hasDate(given);
+          if (dated && external)
+            fail(param, 'it takes a Date, and its declaration does not show that it leaves the Date unchanged');
           // A pack describes its own type and the standard library's, not one of
           // the same name that the project declares, even in a `.d.ts` file.
           const library =
@@ -1377,19 +1397,20 @@ export function lower(
             ts.isTypeReferenceNode(type) &&
             ts.isIdentifier(type.typeName) &&
             !type.typeArguments &&
+            !dated &&
             !checker.getSymbolAtLocation(type.typeName)?.declarations?.some((d) => foreign(d, libs))
               ? libs.get(type.typeName.text)
               : undefined;
           if (float64 && !numericPolicy.mixed && library)
             fail(param, 'Library object parameters are unsupported in float64 mode');
           if (library?.intrinsics) fail(param, 'Static intrinsic objects cannot be parameters');
-          const shape = library
-            ? undefined
-            : external
-              ? packageRecord(param, type, checker, numericPolicy)
-              : (taggedShape(type, checker, numericPolicy) ?? recordShape(type, checker, numericPolicy));
+          const shape =
+            library || dated
+              ? undefined
+              : external
+                ? packageRecord(param, type, checker, numericPolicy)
+                : (taggedShape(type, checker, numericPolicy) ?? recordShape(type, checker, numericPolicy));
           const elements = library || shape ? undefined : elementShape(type, checker, numericPolicy);
-          const given = checker.getTypeAtLocation(param);
           // The checker does not know the type of a library object.
           const omitted =
             !param.initializer &&
@@ -1422,7 +1443,6 @@ export function lower(
               numericAnnotationName(type, checker) !== 'NormalizedFloat';
             const sort = integer ? 'number' : annotated;
             // The requirement of a union without undefined makes each call pass a value.
-            const union = scalarUnion(given);
             const passed = !!union && !!type && !omitted && !nilOf(checker.getTypeFromTypeNode(type)).undefined;
             if (sort === 'unknown' && (param.initializer || external) && !passed) {
               const what = union ? 'A union of scalar types with undefined' : 'A parameter of type unknown or any';
@@ -1694,6 +1714,9 @@ export function lower(
       } catch (e) {
         fail(declaration, (e as Error).message);
       }
+      // The source does not name the method that + and < call.
+      if (foreignNames.has('valueOf') && readsDate(fn))
+        fail(declaration, 'valueOf of a Date may be replaced: code that is not checked writes to this name');
       const member = builtinUse(declaration, checker, constants, foreignNames);
       if (member) fail(member, `${member.getText()} may be replaced: code that is not checked writes to this name`);
     });

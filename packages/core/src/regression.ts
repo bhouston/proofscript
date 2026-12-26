@@ -33,6 +33,10 @@ function render(expr: Expr, bindings: Map<string, string>): string | undefined {
       if (expr.test === 'typeof') return `(typeof ${operand} === ${JSON.stringify(expr.of)})`;
       return expr.test === 'isArray' ? `Array.isArray(${operand})` : `(${operand} instanceof ${expr.of})`;
     }
+    case 'date': {
+      const operand = print(expr.operand);
+      return operand && `new Date(${operand}).getTime()`;
+    }
     case 'var':
       return bindings.get(expr.name);
     case 'unary': {

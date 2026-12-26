@@ -162,6 +162,8 @@ export interface ExternalCall {
   /** Can be shorter than the parameters, if the others are optional. */
   args: Expr[];
   guard?: Guard;
+  /** The time value of the receiver, if it is a Date. The result is NaN exactly if this is. */
+  date?: Expr;
 }
 /**
  * Boolean inputs that must be true before a value can be read: the `ok` of a record result, or a
@@ -183,6 +185,8 @@ export type Expr = { loc: Location } & (
   // A test of the type of an unknown value. `of` is the text that typeof gives, or the name of a global class. `defined`
   // asks whether that global exists, and has no operand.
   | { kind: 'test'; test: 'typeof' | 'instanceof' | 'isArray' | 'defined'; of: string; operand?: Expr }
+  // The time value of a Date, or of `new Date(x)` for a number, a string or a Date. Oblige the operand to be one.
+  | { kind: 'date'; of: 'time' | 'new'; operand: Expr }
   | { kind: 'var'; name: string; guard?: Guard }
   // `==`, `!=` and `??` have an operand that can be null or undefined. Other operands compare with `===` and `!==`.
   | { kind: 'binary'; op: string; left: Expr; right: Expr }
@@ -292,6 +296,7 @@ export function mapChildren(e: Expr, f: (child: Expr) => Expr): Expr {
     case 'new':
       return e;
     case 'external':
+      return { ...e, args: e.args.map((x) => f(x)), ...(e.date && { date: f(e.date) }) };
     case 'math':
     case 'string':
     case 'sequence':
@@ -306,6 +311,7 @@ export function mapChildren(e: Expr, f: (child: Expr) => Expr): Expr {
     case 'slice':
       return { ...e, ...(e.from && { from: f(e.from) }), ...(e.to && { to: f(e.to) }) };
     case 'convert':
+    case 'date':
     case 'unary':
     case 'increase':
       return { ...e, operand: f(e.operand) };
