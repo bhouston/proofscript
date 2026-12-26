@@ -5,6 +5,7 @@ import {
   generic,
   isAny,
   literalValues,
+  nilOf,
   primitive,
   refuseFalsy,
   reliedOn,
@@ -69,6 +70,20 @@ export interface Use {
   array?: boolean;
   /** Only whether the value is true matters. */
   condition?: boolean;
+}
+
+/**
+ * Whether an expression names an array, a Map or a Set. It is true as a condition and equals neither null nor undefined.
+ * A record is left out, because TypeScript accepts the false value '' for a type such as { length: number }.
+ */
+export function neverMissing(lowering: Lowering, node: ts.Expression, scope: Scope): boolean {
+  if (ts.isParenthesizedExpression(node)) return neverMissing(lowering, node.expression, scope);
+  if (!ts.isIdentifier(node)) return false;
+  const { checker, recordParams } = lowering;
+  const nil = nilOf(checker.getTypeAtLocation(node));
+  if (nil.null || nil.undefined) return false;
+  const sort = scope.get(lowering.irName(node));
+  return isArray(sort) || isCollection(sort) || !!recordParams.get(checker.getSymbolAtLocation(node)!)?.array;
 }
 
 // Recognize the local binding (including import aliases), never the spelling
@@ -538,7 +553,8 @@ export class Lowering {
         node,
         'TypeScript finds that no value can get here, which the checker does not prove. If that is right, write a throw here',
       );
-    refuseFalsy(node, this.checker, sortParts(value.sort).base === 'number', proved);
+    const integer = sortParts(value.sort).base === 'number';
+    refuseFalsy(node, this.checker, integer, proved, (left) => neverMissing(this, left, scope));
     // TypeScript accepts it for a type such as 0 | 1, but no sort does.
     if (isAny(type) && value.sort !== 'unknown') return { sort: 'unknown', expr: convert(value, 'unknown', node) };
     return value;
