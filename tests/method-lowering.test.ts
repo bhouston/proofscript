@@ -2209,6 +2209,9 @@ class Model {
   const P = '@returns {Point}\n@ensures ';
   const loop = 'for (let i = 0; i < 3; i++) { invariant(i >= 0 && i <= 3 && temp.x === 1); this.size = i; }';
 
+  // The shape of Ray.distanceSqToPoint in Three.js.
+  const again = (second: string) => `const x = temp.set(p.x).x; if (x < 0) return 0; ${second} return temp.x;`;
+
   test.each([
     ['keeps what the method writes', N + 'result === 3', 'temp.set(3); return temp.x;'],
     ['is none of the other objects', B + '!result', 'return temp === this.at || p === temp || temp === other;'],
@@ -2221,6 +2224,16 @@ class Model {
     ['is the same one in a called method', N + 'result === 4', 'temp.set(9); return this.twice(temp);'],
     ['can be read in a loop', N + 'result === 1', `temp.x = 1; ${loop} return temp.x;`],
     ['can hold constants', N + 'result === 1001', 'return axis.x + axis.y;'],
+    [
+      'can be written again after an early return',
+      N + 'p.x < 0 ? result === 0 : Object.is(result, this.at.x)',
+      again('temp.set(this.at.x);'),
+    ],
+    [
+      'can be written first after an early return',
+      N + 'result === 1 || test',
+      'if (test) return 0; temp.x = 1; return temp.x;',
+    ],
     ['need not be the result', P + 'result === p', 'let q = temp.set(1); q = p; return q;'],
   ])('%s', async (_, contract, body) => {
     expect(await check(source(contract, body), 'Model.use')).toBeUndefined();
@@ -2251,6 +2264,24 @@ class Model {
       'Postcondition failed',
       N + 'result === 9',
       'temp.x = 9; this.twice(p); return temp.x;',
+    ],
+    [
+      'keeps the first write if there is no second one',
+      'Postcondition failed',
+      N + 'p.x < 0 ? result === 0 : Object.is(result, this.at.x)',
+      again(''),
+    ],
+    [
+      'is not written on a path after an early return',
+      'The field x can have no value here',
+      N + 'true',
+      'if (this.size < 0) return 0; if (test) temp.x = 1; return temp.x;',
+    ],
+    [
+      'gets nothing from the path that returns',
+      'The field x can have no value here',
+      N + 'true',
+      'if (test) { temp.x = 1; return temp.x; } return temp.x;',
     ],
     [
       'cannot be the result',
