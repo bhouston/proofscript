@@ -435,3 +435,20 @@ export function part(x: Partial<Child>): string { return x.a!; }`);
   expect(verified).toEqual(['box', 'child']);
   expect(messages).toEqual(['x.a can be undefined']);
 });
+
+test('a nested pattern does not read the declared type of a field that a mapped type changes', async () => {
+  const { verified, messages } = await check(`import type { uint8 } from '@rattlescript/core';
+interface P { n: Record<'r', uint8> }
+type To<T, V> = { [K in keyof T]: V };
+/** @ensures result <= 255 */
+export function same({ n: { r } }: Pick<P, 'n'>): number { return r; }
+/** @ensures result <= 255 */
+export function wider({ n: { r } }: To<P, Record<'r', number>>): number { return r; }
+/** @ensures result */
+export function missing({ n: { r } }: To<P, Partial<Record<'r', number>>>): boolean { return typeof r === 'number'; }
+/** @ensures result */
+export function other({ n: { r } }: Readonly<To<P, Record<'r', bigint>>>): boolean { return typeof r === 'number'; }`);
+  expect(verified).toEqual(['same']);
+  expect(messages).toHaveLength(3);
+  for (const message of messages) expect(message).toMatch(/^A destructured parameter needs/);
+});

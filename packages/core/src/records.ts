@@ -833,8 +833,10 @@ export function patternShape(
   type: ts.TypeNode | undefined,
   checker: ts.TypeChecker,
   policy: Policy,
-  found = type && members(type, checker),
+  parent?: Member,
 ): Shape {
+  // A mapped type can change the type of a field, so a nested pattern never falls back to the declared type.
+  const found = parent ? membersIn(parent, checker) : type && members(type, checker);
   if (type && !found) refuseObjects(checker.getTypeFromTypeNode(type), pattern);
   if (!found)
     return unsupported(
@@ -864,7 +866,7 @@ export function patternShape(
       if (!prop || !isData(prop) || member.optional) return missingField(element, prop, checker, member);
       if (isClassField(prop)) plainField(prop, memberName(prop)!, checker);
       if (member.problem) unsupported(element, member.problem);
-      return [{ name: key, sort: patternShape(name, typeOf(prop), checker, policy, membersIn(member, checker)) }];
+      return [{ name: key, sort: patternShape(name, typeOf(prop), checker, policy, member) }];
     }
     // The pattern reads the field, whether the function uses the name or not.
     if (!member || ts.isAccessor(member.node)) return missingField(element, prop, checker, member);
