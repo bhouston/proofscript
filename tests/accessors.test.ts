@@ -403,7 +403,7 @@ test.each([
   [
     'this._instanceInfo = [];',
     'this._instanceInfo = new Proxy([], {});',
-    /^Cannot tell whether length is a data field/,
+    /^Cannot resolve Proxy, so length may be an accessor/,
   ],
   ['{Array<number>}', '{Float32Array}', /^Field _availableInstanceIds is declared as Float32Array but holds \[\]/],
   ['{Array<number>}', '{?Array<number>}', /^A nullable field is not a number/],

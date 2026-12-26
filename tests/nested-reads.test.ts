@@ -110,7 +110,12 @@ test.each([
     `const Inner = ${inner(stateful).replace('Inner', '')};\n` + outer('Inner'),
     'Cannot resolve Inner',
   ],
-  ['a missing class', outer('', 'new Missing()'), unknown + 'new Missing()'],
+  ['a missing class', outer('', 'new Missing()'), 'Cannot resolve Missing, so count may be an accessor. Import'],
+  [
+    'a declared class that is missing',
+    outer('Missing', 'null'),
+    'Cannot resolve Missing, so count may be an accessor. Import',
+  ],
   ['an unknown value', outer('', 'input'), unknown + 'input'],
   ['a call', outer('', 'make()'), unknown + 'make()'],
   ['a conditional value', imported + outer('', 'input ? null : new Inner()'), unknown + 'new Inner()'],
@@ -222,20 +227,20 @@ test.each([
   expect(diagnostics[0]?.message).toContain(message);
 });
 
-// `this.node.gain.value` reads `gain` from a Node, whose class is not at hand.
+// `this.node.gain.value` reads `gain` from a browser object, whose class is not at hand.
 const node = (cls: string) =>
   `import { Inner } from './inner.js';
 export class Outer {
   constructor() {
-    /** @type {Node} */
+    /** @type {GainNode} */
     this.node = null;
-  }${read('this.node.data.count')}
+  }${read('this.node.gain.count')}
 ${cls}`;
-const store = '{ set() { this.data = new Inner(); } }';
+const store = '{ set() { this.gain = new Inner(); } }';
 
 test.each([
-  ['of that name', `class Sub extends Node ${store}`],
-  ['derived from one of that name', `class Mid extends Node {}\nclass Sub extends Mid ${store}`],
+  ['of that name', `class Sub extends GainNode ${store}`],
+  ['derived from one of that name', `class Mid extends GainNode {}\nclass Sub extends Mid ${store}`],
   ['with another base that cannot be found', `class Sub extends Other ${store}`],
   ['with a computed base', `class Sub extends mixin(Inner) ${store}`],
   ['with a circular base', `class A extends B ${store}\nclass B extends A {}`],
@@ -286,8 +291,10 @@ test.each([
   ],
   ['a deletion', make('o.data = new Inner(); delete o.data;')],
   [
-    'a declared type that cannot be found',
-    imported + outer('Unknown', 'null') + '\nexport function make(o, input) { [o.data] = input; return o; }',
+    'a declared browser type',
+    imported +
+      outer('GainNode', 'null', 'channelCount') +
+      '\nexport function make(o, input) { [o.data] = input; return o; }',
   ],
 ])('verifies a nested read when the module stores %s', async (_, source) => {
   expect(await check(source, plain)).toEqual({ verified: ['Outer.total'], diagnostics: [] });

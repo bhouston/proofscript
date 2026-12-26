@@ -233,9 +233,9 @@ test('a base class must be known not to intercept the field', async () => {
   );
 });
 
-// Each feature must work in a method that also uses an object of an unknown class or a string with listed values.
+// Each feature must work in a method that also uses an object of a browser type or a string with listed values.
 test.each([
-  ['a missing class', '@param {Missing|Unknown} p', 'p', 'this.y = p.x;', 'Object.is(this.y, old(p.x))'],
+  ['a browser type', '@param {DOMPoint|DOMRect} p', 'p', 'this.y = p.x;', 'Object.is(this.y, old(p.x))'],
   ['an object', '@param {Object} p', 'p', 'this.options = p;', 'this.options === p'],
   ['listed strings', '@returns {Loader}', '', "this.mode = 'low';", "this.mode === 'low'"],
 ])('combines %s with other features', async (_, tag, params, body, claim) => {

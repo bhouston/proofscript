@@ -98,6 +98,9 @@ export function generate(seed: number): Program {
   const nil = `${integer} | null | undefined`;
   // One seed in four can read an array of records. The programs of the other seeds do not depend on this.
   const listed = mode !== 'float64' && random(seed + 2_000_003)() < 0.25;
+  // Lookup tables in module constants have a stream of their own too.
+  const contents = random(seed + 3_000_003);
+  const tables = mode !== 'float64' && contents() < 0.3;
   const stored: Kind = nullable && chance(0.5) ? 'nil' : 'int';
   const types: Record<Kind, string> = {
     int: integer,
@@ -283,6 +286,15 @@ export function generate(seed: number): Program {
           if (sets.length) options.push(() => `${pick(sets).name}.size`);
           if (records.length) options.push(() => `${pick(records).name}.${pick(['x', 'a'])}`);
           if (constant && !visible().some((x) => x.name === 'LIMIT')) options.push(() => 'LIMIT');
+          if (tables)
+            options.push(
+              () => `(T_MAP.get(${sub('int')}) ?? ${sub('int')})`,
+              () => `(T_LIST[${sub('int')}] ?? ${sub('int')})`,
+              () => (chance(unsafe) ? `T_LIST[${sub('int')}]` : 'T_LIST.length'),
+              () => `(Object.hasOwn(T_ROW, ${sub('str')}) ? T_ROW.a : T_ROW['1'])`,
+              () => `(T_ROW[${chance(0.5) ? sub('str') : JSON.stringify(pick(words))}] ?? ${sub('int')})`,
+              () => (chance(unsafe) ? `T_ROW[${sub('str')}]` : 'T_ROW.a'),
+            );
           const h = helpers.length ? pick(helpers) : undefined;
           if (h && !visible().some((x) => x.name === h.name))
             for (let i = 0; i < 3; i++)
@@ -328,6 +340,17 @@ export function generate(seed: number): Program {
           () => `!(${test(depth - 1)} ${pick(['&&', '||'])} ${test(depth - 1)})`,
           () => `${sub('str')}.${pick(['startsWith', 'includes', 'endsWith'])}(${sub('str')})`,
         ];
+        if (tables)
+          options.push(
+            () => `T_SET.has(${sub('int')})`,
+            () => `T_WORDS.has(${sub('str')})`,
+            () => `T_MAP.has(${sub('int')})`,
+            () => `T_LIST.includes(${sub('int')})`,
+            () => `(${sub('str')} in T_ROW)`,
+            () => `Object.hasOwn(T_ROW, ${sub('str')})`,
+            () => (exact ? 'T_MAP.has(0)' : `T_NUMBERS.has(${sub('num')})`),
+            () => `(T_MAP.get(${sub('int')}) ${pick(['===', '!=='])} ${pick(['undefined', '1'])})`,
+          );
         const nils = find('nils');
         if (nullable)
           for (let i = 0; i < 2; i++)
@@ -719,6 +742,38 @@ export function generate(seed: number): Program {
     constant = true;
     prelude += `const LIMIT = ${small()};\n`;
   }
+  let spoiled = '';
+  if (tables) {
+    const some = (from: readonly string[]) => from.filter(() => contents() < 0.5);
+    const ints = ['0', '1', '2', '-1', '3', '5', '-0'];
+    const integers = () => some(ints).concat('1');
+    const pairs = [...integers(), ...some(ints)].map((k) => `[${k}, ${Math.floor(contents() * 9) - 3}]`);
+    const row = ['a: 4', "'1': -2", ...some(['ab: 1', "'': 7", "'a-vip': 0", "'-1': 3", '2: 6'])].join(', ');
+    const frozen = (text: string) => (contents() < 0.3 ? `Object.freeze(${text})` : text);
+    const table = (type: string, name: string, value: string) =>
+      typed ? `const ${name}: ${type} = ${value};\n` : `/** @type {${type}} */\nconst ${name} = ${value};\n`;
+    prelude +=
+      table('Set<number>', 'T_SET', `new Set([${integers().join(', ')}])`) +
+      table('Set<string>', 'T_WORDS', `new Set([${some(words.map((w) => JSON.stringify(w))).join(', ')}])`) +
+      table('Map<number, number>', 'T_MAP', `new Map([${pairs.join(', ')}])`) +
+      table('readonly number[]', 'T_LIST', frozen(`[${integers().join(', ')}]`)) +
+      table('Readonly<Record<string, number>>', 'T_ROW', frozen(`{ ${row} }`)) +
+      (exact
+        ? ''
+        : table(
+            'Set<number>',
+            'T_NUMBERS',
+            `new Set([${some(['NaN', '0.5', '-0', '1 / 0']).concat('2').join(', ')}])`,
+          ));
+    // Code that changes a table, so that a proof that reads it is wrong.
+    if (extension !== 'rts' && contents() < 0.15)
+      spoiled = [
+        'T_SET.add(7);',
+        'T_MAP.set(1, 77);',
+        'const alias = T_WORDS;\nalias.add("b").delete("a");',
+        'T_MAP.clear();',
+      ][Math.floor(contents() * 4)]!;
+  }
   for (let i = chance(0.5) ? 1 + Math.floor(next() * 2) : 0; i > 0; i--) {
     const id = chance(0.08) ? pick(['implies', 'old', 'forall', 'max']) : pick(['f', 'g', 'h', 'b', 'n']);
     if (helpers.some((h) => h.name === id)) continue;
@@ -1007,7 +1062,7 @@ export function generate(seed: number): Program {
     extension,
     options,
     prelude,
-    epilogue: chance(0.04) ? pick(replacements) : '',
+    epilogue: (chance(0.04) ? pick(replacements) + '\n' : '') + spoiled,
     inputs,
     result:
       extension !== 'rts' && chance(0.1) && (early || result === 'int')

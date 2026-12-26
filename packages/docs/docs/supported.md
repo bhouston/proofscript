@@ -35,12 +35,12 @@ The difference matters. A default check fails if any function in the file is uns
 
 In default mode, a file can hold code that RattleScript does not read. The functions beside it are still checked:
 
-| Top-level code without a contract                                                                 | Effect on the check                                                                                                         |
-| ------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
-| A `const`, `let` or `var` with any initializer, such as an object, a regular expression or a call | None. A function that uses its value is an error, except a [constant](#imports-and-exports) that RattleScript can calculate |
-| An `interface`, a type alias, an enum, or a declaration with `declare`                            | None. A function that uses one that is unsupported is an error                                                              |
-| A [component](#jsx), a function expression or a class expression                                  | Counted as not checked                                                                                                      |
-| An unsupported function or class, a namespace, or a statement that runs, such as `register(run)`  | Reported at the code, so the command fails                                                                                  |
+| Top-level code without a contract                                                                 | Effect on the check                                                                                                                                              |
+| ------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A `const`, `let` or `var` with any initializer, such as an object, a regular expression or a call | None. A function that uses its value is an error, except a [constant](#imports-and-exports) that RattleScript can calculate and a [lookup table](#lookup-tables) |
+| An `interface`, a type alias, an enum, or a declaration with `declare`                            | None. A function that uses one that is unsupported is an error                                                                                                   |
+| A [component](#jsx), a function expression or a class expression                                  | Counted as not checked                                                                                                                                           |
+| An unsupported function or class, a namespace, or a statement that runs, such as `register(run)`  | Reported at the code, so the command fails                                                                                                                       |
 
 A contract on such code is always an error. In a `.rts` file, every declaration has to be supported.
 
@@ -83,7 +83,7 @@ export default function unit(x: number): number {
 - A file that is imported or re-exported by a relative path or a [path alias](tsconfig.md#path-aliases) is checked too, even if nothing in it is used, because importing it runs it.
 - `import type`, `export type` and an import whose names all have `type` load nothing, so RattleScript reads the types of that file but does not check it. If it has contracts, the report counts them as not checked, with a line such as `b.ts: 1 contract not checked. Only its types are imported`. With `verbatimModuleSyntax`, only the first two load nothing. Node.js also runs `./b.ts` for `import { type T } from './b.ts'`. The file is still not checked, but RattleScript looks for [changes to built-in objects](#code-that-is-not-checked) in it.
 - An imported name that no checked function uses can be anything, such as a hook, a class or a constant. A checked function can use only checked functions, constants, package functions with contracts, record types and aliases of `bigint`, `number`, `boolean` and `string` types, such as `type Unit = 'kg' | 'lb'`. Any other name is an error where the function uses it.
-- An imported constant needs an initializer whose value RattleScript can calculate: numbers, `bigint`s, strings, booleans, operators, earlier constants of its own file, [powers](#powers-of-constants), and `Math` or `Number` members, as in `export const minutesInDay = 24 * minutesInHour`. An imported `var` follows [rules of its own](#variables-declared-with-var). An imported `let`, and a constant of a package, are errors where a function uses them.
+- An imported constant needs an initializer whose value RattleScript can calculate: numbers, `bigint`s, strings, booleans, operators, earlier constants of its own file, [powers](#powers-of-constants), and `Math` or `Number` members, as in `export const minutesInDay = 24 * minutesInHour`. An imported `var` follows [rules of its own](#variables-declared-with-var). An imported `let`, and a constant of a package, are errors where a function uses them. An imported [lookup table](#lookup-tables) needs `Object.freeze`.
 - Importing a package is assumed to leave JavaScript's built-ins as they are.
 - A namespace can only be used to name its exports, as in `m.unit(x)`. It cannot be passed, copied or indexed.
 - `export default` needs a name. Expressions and functions without a name are unsupported.
@@ -197,6 +197,7 @@ export function toCount(value: any): number {
 ```
 
 - `typeof x` is supported in a comparison with one of its results, as in `typeof x !== 'object'`. As in JavaScript, `typeof null` is `'object'`. `typeof Blob === 'undefined'` asks whether a global exists, and the proof covers both answers.
+- A local can keep `typeof x`, as in `const type = typeof x`, for comparisons such as `type === 'object'`. It has the answer for the value that `x` had there, also if `x` changes later. Do not give the local a type, assign to it again, use it in any other way or declare it in an array callback. A comparison with the local does not narrow `x`, so write `typeof x === 'number' && x > 0` where you use the value.
 - Compare with `===`, `!==`, `Object.is`, `== null` or `??`. `Number.isNaN`, `isInteger`, `isFinite` and `isSafeInteger` are `false` for a value that is not a number.
 - `Array.isArray(x)` and `x instanceof Date` work for the classes that the platform declares. The proof knows only that the value is then an object or, for `instanceof`, a function, and that the same question gets the same answer. It does not know that a `Date` is not a `Map`. `instanceof` with a class of your own is unsupported.
 - After a test, the value has the type that TypeScript gives it. The check proves this where the value is used, and reports `x can be something other than number` otherwise. So a caller can rely on a type predicate such as `isNumber` only through its contract, as above. `x as number` and `/** @type {number} */ (x)` are checked in the same way.
@@ -276,8 +277,53 @@ export function step(d: Dir): number {
 | Arrays of objects                                     | Partial     | [Reading fields of the elements](rts.md#read-an-array-of-records), in functions. Storing, comparing or returning an element is rejected, as are `filter` and `find`. Tracked in [#598](https://github.com/bhouston/rattlescript/issues/598). |
 | Changing an array parameter                           | Unsupported | `Array parameter xs is changed here`. Read `number[]` freely, but build a new array to return.                                                                                                                                               |
 | `sort`, `concat` and others                           | Unsupported | Use spread instead of `concat`.                                                                                                                                                                                                              |
+| Lookup tables in constants                            | Partial     | [`Set`, `Map`, objects and arrays of literals](#lookup-tables) in a top-level `const`.                                                                                                                                                       |
 | `Map` and `Set`                                       | Partial     | `has`, `size`, `get(k) ?? fallback` and [updates to a local](rts.md#use-map-and-set). Iterating is rejected.                                                                                                                                 |
 | Typed arrays                                          | Partial     | Some [specific buffer patterns](api.md#strided-writes-in-isolated-javascript). A plain `Uint8Array` parameter is rejected.                                                                                                                   |
+
+### Lookup tables
+
+A function can read a table that a top-level `const` lists in full. The contents count in the proof:
+
+```ts
+const NEWLINES = new Set([10, 13]);
+const SIZES: Readonly<Record<string, number>> = { small: 1, large: 2 };
+const ESCAPES = new Map([
+  ['&', '&amp;'],
+  ['<', '&lt;'],
+]);
+
+/** @ensures result === (code === 10 || code === 13) */
+export function isNewline(code: number): boolean {
+  return NEWLINES.has(code);
+}
+
+/** @ensures 0 <= result && result <= 2 */
+export function size(name: string): number {
+  return Object.hasOwn(SIZES, name) ? SIZES[name] : 0;
+}
+
+/** @ensures char === '&' || char === '<' || result === char */
+export function escapeChar(char: string): string {
+  return ESCAPES.get(char) ?? char;
+}
+```
+
+| Table                             | Reads                                                 |
+| --------------------------------- | ----------------------------------------------------- |
+| `new Set([10, 13])`               | `T.has(x)`                                            |
+| `new Map([['a', 1], ['b', 2]])`   | `T.has(k)` and `T.get(k)`                             |
+| `{ small: 1, large: 2 }`          | `T.small`, `T[k]`, `k in T` and `Object.hasOwn(T, k)` |
+| `[2, 3, 5]`, also with `as const` | `T.includes(x)`, `T[i]` and `T.length`                |
+
+- **Entries.** Keys and values are literals or other [constant expressions](#imports-and-exports), and there are at most 128 entries. Every read becomes a comparison with each entry, so a large table takes the solver longer. A spread, a computed name, a getter, a method, `__proto__` and a table built from another array, as in `new Set(OTHER)`, are rejected. So are `null`, `undefined` and a unary `+` as entries. All keys of a table need one type, and so do all values. Only an object whose fields are read by name, as in `T.small`, can mix them.
+- **Changes.** Code in the file can read the table. Code that can change it or pass it on, such as `T.add(3)`, `T.a = 5`, `const alias = T` or `use(T)`, makes the contents unknown, and the error names that line. So does an `export`. `Object.freeze({ small: 1 })` and `Object.freeze([2, 3])` allow all of this. They do not protect a `Set` or a `Map`, so do not export those. Writing to a value, as in `T[k][m] = v`, is always rejected, because `T['__proto__']` is the prototype of every object.
+- **Missing keys.** TypeScript says that `SIZES[name]` is a `number`, but it is `undefined` for a missing key. The proof uses the real value: compare it, write `SIZES[k] ?? 0`, or prove that the key is there. A union as the type of the key, such as `k: 'small' | 'large'`, proves nothing, because nobody reports a value outside it. Write `@requires k === 'small' || k === 'large'` or `@requires Object.hasOwn(SIZES, k)`.
+- **Names such as `toString`.** Every object inherits members from `Object.prototype`, so `SIZES[name] ?? 0` gives a function for `'toString'`. For an unknown string, ask `Object.hasOwn(SIZES, name)` first, require it with `@requires`, or use a `Map`. A number as a key needs none of this. `name in SIZES` is true for inherited names too.
+- **Equality.** `has`, `get` and `includes` find `NaN` and treat `0` and `-0` as equal. If a key occurs twice, the last one counts.
+- **JavaScript.** An object that is read with a string needs a type, such as `/** @type {Record<string, number>} */`.
+- **`--isolated`.** Tables work in functions and class methods if every entry is a literal. Text with `$` or an escape such as `\n` is rejected. Methods of a class in a TypeScript file cannot read a table.
+- **Packages.** Another package cannot use a contract that reads a table.
 
 ## Statements and functions
 
