@@ -491,6 +491,8 @@ export class Answering {
             // A field that the object does not have.
             for (const { name, when } of fn.params)
               if (when && !shows(when, counterexample[when.tag]!)) delete counterexample[name];
+            for (const { name, nil } of fn.records ?? [])
+              if (nil && /^(?:true|false)$/.test(counterexample[name]!)) counterexample[name] = '{…}';
             const records = new Map<string, Fields[]>();
             for (const [array, name] of problem.inputs) {
               const length = Number(display(this.ctx, model, { sort: 'number', z: array.length }));

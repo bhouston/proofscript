@@ -13,7 +13,7 @@ import {
   type Policy,
 } from './declared-sorts.js';
 import { isNullable, nullable, sortParts } from './ir.js';
-import type { Expr, Field, Location, Nullable, Param, Shape, Sort } from './ir.js';
+import type { Expr, Field, Location, Nullable, Param, Shape, Sort, When } from './ir.js';
 import { numericAnnotationName } from './jsdoc-numeric.js';
 import { platformFile } from './library.js';
 import { dateHint, fail as unsupported, location, Unsupported } from './unsupported.js';
@@ -653,17 +653,12 @@ export function elementShape(
   return;
 }
 
-export function leaves(prefix: string, shape: Shape): (Param & { sort: Sort })[] {
-  return shape.flatMap(({ name, sort, refinement, when }) =>
-    typeof sort === 'string'
-      ? [
-          {
-            name: prefix + '.' + name,
-            sort,
-            ...(refinement && { refinement }),
-            ...(when && { when: { ...when, tag: prefix + '.' + when.tag } }),
-          },
-        ]
-      : leaves(prefix + '.' + name, sort),
-  );
+/** The input for each scalar field of an object. `outer` says when there is an object. */
+export function leaves(prefix: string, shape: Shape, outer?: When): (Param & { sort: Sort })[] {
+  return shape.flatMap(({ name, sort, refinement, when: own }) => {
+    const when = own ? { ...own, tag: prefix + '.' + own.tag } : outer;
+    return typeof sort === 'string'
+      ? [{ name: prefix + '.' + name, sort, ...(refinement && { refinement }), ...(when && { when }) }]
+      : leaves(prefix + '.' + name, sort, when);
+  });
 }

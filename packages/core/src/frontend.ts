@@ -30,6 +30,7 @@ import {
   executable,
   generated,
   isDestructured,
+  isUndefined,
   Lowering,
   marker,
   narrowTo,
@@ -65,7 +66,7 @@ import { conversion, mathCall, numberConstant } from './lower-math.js';
 import { switchStatement } from './lower-switch.js';
 import { known, typeTest } from './lower-unknown.js';
 import { refuseFeatures } from './refused-features.js';
-import { claimsNever, recordDeclaration, taggedShape, takesNever } from './tagged-unions.js';
+import { claimsNever, nullableShape, recordDeclaration, taggedShape, takesNever } from './tagged-unions.js';
 import { fail, findJsx, jsxUnsupported, location, replacesNames, Unsupported } from './unsupported.js';
 import { tableOf } from './constant-tables.js';
 import {
@@ -119,7 +120,7 @@ import {
   sortParts,
   statements,
 } from './ir.js';
-import type { Diagnostic, Expr, Fn, Location, Param, Shape, Sort, Stmt } from './ir.js';
+import type { Diagnostic, Expr, Fn, Location, Nullable, Param, Shape, Sort, Stmt } from './ir.js';
 import { libraryTypes, platformFile, type Libraries } from './library.js';
 // oxlint-disable-next-line import/no-cycle -- the verifier stages call each other; breaking the cycle needs a redesign
 import { importProblem, type LibraryImport, type LibraryImports, type LibraryUse } from './library-imports.js';
@@ -288,13 +289,6 @@ function coalesce(node: ts.BinaryExpression, left: Typed, right: Typed): Typed {
   };
   return { sort, expr };
 }
-
-/** Whether a name is the global undefined, which has no declaration. */
-const isUndefined = ({ checker }: Lowering, node: ts.Expression, scope: Scope) =>
-  ts.isIdentifier(node) &&
-  node.text === 'undefined' &&
-  !checker.getSymbolAtLocation(node)?.declarations?.length &&
-  !scope.has('#undefined');
 
 function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode, use: Use): Typed {
   const { checker, constants, functions, mixed, float64, ghosts, records, methods } = lowering;
@@ -950,7 +944,7 @@ export function lowerBody(signature: Signature, environment: Environment) {
   );
 }
 
-const onlyScalars = 'Only a bigint, number, boolean or string parameter can be optional';
+const onlyScalars = 'Only a bigint, number, boolean, string or plain object parameter can be optional';
 const float64Policy: Policy = { mixed: false, floating: true, defaultSort: 'float64' };
 
 // Collect signatures first so that calls can refer to later declarations.
@@ -1394,8 +1388,19 @@ export function lower(
           const omitted =
             !param.initializer &&
             (checker.isOptionalParameter(param) || (!(given.flags & ts.TypeFlags.Any) && nilOf(given).undefined));
-          if (omitted && (shape || elements || library)) fail(param, onlyScalars);
-          if (shape) {
+          const nil = given.flags & ts.TypeFlags.Any ? { null: false, undefined: false } : nilOf(given);
+          nil.undefined = omitted;
+          const maybe =
+            (nil.null || nil.undefined) && !library && !external
+              ? nullableShape(type, checker, numericPolicy)
+              : undefined;
+          if (omitted && !maybe && (shape || elements || library)) fail(param, onlyScalars);
+          if (maybe) {
+            firstOrder(param, 'Objects that can be null or undefined');
+            const sort = nullable('boolean', nil) as Nullable;
+            records.push({ name: id, sort: maybe, nil: sort });
+            params.push({ name: id, sort }, ...leaves(id, maybe, { tag: id, sort, values: '' }));
+          } else if (shape) {
             records.push({ name: id, sort: shape });
             params.push(...leaves(id, shape));
           } else if (elements) {
