@@ -118,9 +118,10 @@ import {
 } from 'z3-solver';
 import { parseRegex, regexTerm } from './regex.js';
 import { casedTest, literalPattern, type Cased } from './string-functions.js';
-import { exactReplacement, stringOperation, type StringTerm } from './strings.js';
+import { exactReplacement, splitParts, stringOperation, type StringTerm } from './strings.js';
 import { Heap, type FieldMap } from './heap.js';
 import { numericRefinement } from './numeric-refinement.js';
+import { patienceMs } from './solver-limits.js';
 import { admitted, instantiate, isValue, NullableElements, special, strictlyEqual } from './generics.js';
 import type { GenericTerm } from './generics.js';
 
@@ -229,14 +230,20 @@ export function getContext() {
     // A check starts on the main thread. A crash there throws before the caller
     // has the promise that is rejected, so report it through the promise only.
     const { async_call: start } = em;
-    em.async_call = (call: (...args: unknown[]) => void, ...args: unknown[]) =>
-      start(() => {
+    em.async_call = (call: (...args: unknown[]) => void, ...args: unknown[]) => {
+      const answer = start(() => {
         try {
           call(...args);
         } catch (error) {
           em.async_cancel(error);
         }
       });
+      // Z3 can run on past both of its limits, and then only stopping its thread ends the call.
+      const timer = setTimeout(() => crash(endless), patienceMs());
+      const done = () => clearTimeout(timer);
+      answer.then(done, done);
+      return answer;
+    };
     const { loadWasmModuleToWorker: load } = em.PThread;
     em.PThread.loadWasmModuleToWorker = (worker: Worker) => {
       const loaded = load(worker);
@@ -248,6 +255,8 @@ export function getContext() {
   }));
 }
 
+const endless = 'did not stop at its time limit';
+
 // Memory runs out at Z3's own limit, in its allocator, or in the engine when a new heap does not fit. Z3 also recurses
 // over a long expression on the stack of JavaScript, and can abort. Its state is broken after any of these.
 const breakdown = (error: unknown) => {
@@ -255,6 +264,7 @@ const breakdown = (error: unknown) => {
   if (error.message.startsWith('Maximum call stack size exceeded')) return 'ran out of stack space';
   if (/out of memory|memory allocation failed|cannot enlarge memory|could not allocate memory/i.test(error.message))
     return 'ran out of memory';
+  if (error.message.endsWith(endless)) return endless;
   if (error instanceof WebAssembly.RuntimeError || error.message.startsWith('Z3 module aborted')) return 'crashed';
 };
 
@@ -461,8 +471,9 @@ function select(
     };
   if (a.sort === 'unknown' && b.sort === 'unknown') {
     const views = { ...b.views, ...a.views };
-    // Where only one side has a view, nothing reads it on the other side.
-    for (const [tag, view] of Object.entries(views))
+    // Where only one side has a view, nothing reads it on the other side. It keeps what is known of it, such as that a
+    // number is an integer.
+    for (const [tag, view] of Object.entries(a.views))
       if (b.views[tag]) views[tag] = select<Term>(ctx, test, view, b.views[tag], loc);
     const identity = a.identity && b.identity ? ctx.If(test, a.identity, b.identity) : (a.identity ?? b.identity);
     return { sort: 'unknown', tag: ctx.If(test, a.tag, b.tag), views, ...(identity && { identity }) };
@@ -1204,6 +1215,7 @@ class Execution {
       e.kind === 'join' ||
       e.kind === 'slice' ||
       e.kind === 'pick' ||
+      e.kind === 'parts' ||
       (e.kind === 'iterate' && (e.method === 'map' || e.method === 'filter')) ||
       (e.kind === 'call' && !!this.functions.find((f) => f.name === e.name)?.arrayResult)
     );
@@ -1220,6 +1232,15 @@ class Execution {
       case 'pick': {
         const [from, at] = [this.array(e.name, env)!, this.array(e.at, env)!];
         return { length: at.length, sort: from.sort, read: (index) => from.read((at.read(index) as Term).z as Arith) };
+      }
+      case 'parts': {
+        const { z } = this.expr(e.operand, env, path) as StringTerm;
+        // Only facts about the parts are known, so a counterexample can be impossible.
+        this.fresh++;
+        const array = splitParts(this.ctx, z, e, (assume) => this.queries.push({ assume }));
+        // No JavaScript engine has a string with more parts than an array can hold.
+        this.queries.push({ assume: path.implies(array.length.le(maxLength)) });
+        return array;
       }
       case 'elements': {
         const sort = elementSort(e.sort);
@@ -1827,7 +1848,7 @@ class Execution {
         }
         if (e.op === '~' && (v.sort === 'number' || v.sort === 'float64')) return complement(toWord(v));
         if (v.sort === 'float64') {
-          if (e.op === '-') return fp.floating(v.z.neg());
+          if (e.op === '-') return v.choices ? fp.choose(this.ctx, v.choices, (x) => -x) : fp.floating(v.z.neg());
           throw new Unsupported(loc, 'Expected numeric negation');
         }
         if (e.op === '-' && (v.sort === 'number' || v.sort === 'bigint'))
@@ -2476,6 +2497,7 @@ class Execution {
       case 'join':
       case 'slice':
       case 'pick':
+      case 'parts':
         throw new Unsupported(loc, 'Arrays support only .length and indexed reads');
       case 'size':
         return { sort: 'number', z: (env.get(e.name) as Coll).z };

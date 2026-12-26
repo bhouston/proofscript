@@ -4,6 +4,7 @@ import type { Expr, Sort, Stmt } from './ir.js';
 import { guess, inferLoop, type Scope } from './loop-inference.js';
 import { assign, variables } from './lower-locals.js';
 import { bindPath, firstField, recordPath } from './lower-records.js';
+import { splitArray } from './lower-strings.js';
 import { contract, executable, generated, loopTest, marker, type Lowering } from './lowering.js';
 import { compoundOperator, numeric } from './scalar.js';
 import { isNative } from './syntax.js';
@@ -216,7 +217,13 @@ export function forOf(lowering: Lowering, node: ts.ForOfStatement, scope: Scope)
   const records = path?.array && path;
   if (!records && !ts.isIdentifier(element))
     fail(binding, 'Expected for (const x of xs) or for (const [i, x] of xs.entries())');
-  const name = records ? firstField(records).name : ts.isIdentifier(source) ? lowering.irName(source) : '';
+  const split = splitArray(lowering, source, scope, executable);
+  const name = records
+    ? firstField(records).name
+    : ts.isIdentifier(source)
+      ? lowering.irName(source)
+      : '#parts' + node.pos;
+  if (split) scope.set(name, split.sort);
   const array = scope.get(name);
   if (!isArray(array))
     fail(
@@ -260,6 +267,7 @@ export function forOf(lowering: Lowering, node: ts.ForOfStatement, scope: Scope)
     return [read];
   };
   return [
+    ...(split ? [{ loc, kind: 'const', name, expr: split.expr } as const] : []),
     { loc: kLoc, kind: 'let', name: k, expr: { loc: kLoc, kind: 'literal', value: 0 } },
     ...loop(lowering, node, inner, test, head, [next], true),
   ];

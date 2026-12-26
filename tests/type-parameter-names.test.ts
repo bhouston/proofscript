@@ -17,7 +17,7 @@ async function check(files: Record<string, string>) {
   return { verified, messages: diagnostics.map((d) => d.message) };
 }
 const inner = 'P is a type parameter or a type of an inner scope here, so x may be an accessor';
-const unsupported = 'Expected a parameter with a supported JSDoc type';
+const unsupported = 'Arrays of P are unsupported here';
 const point = 'export class P { x: number = 1; }\nclass Q { x: number = 2; }\n';
 const pointJs = `export class P { constructor() { /** @type {number} */ this.x = 1; } }
 class Q { constructor() { /** @type {number} */ this.x = 2; } }

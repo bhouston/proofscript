@@ -18,6 +18,7 @@ import {
   type RecordPath,
 } from './lowering.js';
 import { bindPath, counted, firstField, recordPath, unsupportedCall } from './lower-records.js';
+import { splitArray } from './lower-strings.js';
 import { binary, numeric, untested, type Typed } from './scalar.js';
 import { fail, holesUnsupported, location } from './unsupported.js';
 
@@ -510,7 +511,10 @@ export function arrayValue(
       );
       result = { sort: mapped.sort!, expr: mapped.expr };
     }
-  } else return;
+  } else {
+    result = splitArray(lowering, node, scope, mode);
+    if (!result) return;
+  }
   if (lowering.nullable) for (const at of new Set([original, node])) refuseAny(at, lowering.checker);
   if (target && result.sort !== target) fail(original, `Expected readonly ${target}, got ${result.sort}`);
   return result;

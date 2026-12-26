@@ -30,7 +30,7 @@ const binaryOperators = {
 export interface Typed {
   expr: Expr;
   sort: Sort;
-  /** The kinds that a value of the sort unknown can have for TypeScript. The engine has not proved that. */
+  /** The kinds that a value of a type with several kinds can have here for TypeScript. The engine has not proved that. */
   kinds?: Kind[];
   /** What is known of a reference. Without it, the reference can only be compared. */
   object?: ObjectType;
@@ -270,7 +270,7 @@ export function compoundOperator(kind: ts.SyntaxKind): string | undefined {
 export function toText(value: Typed, node: ts.Node, fail: (node: ts.Node, message: string) => never): Expr {
   if (value.sort === 'string') return value.expr;
   if (value.sort === 'object') fail(node, references);
-  if (value.sort === 'unknown') return anyText(value.expr, value.kinds);
+  if (value.sort === 'unknown' || (isNullable(value.sort) && value.kinds)) return anyText(value.expr, value.kinds);
   if (isGeneric(value.sort)) fail(node, opaque('Conversion to string', value.sort));
   if (isNullable(value.sort)) fail(node, `Conversion of ${value.sort} to string is unsupported. ${compareFirst}`);
   const { loc } = value.expr;
@@ -365,7 +365,9 @@ export function binary(
     const left = convert(a, other ? nullable(sortParts(sort).base, nil) : sort, leftNode, fail);
     return { sort, expr: { loc, kind: 'binary', op: operator, left, right: convert(b, sort, rightNode, fail) } };
   }
-  if (isNullable(a.sort) || isNullable(b.sort)) {
+  // A value of a union keeps its text where a test has left one type beside null or undefined.
+  const text = operator === '+' && [a, b].every((x) => !isNullable(x.sort) || x.kinds) && known;
+  if (!text && (isNullable(a.sort) || isNullable(b.sort))) {
     if (!/^[!=]==?$/.test(operator))
       fail(node, `Expected values for ${operator}, got ${a.sort} and ${b.sort}. ${compareFirst}`);
     const { base } = sortParts(common(a.sort, b.sort, node, fail));

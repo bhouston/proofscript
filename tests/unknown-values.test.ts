@@ -332,7 +332,11 @@ test.each([
   ['number', 'const xs: number[] = [1]; xs[0] = x; return 1;', expected('float64')],
   ['{ readonly a: number }', 'return { a: x };', expected('float64')],
   ['readonly number[]', 'return [x];', expected('float64')],
-  ['unknown', 'return same(x);', 'A value of type unknown or any cannot be an argument for a type parameter'],
+  [
+    'unknown',
+    'return same(x);',
+    'A value of type unknown or any, or of a union such as string | number, cannot be an argument for a type parameter',
+  ],
   ['string', 'return typeof x;', typeofOnly],
   ['boolean', 'return typeof x === typeof y;', typeofOnly],
   ['0 | 1', 'return x as 0 | 1;', 'The checker cannot prove that the value has this type. Test the value instead'],

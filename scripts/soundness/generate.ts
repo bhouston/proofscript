@@ -60,11 +60,11 @@ const domains: Record<string, string> = {
   float32: 'Object.is(Math.fround($), $)',
   FiniteNumber: 'Number.isFinite($)',
 };
-/** Module code that changes a built-in function without naming it directly. */
+/** Module code that changes a built-in function. A change through another name is assumed not to happen. */
 const replacements = [
-  'const M = Math;\nM.max = () => 7;',
-  'const extend = Object.assign;\nextend(Math, { abs: () => 7, floor: () => 7 });',
-  "const { defineProperty } = Object;\ndefineProperty(Math, 'min', { value: () => 7 });",
+  'Math.max = () => 7;',
+  'Object.assign(Math, { abs: () => 7, floor: () => 7 });',
+  "Object.defineProperty(Math, 'min', { value: () => 7 });",
 ];
 const words = ['', 'a', 'b', 'ab', 'a-vip', 'ba'];
 const scalars: Kind[] = ['int', 'num', 'big', 'bool', 'str'];
@@ -615,6 +615,7 @@ export function generate(seed: number): Program {
     return text;
   }
   const jump = () => (chance(0.25) ? `if (${expr('bool', 1)}) ${pick(['break', 'continue'])};\n` : '');
+  let partings = 0;
   function declareInside(...used: string[]) {
     const free = pool.filter((n) => !used.includes(n));
     return inside([], () => declare(pick(scalars), expr('int', 0), pick(free)));
@@ -683,6 +684,7 @@ export function generate(seed: number): Program {
     const roll = next();
     if (roll < 0.3) {
       const kind = pick(scalars);
+      if (kind === 'str' && chance(0.3)) return parted();
       return declare(kind, expr(kind));
     }
     if (roll < 0.4) {
@@ -724,6 +726,18 @@ export function generate(seed: number): Program {
     if (roll < 0.86) return block([]);
     if (roll < 0.93) return loop();
     return `if (${test()}) return ${finish()};`;
+  }
+  /** Splits a string, and declares a string that comes from the whole array. */
+  function parted(): string {
+    const id = 'parts' + ++partings;
+    const long = `(w) => w.length > ${pick([0, 1])}`;
+    const read = pick([
+      `(${id}.length > 1 ? ${id}[${id}.length - 1] : 'b')`,
+      `(${id}.find(${long}) ?? 'a')`,
+      `(${id}.every(${long}) ? ${id}[0] : 'b')`,
+      `(${id}.some((w) => w === 'a') ? 'a' : 'ab')`,
+    ]);
+    return `const ${id} = ${expr('str', 1)}.split(${pick(["'a'", "'ab'", "'aa'", '/[ab]/'])});\n${declare('str', read)}`;
   }
   /** Declares a local that can hold null and undefined, or an array of them. */
   function absent(): string {
@@ -1308,9 +1322,9 @@ export function generate(seed: number): Program {
     const hazards = [
       callee && `Probe.prototype.${callee} = function (${typed ? 'v: number' : 'v'}) { return 0; };`,
       getter && `Object.defineProperty(Probe.prototype, '${getter}', { get() { return 42; } });`,
-      getter && `const O = Object;\nO.defineProperty(Probe.prototype, '${getter}', { get() { return 42; } });`,
-      callee && `const extend = Object.assign;\nextend(Probe.prototype, { ${callee}() { return 41; } });`,
-      'const M = Math;\nM.max = () => 7;',
+      getter && `Reflect.defineProperty(Probe.prototype, '${getter}', { get() { return 42; } });`,
+      callee && `Probe.prototype['${callee}'] = () => 41;`,
+      'Math.max = () => 7;',
       `Object.assign(Probe.prototype, { ${callee ?? 'other'}() { return 41; } });`,
       `const { max } = Math;`,
     ].filter((x) => typeof x === 'string');

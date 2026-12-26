@@ -1,11 +1,11 @@
 import { builtIn } from './extensions.js';
 import ts from 'typescript';
-import { annotatedCollection, collectionSort } from './declared-sorts.js';
+import { allKinds, annotatedCollection, collectionSort } from './declared-sorts.js';
 import { collectionParts, isCollection, isNullable, nullable, sortParts } from './ir.js';
 import type { Expr, Stmt } from './ir.js';
 import type { Scope } from './loop-inference.js';
 import { executable, type Lowering, type Mode } from './lowering.js';
-import type { Typed } from './scalar.js';
+import { numeric, type Typed } from './scalar.js';
 import { fail, location } from './unsupported.js';
 
 // `const m = new Map<K, V>()` or `new Set<K>()`: an empty local that only this function can see.
@@ -66,7 +66,8 @@ export function collectionUpdate(lowering: Lowering, call: ts.CallExpression, sc
 }
 
 // A Map or Set read: `m.has(k)`, `m.get(k)`, `m.get(k)!` or `m.get(k) ?? fallback`. The last two pass null or the
-// fallback, and return undefined for a Map whose values can be null or undefined. Such a read is one of `m.get(k)`.
+// fallback, and return undefined for a Map whose values can be null or undefined, or for a fallback of another
+// type. Such a read is one of `m.get(k)`.
 export function collectionRead(
   lowering: Lowering,
   node: ts.Expression,
@@ -93,7 +94,12 @@ export function collectionRead(
     );
   if (node.questionDotToken || callee.questionDotToken || node.arguments.length !== 1)
     fail(node, `Expected ${name}.${method}(key)`);
-  if (method === 'get' && fallback !== undefined && isNullable(value)) return;
+  if (method === 'get' && fallback !== undefined) {
+    const base = numeric(value!) ? 'float64' : value;
+    const kinds = fallback ? allKinds(lowering.checker.getTypeAtLocation(fallback)) : [];
+    const others = lowering.nullable && (!kinds || kinds.some((kind) => kind !== base));
+    if (isNullable(value) || others) return;
+  }
   const k = lowering.expected(node.arguments[0]!, scope, mode, key);
   if (method === 'has') return { sort: 'boolean', expr: { kind: 'has', loc, name, key: k } };
   if (fallback === undefined && lowering.nullable)

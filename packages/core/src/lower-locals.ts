@@ -8,7 +8,7 @@ import { newCollection } from './lower-collections.js';
 import { fieldPath, guardOf, input, objectPath, presence } from './lower-objects.js';
 import { bindRecord, changedRecord, ofRecord, recordLocal } from './lower-records.js';
 import { createdLocal } from './record-results.js';
-import { splitLocal } from './lower-strings.js';
+import { splitLocal, splitPattern } from './lower-strings.js';
 import { storedTypeof, typeofLocal } from './lower-unknown.js';
 import { contract, convert, executable, numericDeclaration, type Lowering } from './lowering.js';
 import { binary as scalarBinary, compoundOperator, numeric, type Typed } from './scalar.js';
@@ -25,6 +25,8 @@ export function variables(lowering: Lowering, list: ts.VariableDeclarationList, 
     if (record) return record;
     const kept = !ghost && typeofLocal(lowering, d, scope);
     if (kept) return kept;
+    const parts = !ghost && splitPattern(lowering, d, scope);
+    if (parts) return parts;
     if (!ts.isIdentifier(d.name) || !d.initializer) return fail(d, 'Expected local with initializer');
     // A const can name a library object. Reads through it use the same inputs.
     if (!ghost && flags === ts.NodeFlags.Const) {

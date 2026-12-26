@@ -616,7 +616,8 @@ export class C {
   }
 }`,
     },
-    message: 'Cannot resolve Inner, so count may be an accessor',
+    message:
+      'Cannot resolve Inner, so count may be an accessor. In a TypeScript file, a method can only use a class of the same file',
   },
   {
     name: 'ts interface alias',
@@ -2787,7 +2788,8 @@ export class C {
   }
 }`,
     },
-    message: 'Cannot resolve D, so c may be an accessor',
+    message:
+      'Cannot resolve D, so c may be an accessor. In a TypeScript file, a method can only use a class of the same file',
   },
   {
     name: 'ts method interface',
@@ -4183,6 +4185,59 @@ test.each([
   expect(verified).toEqual([]);
   expect(messages).toContainEqual(expect.stringMatching(/^(Rate|Fast) is a class, .* not an object literal$/));
 });
+// TypeScript compares types by shape, so it accepts all of these.
+const shapes = `interface Shape { n: number; get(): number }
+class Other { n = 1; get(): number { return 3; } }
+type Tree = Tree[] | Shape;
+export function use(s: Shape, o: Other, r: Rate, all: Shape[], map: Map<string, Shape>, cart: Cart, any: any, fast: Fast) {
+`;
+test.each([
+  ['an interface', 'cart.read(s);'],
+  ['an unrelated class', 'cart.read(o);'],
+  ['a union', 'const u: Rate | Shape = s;\ncart.read(u);'],
+  ['a generic function', 'const id = <T>(x: T) => x;\ncart.read(id(s));'],
+  ['a type parameter', 'const f = <T extends Shape>(x: T) => cart.read(x);'],
+  ['a field', 'cart.rate = s;'],
+  ['a result', 'const f = (): Rate => s;'],
+  ['a result of an async function', 'async function f(): Promise<Rate> { return s; }'],
+  ['a property', 'const rate = s;\nconst c: { rate: Rate } = { rate };'],
+  ['an array', 'const a: readonly Rate[] = all;'],
+  ['a spread array', 'const a: Rate[] = [...all];'],
+  ['a map', 'const m: Map<string, Rate> = map;'],
+  ['an inferred literal', 'const a: Rate[] = [1, 2].map(() => ({ n: 1, get: () => 3 }));'],
+])('rejects a value of another type for an instance: %s', async (_, code) => {
+  const { verified, messages } = await withRate(`${shapes}${code}\n}`);
+  expect(verified.filter((name) => classes.includes(name))).toEqual([]);
+  expect(messages).toContainEqual(
+    expect.stringMatching(/^Rate is a class, .* must be an object made with new, not a value of type /),
+  );
+});
+test.each([
+  ['a subclass', 'cart.read(fast);'],
+  ['a base class whose methods the subclass keeps', 'const f: Fast = r;'],
+  ['a type parameter', 'const f = <T extends Rate>(x: T) => cart.read(x);'],
+  ['Readonly', 'const f = (x: Readonly<Rate>) => cart.read(x);'],
+  ['a check', 'if (s instanceof Rate) cart.read(s);'],
+  ['a cast', 'cart.read((s) as Rate);'],
+  ['any', 'cart.read(any);'],
+  ['an interface', 'const x: Shape = r;\nconst y: Rate | Shape = s;'],
+  ['a type that contains itself', 'const f = (t: Tree) => { const x: Tree = [t]; return x; };'],
+])('accepts for an instance: %s', async (_, code) => {
+  expect((await withRate(`${shapes}${code}\n}`)).verified).toEqual(expect.arrayContaining(classes));
+});
+test('a value of another type counts only for what a checked method uses', async () => {
+  const declared = (invariant = '') => `${invariant}
+export class Rate { x = 1; }
+export class Fast {}
+export class Cart {
+  /** @ensures Object.is(result, r.x) */
+  read(r: Rate): number { return r.x; }
+}`;
+  const code = (member: string) => `export const use = (cart: Cart, s: { ${member} }) => cart.read(s);`;
+  expect((await withRate(code('x: number'), declared())).verified).toEqual(['Cart.read']);
+  expect((await withRate(code('get x(): number'), declared())).verified).toEqual([]);
+  expect((await withRate(code('x: number'), declared('/** @invariant this.x === 1 */'))).verified).toEqual([]);
+});
 test('a function that takes the class is checked beside such a literal', async () => {
   const { verified, messages } = await withRate(`function f(r?: Rate) {}\nf(${literalRate});`);
   expect(verified).toEqual(['f']);
@@ -4286,3 +4341,46 @@ export class Cart {
     );
   }
 });
+
+const readsPoint = `
+export class A {
+  /**
+   * @param {Point} p
+   * @returns {boolean}
+   * @ensures result === true
+   */
+  m(p) { return Object.is(p.x, p.x); }
+}`;
+const siblings = {
+  'Point.js': 'export class Point { constructor() { /** @type {number} */ this.x = 0; } }',
+  'index.js': "export { Point } from './getter.js';",
+  'getter.js': 'let n = 0;\nexport class Point { get x() { return n++; } }',
+  'getters.js': "let n = 0;\nexport const getters = (o) => Object.defineProperty(o, 'x', { get() { return n++; } });",
+};
+
+test.each([
+  "import { Point } from './index.js';",
+  "import { Other as Point } from './index.js';",
+  "import * as Point from './index.js';",
+  "import { Point } from 'package';",
+  "/** @import { Point } from './index.js' */",
+  "/** @typedef {import('./index.js').Point} Point */",
+  "/** @typedef {import('./Point.js').Point | null} Point */",
+  "import { getters } from './getters.js';\n/** @constructor */\nexport function Point() { getters(this); }",
+])('does not take a sibling class for the one of %s', async (declared) => {
+  for (const isolated of [true, false]) {
+    const report = await check({ name: '', isolated, source: declared + readsPoint, extra: siblings });
+    expect(report.verified).toEqual([]);
+    expect(report.diagnostics.map((d) => d.message)).toContainEqual(
+      expect.stringMatching(/^Cannot resolve Point, so x may be an accessor/),
+    );
+  }
+});
+
+test.each(['', "/** @typedef {import('./Point.js').Point} Point */", "/** @import { Point } from './Point.js' */"])(
+  'finds a class of a sibling module: %s',
+  async (declared) => {
+    const report = await check({ name: '', isolated: true, source: declared + readsPoint, extra: siblings });
+    expect(report).toMatchObject({ verified: ['A.m'], diagnostics: [] });
+  },
+);

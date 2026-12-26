@@ -229,6 +229,11 @@ describe('calls', () => {
     ],
     ['r: Text', 'return open(r);', "r.a !== undefined || result === ''"],
     ['', 'return open({ a: 1n });', "result === ''"],
+    [
+      'r: Record<string, any>',
+      "if (typeof r.a !== 'string') return ''; return g(r);",
+      "typeof r.a === 'string' || result === ''",
+    ],
   ])('%s with %s', async (param, body, post) => {
     expect(await call(param, body, post)).toEqual({ ok: true, messages: [] });
     expect(await call(param, body, `!(${post})`)).toEqual({ ok: false, messages: ['Postcondition failed'] });
@@ -240,7 +245,7 @@ describe('calls', () => {
     ['r: { b: string }', 'return g(r);', lacks],
     ['r: { b: string; get a(): string }', 'return g(r);', lacks],
     ['r: { b: string; a(): string }', 'return open(r);', lacks],
-    ['r: Record<string, any>', 'return g(r);', 'Record argument needs field a of type string|undefined'],
+    ['r: Record<string, any>', 'return g(r);', 'r.a can be something other than string or undefined'],
     ['r: Text', 'return g({ ...r });', 'Expected a named data field'],
     ['k: string', "return g({ [k]: 'x' });", 'Expected a named data field'],
     ['', "return g({ get a() { return 'x'; } });", 'Expected a named data field'],

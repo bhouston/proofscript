@@ -72,6 +72,13 @@ test.each([
   ['f: Circle | Dot', 'return width(f);', "f.type === 'circle' ? BigInt(f.r) : 0n"],
   // The object can have the field with another type, if the tag says that the called function does not read it.
   ['c: Clash', "return c.kind === 'b' ? noB(c) : 0n;", '0n'],
+  ['c: Clash', 'return noB(c);', "c.kind === 'a' ? c.v : 0n"],
+  ["c: { kind: 'a'; v: bigint } | { kind: 'b'; v?: undefined }", 'return noB(c);', "c.kind === 'a' ? c.v : 0n"],
+  [
+    "c: { kind: 'a'; v: uint8 } | { kind: 'b'; v: null }",
+    "return c.kind === 'a' ? BigInt(c.v) : 0n;",
+    "c.kind === 'a' ? BigInt(c.v) : 0n",
+  ],
   // Also if it can be null there.
   ["c: { kind: 'b'; v: bigint | null } | { kind: 'c' }", "return c.kind === 'b' ? noB(c) : 0n;", '0n'],
   // Only the member that a literal fits needs its fields.
@@ -88,7 +95,7 @@ function side(s: Shape): bigint { return s.kind === 'square' ? s.side : -1n; }
 function only(q: { kind: 'square'; side: bigint }): bigint { return q.side; }
 /** @ensures result === (f.type === 'circle' ? BigInt(f.r) : 0n) */
 function width(f: Figure): bigint { return f.type === 'circle' ? BigInt(f.r) : 0n; }
-/** @ensures c.kind === 'a' || result === 0n */
+/** @ensures result === (c.kind === 'a' ? c.v : 0n) */
 function noB(c: { kind: 'a'; v: bigint } | { kind: 'b' }): bigint { return c.kind === 'a' ? c.v : 0n; }
 /** @ensures result === (m.kind === 'a' ? 1n : 2n) */
 function mixed(m: { kind: 'a'; z: bigint } | { kind: 'b'; z: { q: bigint } }): bigint { return m.kind === 'a' ? 1n : 2n; }
@@ -119,15 +126,16 @@ export function f(n: number): number { ${body} }`;
 test.each([
   [
     "(s: { kind: 'a'; v: bigint } | { kind: 'b'; v: bigint[] }): bigint { const v = s.v; return typeof v === 'bigint' ? v : 0n; }",
-    's.v exists only if s.kind is "a"',
+    's.v can be read only if s.kind is "a"',
   ],
-  // The field of the other member holds undefined, not any bigint or undefined.
+  // Names such as uint8 have no form beside null.
   [
-    "(s: { kind: 'a'; v: bigint } | { kind: 'b'; v: undefined }): bigint { return wide(s); }",
-    's.v exists only if s.kind is "a"',
+    "(s: { kind: 'a'; v: uint8 } | { kind: 'b'; v: null }): number { return s.v === null ? 0 : s.v; }",
+    's.v can be read only if s.kind is "a"',
   ],
+  ['(c: Clash): bigint { return wide(c as any as { kind: "a" | "b"; v?: bigint }); }', 'Expected a record parameter'],
   [
-    '(c: Clash): bigint { return noB(c); }',
+    '(c: { kind: "a" | "b"; v: any }): bigint { return noB(c); }',
     'The argument needs the field v, with the type of the parameter, if kind is "a"',
   ],
 ])('needs a proof of the tag in f%s', async (text, message) => {
@@ -136,7 +144,7 @@ function noB(c: { kind: 'a'; v: bigint } | { kind: 'b' }): bigint { return c.kin
 function wide(s: { kind: 'a' | 'b'; v?: bigint }): bigint { return s.v ?? 0n; }
 export function f${text}`);
   expect(verified).toEqual(['noB', 'wide']);
-  expect(messages).toEqual([message]);
+  expect(messages).toEqual([expect.stringContaining(message)]);
 });
 
 const helper = `function no(x: never, why?: Date): never { throw new Error('Unexpected ' + JSON.stringify(x)); }
@@ -229,7 +237,7 @@ test('the names of a pattern need the tag where they are used', async () => {
     await check(
       "export function f(s: { kind: 'a'; v: bigint } | { kind: 'b'; v: bigint[] }): bigint { const { v } = s; return typeof v === 'bigint' ? v : 0n; }",
     ),
-  ).toEqual({ verified: [], messages: ['s.v exists only if s.kind is "a"'] });
+  ).toEqual({ verified: [], messages: ['s.v can be read only if s.kind is "a"'] });
   const record = (code: string) =>
     check(
       `/** @ensures result === p.a.x */\nexport function f(p: { a: { x: bigint; y: bigint } }): bigint { ${code} }`,
@@ -322,6 +330,93 @@ function f(s: Shape): int
     'rts',
   );
   expect(await verify([rts])).toEqual({ verified: ['side', 'f'], diagnostics: [] });
+});
+
+// A field whose only value is null or undefined in some members, as in a common type of a result.
+const results = `type Tree = string | Tree[];
+type A = { ok: true; err: null } | { ok: false; err: string };
+type B = { ok: true; value: number; err?: undefined } | { ok: false; err: string };
+type C = { ok: true; value: number; err?: never } | { ok: false; value?: never; err: string };
+type D = { kind: 'a'; v: null } | { kind: 'b'; v: null } | { kind: 'c'; v: bigint; t: Tree };
+type E = { kind: 'a'; v?: bigint } | { kind: 'b'; v: string } | { kind: 'c'; v: undefined };
+/** @ensures a.ok ? result === 0 : result === a.err.length */
+function size(a: A): number { return a.err === null ? 0 : a.err.length; }
+/** @ensures !b.ok || Object.is(result, b.value) */
+function value(b: B): number { return b.err === undefined ? b.value : b.err.length; }
+`;
+test.each([
+  ['a: A', 'string', "return a.err === null ? '' : a.err;", "result === (a.ok ? '' : a.err)"],
+  ['a: A', 'string', "return a.ok ? '' : a.err;", "result === (a.ok ? '' : a.err)"],
+  [
+    'b: B',
+    'number',
+    'if (b.err !== undefined) return b.err.length; return b.value;',
+    '!b.ok || Object.is(result, b.value)',
+  ],
+  ['c: C', 'number', 'return c.err === undefined ? c.value : 0;', 'c.ok || result === 0'],
+  ['d: D', 'bigint', 'return d.v ?? 0n;', "result === (d.kind === 'c' ? d.v : 0n)"],
+  ['e: E', 'boolean', "return typeof e.v === 'string';", "result === (e.kind === 'b')"],
+  ['e: E', 'boolean', 'return e.v === undefined;', "e.kind !== 'c' || result"],
+  // Callers.
+  ['a: A', 'number', 'return size(a);', '!a.ok || result === 0'],
+  ['b: B', 'number', 'return value(b);', '!b.ok || Object.is(result, b.value)'],
+  ['', 'number', 'return size({ ok: true, err: null });', 'result === 0'],
+  ['', 'number', 'return value({ ok: true, value: 3 });', 'result === 3'],
+  ['', 'number', 'return value({ ok: true, value: 3, err: undefined });', 'result === 3'],
+  ['c: C', 'number', 'return c.ok ? value(c) : 0;', 'c.ok ? Object.is(result, c.value) : result === 0'],
+  // The same outside a union.
+  ['p: { x: null; y?: undefined; t: Tree }', 'boolean', 'return p.x === null && p.y === undefined;', 'result'],
+])('a field with only null or undefined: f(%s): %s { %s }', async (params, result, body, ensures) => {
+  const text = (given: string) =>
+    `${results}/** @ensures ${given} */\nexport function f(${params}): ${result} { ${body} }`;
+  expect(await check(text(ensures))).toEqual({ verified: ['size', 'value', 'f'], messages: [] });
+  expect(await check(text(`!(${ensures})`))).toEqual({
+    verified: ['size', 'value'],
+    messages: ['Postcondition failed'],
+  });
+});
+
+test.each([
+  // The object can have more fields than its type says.
+  [
+    'a: { ok: true; value: number } | { ok: false; err: string }',
+    'return value(a);',
+    'does not declare err as a plain field',
+  ],
+  ['a: { ok: true; value: number }', 'return value(a);', 'The type of the argument needs a field err'],
+  ['e: any', 'return size({ ok: true, err: e });', 'The type of err is any'],
+  ['e: E', "return e.kind === 'a' ? Number(e.v!) : 0;", 'The value can be undefined'],
+  [
+    'ps: readonly { x: null; y: number }[]',
+    'return ps.length > 0 && ps[0].x === null ? 1 : 0;',
+    'or with only null or undefined',
+  ],
+])('refuses f(%s) { %s }', async (params, body, message) => {
+  const { verified, messages } = await check(`${results}export function f(${params}): number { ${body} }`);
+  expect(verified).toEqual(['size', 'value']);
+  expect(messages).toEqual([expect.stringContaining(message)]);
+});
+
+test('checked exports test a field with only null or undefined', async () => {
+  const { diagnostics, outputs } = await compile(
+    [
+      fixture(`${results.replace(/^function/gm, 'export function')}
+export function only(p: { x: null; y?: undefined }): boolean { return p.x === null; }`),
+    ],
+    { checkedExports: true },
+  );
+  expect(diagnostics).toEqual([]);
+  const { size, value, only } = (await import(
+    /* @vite-ignore */ 'data:text/javascript,' + encodeURIComponent(outputs[0]!.javascript)
+  )) as Record<string, (value: unknown) => unknown>;
+  expect([size!({ ok: true, err: null }), size!({ ok: false, err: 'ab' })]).toEqual([0, 2]);
+  for (const a of [{ ok: true, err: 'a' }, { ok: true, err: undefined }, { ok: false, err: null }, { ok: true }])
+    expect(() => size!(a)).toThrow();
+  expect([value!({ ok: true, value: 3 }), value!({ ok: true, value: 3, err: undefined })]).toEqual([3, 3]);
+  for (const b of [{ ok: true, value: 3, err: null }, { ok: true, value: 3, err: 'a' }, { ok: false }])
+    expect(() => value!(b)).toThrow();
+  expect([only!({ x: null }), only!({ x: null, y: undefined })]).toEqual([true, true]);
+  for (const p of [{}, { x: undefined }, { x: null, y: null }]) expect(() => only!(p)).toThrow();
 });
 
 test('checked exports test the fields of the member that the tag selects', async () => {
