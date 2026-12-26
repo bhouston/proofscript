@@ -2,7 +2,7 @@ import ts from 'typescript';
 import { arrayType } from './declared-sorts.js';
 import { knownNumericType, numericAnnotationName } from './jsdoc-numeric.js';
 import { contractClass, inert, isStaticMember, otherClass } from './methods.js';
-import { memberKey, moduleWrites } from './module-writes.js';
+import { memberKey, moduleWrites, storing } from './module-writes.js';
 import { resolveSymbol } from './module-scope.js';
 import { mayDerive } from './patches.js';
 import { enumValue } from './refused-features.js';
@@ -41,6 +41,20 @@ function structural(name: string, node: ts.Declaration, local: boolean): string 
     text += '/** @type {' + type(m.type) + (m.questionToken ? '|undefined' : '') + '} */ ' + m.name.text + ';\n';
   }
   return '/** @structural */\nclass ' + name + ' {\n' + text + '}\n';
+}
+
+/**
+ * Whether the type checker finds the same errors in a field without this `!`, which does nothing at run time. A method
+ * must prove that the value is there either way. An element of an array is never undefined for the type checker.
+ */
+function idle(node: ts.NonNullExpression): boolean {
+  const { expression, parent } = node;
+  if (ts.isElementAccessExpression(expression)) return true;
+  if (ts.isPropertyAccessExpression(parent) || ts.isElementAccessExpression(parent)) return true;
+  if (ts.isCallExpression(parent)) return parent.expression === node;
+  // These give the value itself, which can still be stored.
+  const passesOn = [...storing, '??', '||', '&&', ','];
+  return ts.isBinaryExpression(parent) && !passesOn.includes(parent.operatorToken.getText());
 }
 
 // Derived classes by the names of their members, which may override those of a
@@ -257,7 +271,8 @@ export function classesAsJavaScript(
       if (typeOnly.has(m.kind)) edits.push({ start: m.getStart(), end: m.end, text: '' });
   }
   // JavaScript cannot parse type arguments in an expression, as in new Map<string, number>().
-  function typeArguments(node: ts.Node) {
+  function typeSyntax(node: ts.Node) {
+    if (ts.isNonNullExpression(node) && idle(node)) remove(node, node.expression.end);
     if (
       (ts.isCallOrNewExpression(node) ||
         ts.isTaggedTemplateExpression(node) ||
@@ -271,13 +286,13 @@ export function classesAsJavaScript(
         open.getStart(),
       );
     }
-    ts.forEachChild(node, typeArguments);
+    ts.forEachChild(node, typeSyntax);
   }
   for (const cls of classes) {
     modifiers(cls);
     for (const member of cls.members) {
       modifiers(member);
-      typeArguments(member);
+      typeSyntax(member);
       if (ts.isPropertyDeclaration(member)) {
         if (member.exclamationToken) remove(member.exclamationToken);
         if (member.type) {
