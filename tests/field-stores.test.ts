@@ -149,6 +149,63 @@ test('finds an error that a comment hides from TypeScript', async () => {
   expect((await check(code, { 'base.js': base.replace("'a'", '1') })).verified).toEqual(['Lamp.read']);
 });
 
+const modules = {
+  'point.js': `export class Point {
+  constructor() {
+    /** @type {number} */
+    this.x = 0;
+  }
+}
+/** @type {int} */
+export let count = 0;
+export let word = 'a';
+`,
+  'base.js': `export class Base {
+  constructor() {
+    /** @type {boolean} */
+    this.f = false;
+  }
+}
+`,
+};
+test.each([
+  ["import { Point } from './point.js';", 'Point'],
+  ["/** @import { Point } from './point.js' */", 'Point'],
+])('knows the class of a field from another file: %s %s', async (head, type) => {
+  const code = (store: string) => `${head}
+export class Lamp {
+  /** @param {${type}} point */
+  constructor(point) {
+    /** @type {${type}} */
+    this.f = point;
+  }
+  ${reader('Point')}
+  ${method(store)}
+}
+`;
+  expect((await check(code('this.f = v.f'), modules)).verified).toEqual(['Lamp.read']);
+  for (const store of ['this.f = null', 'this.f = this.f.x'])
+    expect((await check(code(store), modules)).verified).toEqual([]);
+});
+
+test.each([
+  ['this.f = !this.f', true],
+  ['this.f = count > 0', true],
+  ['this.f++', false],
+  ['this.f = word', false],
+  ['this.f = count', false],
+  ['this.f = word.length > 1 ? word : false', false],
+])('knows the type of an inherited field and of a value from another file: %s', async (store, valid) => {
+  const code = `import { Base } from './base.js';
+import { count, word } from './point.js';
+export class Lamp extends Base {
+  ${reader('boolean')}
+  ${method(store)}
+}
+`;
+  expect((await check(code, modules)).verified).toEqual(valid ? ['Lamp.read'] : []);
+});
+
 const constants = {
   'constants.js': "export const Once = 1;\nexport const Repeat = -1;\nexport const Name = 'a';\n",
   'one.js': 'export class One {}\nexport const Once = 1;\n/** @typedef {number} Index */\n',
