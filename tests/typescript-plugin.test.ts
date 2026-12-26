@@ -225,7 +225,7 @@ export function twice(x: bigint): bigint {
 });
 
 test('rates an unsupported form by whether the function has a contract', async () => {
-  const body = '(x: number): number {\n  switch (x) { default: return x; }\n}\n';
+  const body = '(x: number): number {\n  do { return x; } while (true);\n}\n';
   const { open, checked } = editor({
     'forms.ts': `${wrong}export function plain${body}/** @ensures result === x */\nexport function promised${body}`,
   });
