@@ -489,3 +489,25 @@ test('a character of a concatenation is not taken from the wrong part', async ()
   expect((await check(body('t.charAt(i - s.length)'))).verified).toEqual([]);
   expect((await check(body('(i < s.length ? s.charAt(i) : t.charAt(i - s.length))'))).verified).toEqual(['f']);
 });
+
+// 2^53 - 1 is the largest length. A sum of lengths can be larger, and then two different sums can round to one number.
+test.each([
+  ['true', "('#' + a).length === a.length + 1", true],
+  ['true', "('(' + a + ', ' + b + ')').length === a.length + b.length + 4", true],
+  ['true', '(a + b).length === a.length + b.length + 1', false],
+  ['a.length + 1 === b.length', 'b.length - 1 === a.length', true],
+  ['a.length + 2 > b.length', 'a.length + 1 >= b.length', true],
+  ['a.length + 2 > b.length', 'a.length >= b.length', false],
+  ['a.length === 9007199254740991', 'a.length + 1 > a.length', true],
+  ['a.length === 9007199254740991', 'a.length + 2 !== a.length + 1', false],
+  ['a.length === 9007199254740991', 'a.length + 1 + 1 !== a.length + 1', false],
+  ['a.length === 9007199254740991 && b.length === 9007199254740989', 'a.length + 2 - b.length !== 3', false],
+])('compares sums of lengths in float64 mode: %s, %s', async (requires, ensures, holds) => {
+  const { verified, messages } = await check(
+    `export function f(a: string, b: string): void { requires(${requires}); ensures(() => ${ensures}); }`,
+    'float64',
+  );
+  expect({ verified, messages }).toEqual(
+    holds ? { verified: ['f'], messages: [] } : { verified: [], messages: ['Postcondition failed'] },
+  );
+});
