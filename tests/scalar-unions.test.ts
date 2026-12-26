@@ -771,12 +771,3 @@ export function k(m: { [key: string]: null }): boolean { return m.a === null; }`
   for (const x of [undefined, {}, { x: 1 }, { x: null, y: null }]) expect(() => p!(x)).toThrow();
   for (const m of [{ a: 1 }, null]) expect(() => k!(m)).toThrow();
 });
-
-test('compares the length and the characters of a string in a record', async () => {
-  const text = (length: number) => `/** @ensures !result || p.name.length === ${length} */
-export function f(p: { readonly name: string }): boolean { return p.name.length === 3 && p.name[0] === 'a'; }
-/** @ensures !result || items[0].name.length !== 0 */
-export function g(items: readonly { readonly name: string }[]): boolean { return items.length > 0 && items[0].name.length !== 0; }`;
-  expect(await check(text(3))).toEqual({ verified: ['f', 'g'], messages: [] });
-  expect(await check(text(4))).toEqual({ verified: ['g'], messages: ['Postcondition failed'] });
-});

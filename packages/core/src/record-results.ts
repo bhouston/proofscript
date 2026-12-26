@@ -216,7 +216,7 @@ export function sameElement(
   scope: Scope,
   mode: Mode,
 ): Typed | undefined {
-  // A scalar such as `p.name.length` is not an element.
+  // A scalar such as `p.name.length` is no element, and no path either.
   if ([left, right].some((side) => allKinds(lowering.checker.getTypeAtLocation(side)))) return;
   const [a, b] = [left, right].map((side) => optionalPath(lowering, side, scope, mode));
   if (!a?.index || !b?.index || !isElement(a) || !isElement(b)) return;
