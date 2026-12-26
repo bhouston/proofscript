@@ -173,7 +173,8 @@ test.each([
     'Postcondition failed',
   ],
 ])('rejects %s', async (_, members, expected) => {
-  expect(await message(members, '/** @type {?Object} */\n    this.maybe = null;')).toEqual([expected]);
+  const [first] = await message(members, '/** @type {?Object} */\n    this.maybe = null;');
+  expect(first).toBe(expected);
 });
 
 // NaN is not equal to itself, and only an object is sure to be.

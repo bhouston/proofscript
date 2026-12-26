@@ -325,7 +325,10 @@ test('a write must keep a field inside its declared union', async () => {
       "/** @ensures this.precision !== 'ultra' */\nkeep() { if (this.precision === 'ultra') { this.precision = 'ultra'; } return this; }",
     ),
   ).toEqual(['Node.keep']);
-  expect(await stored('1')).toMatchObject({ message: 'Expected string, got float64' });
+  expect(await stored('1')).toMatchObject({
+    message:
+      "Field precision is declared as ('low'|'medium'|'high') but holds 1, which has another type. Declare one type",
+  });
 });
 
 test('a declared union result must hold', async () => {

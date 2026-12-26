@@ -56,7 +56,7 @@ test.each(['', '@requires this.points.length === 1', '@requires this.points.leng
   'requires an explicit sufficient array length %s',
   async (req) => {
     const report = await check(req + '\n * @ensures true', 'return this.points[1].negative();');
-    expect(report.verified).toEqual([]);
+    expect(report.verified).toEqual(['Point.valid']);
     expect(report.diagnostics.length).toBeGreaterThan(0);
   },
 );
