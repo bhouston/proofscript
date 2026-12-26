@@ -1,6 +1,6 @@
 import ts from 'typescript';
 import { bindingName, lostSignature, lostStatementType } from './jsdoc-numeric.js';
-import { isPattern, memberKey, moduleWrites, reflected, storing } from './module-writes.js';
+import { isPattern, memberKey, moduleWrites, reflected, storing, wrapper } from './module-writes.js';
 import { bindingsOf, namesOf } from './scopes.js';
 import { declaredType } from './string-tokens.js';
 
@@ -13,6 +13,8 @@ export function unwrapped(givenNode: ts.Expression) {
 // Where a file may state the type of a field: a class field, an assignment, a
 // bare `this.key;` or an entry of a property list. `object` holds the field.
 export type TypedPlace = { node: ts.Node; object: ts.Expression | ts.ClassLikeDeclaration };
+/** A place that changes a field. The key is undefined if the code calculates it. */
+export type FieldChange = TypedPlace & { key: string | undefined };
 const typedPlaces = new WeakMap<ts.SourceFile, Map<string, TypedPlace[]>>();
 
 export function placesOf(file: ts.SourceFile) {
@@ -63,8 +65,7 @@ export const changers = new Set(['push', 'unshift', 'splice', 'fill']);
 /** Whether the code changes a variable or a field where it names it, or an element of the array in it. */
 export function changed(node: ts.Expression): boolean {
   const { parent } = node;
-  if (ts.isParenthesizedExpression(parent) || (ts.isElementAccessExpression(parent) && parent.expression === node))
-    return changed(parent);
+  if (wrapper(parent) || (ts.isElementAccessExpression(parent) && parent.expression === node)) return changed(parent);
   return (
     isPattern(node) ||
     (modifies(parent) && parent.left === node) ||
@@ -78,13 +79,13 @@ export function changed(node: ts.Expression): boolean {
   );
 }
 
-/** Where a file changes a field in any way, with the object that holds the field. */
-export function changesOf(file: ts.SourceFile, key: string): TypedPlace[] {
-  const found: TypedPlace[] = [];
+/** Where a file changes any field in any way, with the object that holds the field. */
+export function fieldChanges(file: ts.SourceFile): FieldChange[] {
+  const found: FieldChange[] = [];
   const visit = (node: ts.Node): void => {
-    if (ts.isPropertyDeclaration(node) && memberKey(node.name) === key) found.push({ node, object: node.parent });
-    if ((ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) && accessKey(node) === key)
-      if (changed(node)) found.push({ node, object: node.expression });
+    if (ts.isPropertyDeclaration(node)) found.push({ key: memberKey(node.name), node, object: node.parent });
+    if ((ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) && changed(node))
+      found.push({ key: accessKey(node), node, object: node.expression });
     ts.forEachChild(node, visit);
   };
   visit(file);

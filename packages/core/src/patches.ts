@@ -153,7 +153,11 @@ export function derivedClasses(file: ts.SourceFile) {
 }
 
 /** Whether a class derives from another one. A base class that cannot be told, such as a parameter, may be any class. */
-export function mayDerive(cls: ts.ClassLikeDeclaration, from: ts.ClassDeclaration, checker: ts.TypeChecker): boolean {
+export function mayDerive(
+  cls: ts.ClassLikeDeclaration,
+  from: ts.ClassLikeDeclaration,
+  checker: ts.TypeChecker,
+): boolean {
   const base = baseOf(cls);
   if (!base) return false;
   // `extends (Counter as any)` says nothing about the class.

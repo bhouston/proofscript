@@ -21,7 +21,7 @@ import {
   type Member,
   castType,
   changed,
-  changesOf,
+  fieldChanges,
   elementType,
   foreignName,
   placesOf,
@@ -1437,14 +1437,14 @@ export class Methods {
     for (const file of this.filesOf(cls)) {
       const misfits = this.checked?.read(file).misfits() ?? [];
       if (!misfits.length) continue;
-      for (const { node, object } of changesOf(file, key)) {
-        const wrong = misfits.filter(misfitIn(node));
-        // The solver knows the contract, as in `@requires value !== null`.
-        const [first] = hasContract(node) ? wrong.filter(({ provable }) => !provable) : wrong;
+      for (const { key: name, node, object } of fieldChanges(file)) {
+        if (name !== key) continue;
+        const first = misfitOf(node, misfits);
         if (!first || this.mayHold(object, cls) !== true) continue;
         return `Field ${key} is given a value of another type in ${this.place(node)}: ${first.message}`;
       }
     }
+    return this.checked?.wrongStore?.(cls, key);
   }
 
   private filesOf(cls: ts.ClassDeclaration) {
@@ -2019,8 +2019,8 @@ function excludes(type: Member, value: ts.Expression) {
   return !!domain && !(Number.isInteger(number) && domain.min <= number && number <= domain.max);
 }
 
-// Finds the errors in the code around a store, or where a variable that this code uses gets a wrong value.
-function misfitIn(node: ts.Node) {
+/** An error in the code around a store, or where a variable that this code uses gets a wrong value. */
+export function misfitOf(node: ts.Node, misfits: readonly Misfit[]) {
   let whole = node;
   while (!ts.isStatement(whole.parent) && !ts.isFunctionLike(whole.parent) && !ts.isClassLike(whole.parent))
     whole = whole.parent;
@@ -2035,7 +2035,12 @@ function misfitIn(node: ts.Node) {
     ts.forEachChild(inner, visit);
   };
   visit(whole);
-  return ({ start, end }: Misfit) => ranges.some((range) => range.getStart() <= start && end <= range.end);
+  // The solver knows the contract, as in `@requires value !== null`.
+  const proven = hasContract(node);
+  return misfits.find(
+    ({ start, end, provable }) =>
+      !(proven && provable) && ranges.some((range) => range.getStart() <= start && end <= range.end),
+  );
 }
 
 function numericExpression(node: ts.Expression | undefined): string {

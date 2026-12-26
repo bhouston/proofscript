@@ -61,6 +61,106 @@ test('a project cannot turn off checkJs or allow suppressed errors', async () =>
   }
 });
 
+test('Required keeps undefined with exactOptionalPropertyTypes, as in the project', async () => {
+  const code = `interface G { v?: bigint | undefined; w?: bigint }
+type Loose = { v?: bigint | undefined } extends { v?: bigint } ? 1 : 2;
+/** @ensures typeof result === 'bigint' */
+export function there(b: Required<G>): bigint { return b.w; }
+/** @ensures result === (b.v ?? 0n) */
+export function tested(b: Required<G>): bigint { return b.v ?? 0n; }
+/** @ensures b.v !== undefined */
+export function field(b: Required<G>): boolean { return true; }
+/** @ensures typeof v === 'bigint' */
+export function scalar(v: Required<G>['v']): boolean { return true; }
+/** @ensures result === 1 */
+export function loose(x: Loose): number { return x; }`;
+  // The option of the project decides whether tsc accepts field({ v: undefined, w: 1n }), scalar(undefined) and loose(2).
+  for (const exactOptionalPropertyTypes of [true, false]) {
+    const report = await check({ 'a.ts': code, 'tsconfig.json': config({ exactOptionalPropertyTypes }) });
+    expect(report).toEqual(
+      exactOptionalPropertyTypes
+        ? { verified: ['tested', 'there'], messages: Array(3).fill('Postcondition failed') }
+        : { verified: ['field', 'loose', 'scalar', 'tested', 'there'], messages: [] },
+    );
+  }
+  const js =
+    '/** @param {Required<{ v?: number | undefined }>} b @returns {number}\n * @ensures b.v !== undefined */\nexport function f(b) { return 1; }';
+  const files = { 'a.js': js, 'tsconfig.json': config({ allowJs: true, exactOptionalPropertyTypes: true }) };
+  expect((await check(files, {}, { isolated: true })).messages).toEqual(['Postcondition failed']);
+});
+
+test('noUncheckedIndexedAccess rejects a type that TypeScript infers from a read by index', async () => {
+  const types = `const table: Record<string, bigint> = {};
+const list: readonly bigint[] = [];
+export const got = table.a;
+export const wrap = { v: list[0] };
+export const get = (xs: readonly bigint[]) => xs[0];
+export class View { x = list[0]; z = 1n; }
+export interface Holds { view: View }
+export const made = new View();
+export type Cell = typeof table.a;
+export class Clean { a = 1n; b: bigint | undefined = list[0]; at(): bigint { return list[0]!; } }
+export const safe = list[0] ?? 0n;`;
+  const params = {
+    direct: ['typeof got', 'x!'],
+    field: ['typeof wrap', 'x.v!'],
+    result: ['ReturnType<typeof get>', 'x!'],
+    instance: ['View', 'x.x!'],
+    nested: ['Holds', 'x.view.x!'],
+    made: ['typeof made', 'x.x!'],
+    alias: ['Cell', 'x!'],
+    imported: ["import('./types.js').View", 'x.x!'],
+    query: ["typeof import('./types.js').got", 'x!'],
+    member: ["typeof import('./types.js').wrap.v", 'x!'],
+    call: ["ReturnType<typeof import('./types.js').get>", 'x!'],
+    here: ['typeof here.a', 'x!'],
+  };
+  const code = `${types}
+declare const here: Record<string, bigint>;
+${Object.entries(params)
+  .map(
+    ([name, [type, value]]) =>
+      `/** @ensures typeof result === 'bigint' */\nexport function ${name}_(x: ${type}): bigint { return ${value}; }`,
+  )
+  .join('\n')}
+/** @ensures result === c.a + s */
+export function clean(c: Clean, s: typeof safe): bigint { return c.a + s; }
+/** @ensures c.b !== undefined */
+export function wrong(c: Clean): boolean { return true; }
+/** @requires xs.length > 0
+ * @ensures result === xs[0].v */
+export function element(xs: readonly { v: bigint }[]): bigint { return xs[0]!.v; }`;
+  const files = { 'a.ts': code, 'types.ts': types };
+  const report = await check({ ...files, 'tsconfig.json': config({ noUncheckedIndexedAccess: true }) });
+  expect(report.verified).toEqual(['clean', 'element']);
+  for (const name of Object.keys(params))
+    expect(report.messages).toContainEqual(
+      expect.stringContaining(`${name}_ depends on a type that TypeScript infers`),
+    );
+  expect(report.messages).toContain('Postcondition failed');
+  // Without the option, tsc also takes these types for bigint.
+  expect((await check({ ...files, 'tsconfig.json': config() })).verified).toEqual(
+    expect.arrayContaining(['alias_', 'direct_']),
+  );
+});
+
+test('noUncheckedIndexedAccess rejects a class method that relies on such a field', async () => {
+  const code = (type: string) => `/** @type {readonly number[]} */
+const list = [];
+export class A {
+  ${type}x = list[0];
+  /** @returns {number}
+   * @ensures this.x <= 0 || this.x >= 0 || this.x !== this.x */
+  one() { return 1; }
+}`;
+  const run = (text: string) =>
+    check({ 'a.js': text, 'tsconfig.json': config({ allowJs: true, noUncheckedIndexedAccess: true }) });
+  expect(await run(code(''))).toEqual({
+    verified: [],
+    messages: [expect.stringContaining('A depends on a type that TypeScript infers')],
+  });
+});
+
 test('paths resolve aliases, with and without an extension', async () => {
   for (const path of ['@/id.js', '@/id.ts', '@/id']) {
     const files = { 'a.ts': use(path), 'src/id.ts': id1 };
