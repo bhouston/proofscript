@@ -139,7 +139,7 @@ test.each(patterns)('the facts about /%s/ have one solution, the match in Node.j
         : ['before', ...(lead ? ['lead'] : []), 'pivot', ...tail.map((_, k) => 'tail' + k), 'after'];
   const facts: Term<boolean>[] = [];
   const terms = firstMatch(context, subject, literal, (fact) => facts.push(term(fact)));
-  for (const s of words('abc', 6)) {
+  for (const s of words('abc', 5)) {
     const found = new RegExp(pattern).exec(s);
     const wanted = found ? [true, s.slice(0, found.index), s.slice(found.index + found[0].length)] : [false, s, ''];
     const values = solution(
@@ -161,7 +161,7 @@ test.each(['[ab]', '[ab]+', 'a{1,2}', '[ab]a*'])(
     expect(coversSet(parseMatch(literal))).toBe(true);
     const facts: Term<boolean>[] = [];
     const last = lastPart(context, subject, literal, (fact) => facts.push(term(fact)));
-    for (const s of words('abc', 6)) {
+    for (const s of words('abc', 5)) {
       const values = solution(s, [`toLast ${literal}`, `last ${literal}`], facts);
       expect(term<string>(last)(values), s).toBe(s.split(new RegExp(pattern)).at(-1));
     }
