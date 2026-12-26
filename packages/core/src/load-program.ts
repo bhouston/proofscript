@@ -23,7 +23,6 @@ import { nativeSources } from './proof-imports.js';
 import { globalTypes, withNumericTypes } from './jsdoc-numeric.js';
 import { annotate, type Rejection } from './jsdoc.js';
 import { MethodSources } from './method-source.js';
-import { contractClass } from './methods.js';
 import { confusedLimit, limitName, hasContractTag } from './contract-expression.js';
 import { contractCalls, globalValues, ownCall } from './module-writes.js';
 import {
