@@ -105,9 +105,11 @@ function importsName(clause: ts.ImportClause | undefined, name: string) {
     : bindings.elements.some((e) => e.name.text === name);
 }
 
-/** The module that a class of another file has in the JavaScript form of a TypeScript file. */
-export const foreignClass = 'class of another file';
-export const sameFile = 'In a TypeScript file, a method can only use a class of the same file';
+/** The module of a class that the JavaScript form of a TypeScript file cannot show. */
+export const otherClass = 'class without a JavaScript form';
+export const supportedClass =
+  'In TypeScript, a method can only use a class without extends or implements, decorators, computed names, ' +
+  'initialized static fields, parameter properties and optional members';
 
 export function namedType(type: ts.TypeNode | undefined): ClassRef | undefined {
   if (
@@ -572,7 +574,7 @@ export class Methods {
     const cached = this.files.get(path) ?? this.consulted.get(path);
     if (cached && !this.consulting) this.files.set(path, cached);
     if (cached) return cached;
-    const text = ts.sys.readFile(path);
+    const text = this.checked?.generated.get(path)?.text ?? ts.sys.readFile(path);
     if (text === undefined) throw new Error('Cannot resolve method dependency ' + path);
     const source = ts.createSourceFile(path, text, ts.ScriptTarget.ES2022, true, ts.ScriptKind.JS);
     if ((source as ts.SourceFile & { parseDiagnostics: readonly ts.Diagnostic[] }).parseDiagnostics.length)
@@ -974,7 +976,7 @@ export class Methods {
         throw new Error(
           key === 'length' && !type.generic
             ? `${problem}. If ${type.name} is an array type, write it out, such as ${type.field ? '' : 'readonly '}number[]`
-            : problem + (this.foreign(type) ? '. ' + sameFile : ''),
+            : problem + (this.hasNoForm(type) ? '. ' + supportedClass : ''),
         );
       this.undeclared(type, key);
       if (type && !declaresData(type, key))
@@ -1123,13 +1125,13 @@ export class Methods {
     );
   }
 
-  /** Whether a TypeScript file imports the name of a class, which its JavaScript form does not resolve. */
-  foreign({ file, name }: ClassRef) {
+  /** Whether the name is that of a class that the JavaScript form of a TypeScript file cannot show. */
+  hasNoForm({ file, name }: ClassRef) {
     return file.statements.some(
       (node) =>
         ts.isImportDeclaration(node) &&
         ts.isStringLiteral(node.moduleSpecifier) &&
-        node.moduleSpecifier.text === foreignClass &&
+        node.moduleSpecifier.text === otherClass &&
         importsName(node.importClause, name),
     );
   }

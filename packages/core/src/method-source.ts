@@ -78,6 +78,8 @@ export class MethodSources {
     /** Reads a file as it was written. */
     private readonly declarations: (path: string) => ts.SourceFile | undefined,
     readonly libs: () => Libraries,
+    /** The JavaScript forms of TypeScript files, which exist only in memory. */
+    readonly generated: ReadonlyMap<string, { text: string }> = new Map(),
   ) {}
 
   /** Record the library types that rejected code uses. */
