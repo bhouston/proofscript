@@ -116,6 +116,7 @@ import {
   type FP,
   type Seq,
   type SMTArray,
+  type AnySort,
 } from 'z3-solver';
 import { parseRegex, regexTerm } from './regex.js';
 import { casedTest, literalPattern, type Cased } from './string-functions.js';
@@ -734,6 +735,34 @@ class Execution {
       formula: path.and(at.lt(0).or(at.ge(this.heap!.size(value)))),
     });
     return this.heap!.element(value, at);
+  }
+
+  /** The arguments of function parameters that some call gives a number that is not known to be an integer. */
+  private readonly fractional = new Set<string>();
+
+  /** The result of a parameter that is a function. It has no assumptions, so that a quantifier can have one. */
+  private apply({ name, sort, loc, args: given }: Extract<Expr, { kind: 'apply' }>, args: Term[]): Term {
+    const inputs = args.flatMap((arg, i) => {
+      // A position such as `i` in `test(xs[i], i)` stays an integer, because the solver cannot search for a binary64 one.
+      const { value } = given[i] as { value?: number };
+      const literal = value !== undefined && ({ sort: 'number', z: this.ctx.Int.val(value) } as const);
+      const whole = arg.sort === 'float64' && !this.fractional.has(`${i} ${name}`) && (arg.integer || literal);
+      const input = whole || arg;
+      // An integer has the sign of a zero apart.
+      return input.sort === 'number' ? [input.z, minusZero(input)] : [input.z];
+    });
+    const call = (part: string, result: AnySort) =>
+      this.ctx.Function.declare(`#apply ${part}${name}`, ...inputs.map((z) => z.sort), result).call(...inputs);
+    const { Int, Bool, Float, String } = this.ctx;
+    if (isGeneric(sort)) return { sort: 'generic', type: sort, z: call('', Int.sort()) as Arith };
+    if (sort === 'bigint') return { sort, z: call('', Int.sort()) as Arith };
+    if (sort === 'boolean') return bool(call('', Bool.sort()) as Bool);
+    if (sort === 'float64') return { sort, z: call('', Float.sort64()) as FP };
+    if (sort === 'string') return { sort, z: call('', String.sort()) as Seq };
+    if (sort !== 'number') throw new Unsupported(loc, 'Unsupported result of a function parameter');
+    const any = call('', Int.sort()) as Arith;
+    const z = this.ctx.If(safe(any), any, Int.val(0)) as Arith;
+    return { sort, z, negativeZero: z.eq(0).and(call('-0 ', Bool.sort()) as Bool) };
   }
 
   // The object of a field access, which must not be null.
@@ -2694,6 +2723,11 @@ class Execution {
         );
         return { sort: 'bigint', z: apply.call(...args) as Arith };
       }
+      case 'apply':
+        return this.apply(
+          e,
+          e.args.map((x) => evaluate(x)),
+        );
       case 'external': {
         const result = this.external(e, env, path);
         if (!result) throw new Unsupported(loc, 'Expected a non-void external method');
@@ -2908,6 +2942,9 @@ class Execution {
         [...statements(body)].every(isTime);
       const fresh = time ? this.someTime() : this.symbol(old.sort, symbol);
       if (fresh.sort === 'number') path = path.and(safe(fresh.z));
+      // A step such as `i + 1` never gives -0, so only the value before the loop can be one.
+      if (fresh.sort === 'number' && old.sort === 'number' && [...statements(body)].every((s) => steps(s, name)))
+        fresh.negativeZero = old.negativeZero && fresh.negativeZero?.and(old.negativeZero);
       path = bounded(fresh, path);
       env.set(name, fresh);
     }
@@ -3627,6 +3664,13 @@ class Execution {
     const read = new Set<string>();
     dependencies(fn, (e) => {
       if (e.kind === 'var') read.add(e.name);
+      if (e.kind === 'apply')
+        e.args.forEach((arg, i) => {
+          const whole =
+            arg.kind === 'convert' ||
+            (arg.kind === 'literal' && Number.isSafeInteger(arg.value) && !Object.is(arg.value, -0));
+          if (!whole) this.fractional.add(`${i} ${e.name}`);
+        });
       if (e.kind === 'external') for (const field of e.spec.fields) read.add(e.receiver + '.' + field);
     });
     const rounding: string[] = [];
@@ -3774,6 +3818,14 @@ export function dependencies(
 }
 
 const calledIn = (body: Stmt[]) => dependencies({ requires: [], ensures: [], body });
+
+/** Whether a statement leaves an integer alone or adds a literal other than 0 to it, or subtracts one. */
+function steps(s: Stmt, name: string): boolean {
+  if (s.kind !== 'assign' || s.name !== name) return true;
+  const { expr } = s;
+  if (expr.kind !== 'binary' || (expr.op !== '+' && expr.op !== '-')) return false;
+  return expr.right.kind === 'literal' && !!expr.right.value;
+}
 
 /** The statements that no `catch` guards, and what those inside them evaluate. */
 function escaping(body: Stmt[]): Stmt[] {
