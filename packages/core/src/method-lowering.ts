@@ -533,7 +533,7 @@ function lowerWith(
     const callee = ts.isCallExpression(value) ? value.expression : value;
     if (callee !== value && ts.isIdentifier(callee)) {
       const cls = { file: value.getSourceFile(), name: callee.text };
-      const { fn } = methods.helper(cls);
+      const fn = methods.helper(cls);
       return returnType(fn) ? annotated(fn)?.declared : resultOf(cls, fn, ...original(fn));
     }
     if (!ts.isPropertyAccessExpression(callee)) return;
@@ -1180,7 +1180,7 @@ function lowerWith(
         return { file, name: callee.getText() };
     }
 
-    /** The callee is a method of an object, a class, or a function with a single return. */
+    /** The callee is a method of an object, a class, or a top-level function. */
     function call(
       lowering: Lowering,
       node: ts.CallExpression | ts.NewExpression,
@@ -1213,7 +1213,7 @@ function lowerWith(
       const target = created
         ? methods.creator(created, !ts.isIdentifier(callee))
         : ts.isIdentifier(callee)
-          ? methods.helper(cls).fn
+          ? methods.helper(cls)
           : methods.method(cls, callee.name.text, true);
       if (target === root) fail(node, 'Recursive method call');
       const before = lowered.find((body) => body.method === target);
