@@ -46,7 +46,7 @@ A contract on such code is always an error. In a `.rts` file, every declaration 
 
 These problems reject every function of the file, and of the files that it is connected to by imports: TypeScript errors, contract tags with a mistake, unsupported imports, CommonJS, [`eval`](unsupported.md#eval-and-function) and [`with`](unsupported.md#with). One run lists them together with the other unsupported statements, and the report counts the functions that were not checked.
 
-Code that is not checked can still change what a proof relies on. RattleScript looks for statements that name what they change, in this code and in every file that runs with it:
+Code that is not checked can still change what a proof relies on. RattleScript looks for statements that name what they change, in this code and in the files that imports connect to it:
 
 - If it changes a built-in object, as `Math.max = f` and `Object.assign(Math, mine)` do, functions that use a built-in object are errors.
 - If it writes a property called `every`, functions that read or call a built-in member of that name are errors.
