@@ -663,12 +663,13 @@ export function aliased(type: ts.TypeNode, checker: ts.TypeChecker): ts.TypeNode
 
 /**
  * The type of the elements that an array type names, and whether the array is readonly. The TypeScript type does not say
- * that an element is a `uint8`, so this follows parentheses, `Readonly` and aliases to the place that names it.
+ * that an element is a `uint8`, so this follows parentheses, `Readonly` and aliases to the place that names it. `type`
+ * is what is written there, such as `uint8[]` or `Array<uint8>`.
  */
 export function arrayType(
   type: ts.TypeNode | undefined,
   checker: ts.TypeChecker,
-): { element: ts.TypeNode; readonly: boolean } | undefined {
+): { type: ts.TypeNode; element: ts.TypeNode; readonly: boolean } | undefined {
   if (!type) return;
   if (ts.isParenthesizedTypeNode(type)) return arrayType(type.type, checker);
   const frozen = (inner: ts.TypeNode) => {
@@ -676,7 +677,7 @@ export function arrayType(
     return array && { ...array, readonly: true };
   };
   if (ts.isTypeOperatorNode(type) && type.operator === ts.SyntaxKind.ReadonlyKeyword) return frozen(type.type);
-  if (ts.isArrayTypeNode(type)) return { element: type.elementType, readonly: false };
+  if (ts.isArrayTypeNode(type)) return { type, element: type.elementType, readonly: false };
   const name = ts.isTypeReferenceNode(type) ? type.typeName.getText() : '';
   const argument = ts.isTypeReferenceNode(type) && type.typeArguments?.[0];
   // The project can declare a type of the same name.
@@ -685,7 +686,7 @@ export function arrayType(
     ['Array', 'ReadonlyArray', 'Readonly'].includes(name) &&
     builtIn(checker.getSymbolAtLocation((type as ts.TypeReferenceNode).typeName)?.declarations?.[0])
   )
-    return name === 'Readonly' ? frozen(argument) : { element: argument, readonly: name === 'ReadonlyArray' };
+    return name === 'Readonly' ? frozen(argument) : { type, element: argument, readonly: name === 'ReadonlyArray' };
   return arrayType(aliased(type, checker), checker);
 }
 

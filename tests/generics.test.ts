@@ -434,11 +434,7 @@ test.each([
     'f<T>(x: T): boolean { return x === null; }',
     'Cannot compare a value whose type may name a number',
   ],
-  [
-    'result === true',
-    'f<T>(xs: readonly T[]): boolean { return true; }',
-    'Expected a parameter with a supported JSDoc type',
-  ],
+  ['result === true', 'f<T>(xs: readonly T[]): boolean { return true; }', 'Arrays of T are unsupported here'],
 ])('a method cannot prove %s with { %s }', async (ensures, method, message) => {
   const { verified, messages } = await check(`export class Box {\n v = 0;\n /** @ensures ${ensures} */\n ${method}\n}`);
   expect(verified).toEqual([]);

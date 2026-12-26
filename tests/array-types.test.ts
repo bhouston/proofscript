@@ -264,3 +264,162 @@ export function f(s: import('./b.js').Shape): number { return s.kind === 'dot' ?
   expect(await check(source("s.kind !== 'dot' || result === 0"))).toEqual({ verified: ['f'], messages: [] });
   expect(await check(source('result === 0'))).toEqual(failed);
 });
+
+describe('class methods', () => {
+  type Method = (type: string) => { tags: string[]; result: string; code: string };
+  const typescript = (type: string, method: Method) => {
+    const { tags, result, code } = method(type);
+    return {
+      'a.ts': `import type { uint8 } from '@rattlescript/core';
+import type { Bytes, Far } from './b.js';
+type Row = readonly number[];
+type Mutable = number[];
+type Heap = Array<number>;
+type Points = Array<Point>;
+type Grid = readonly Row[];
+export class Point { x: number = 0; }
+export class A {
+/** ${tags.join('\n * ')} */
+m(xs: ${type}): ${result} { ${code} }
+}`,
+      'b.ts': `import type { uint8 as byte } from '@rattlescript/core';
+export type Far = readonly number[];
+export type Bytes = Readonly<byte[]>;
+`,
+    };
+  };
+  const javascript = (type: string, method: Method) => {
+    const { tags, result, code } = method(type);
+    return {
+      'a.js': `/** @typedef {readonly number[]} Row */
+/** @typedef {number[]} Mutable */
+/** @typedef {Array<number>} Heap */
+/** @typedef {Array<Point>} Points */
+/** @typedef {readonly Row[]} Grid */
+/** @typedef {Readonly<uint8[]>} Bytes */
+/** @import { Far } from './b.js' */
+export class Point { constructor() { /** @type {number} */ this.x = 0; } }
+export class A {
+/** ${[`@param {${type}} xs`, `@returns {${result}}`, ...tags].join('\n * ')} */
+m(xs) { ${code} }
+}`,
+      'b.js': '/** @typedef {readonly number[]} Far */\nexport {};\n',
+    };
+  };
+  const length =
+    (post: string): Method =>
+    () => ({ tags: [`@ensures ${post}`], result: 'number', code: 'return xs.length;' });
+  const same =
+    (post: string): Method =>
+    (type) => ({ tags: [`@ensures ${post}`], result: type, code: 'return xs;' });
+  const first =
+    (post: string, before = ''): Method =>
+    () => ({
+      tags: ['@requires xs.length === 2', `@ensures ${post}`],
+      result: 'number',
+      code: before + 'return xs[0];',
+    });
+  const verified = { verified: ['A.m'], messages: [] };
+  async function rejected(files: Record<string, string>, message: string) {
+    const report = await check(files);
+    expect(report.verified).toEqual([]);
+    expect(report.messages).toEqual([expect.stringContaining(message)]);
+  }
+
+  describe.each([
+    ['TypeScript', typescript],
+    ['JavaScript', javascript],
+  ])('%s', (_, files) => {
+    test.each([
+      'ReadonlyArray<number>',
+      '(readonly number[])',
+      'Readonly<number[]>',
+      'Readonly<Array<number>>',
+      'Row',
+      'Readonly<Mutable>',
+    ])('%s is readonly number[]', async (type) => {
+      expect(await check(files(type, length('result === xs.length')))).toEqual(verified);
+      expect(await check(files(type, length('result === 3')))).toEqual(failed);
+      expect(await check(files(type, same('result.length === xs.length')))).toEqual(verified);
+      expect(await check(files(type, same('result.length === 3')))).toEqual(failed);
+    });
+
+    test.each([
+      ['number[]', [], '(number[])', 'Mutable'],
+      // Only this names an array that a method can change.
+      ['Array<number>', ['A.m'], '(Array<number>)', 'Heap'],
+    ])('%s keeps its meaning', async (type, changes, ...others) => {
+      const all = (text: string) =>
+        Promise.all(
+          [
+            length('result === xs.length'),
+            first('result === 5', 'xs[0] = 5; '),
+            first('result === 4', 'xs[0] = 5; '),
+            same('true'),
+          ].map((method) => check(files(text, method))),
+        );
+      const plain = await all(type);
+      expect(plain.slice(0, 3).map((report) => report.verified)).toEqual([['A.m'], changes, []]);
+      for (const other of others) expect(await all(other)).toEqual(plain);
+    });
+
+    test('elements keep their numeric type', async () => {
+      expect(await check(files('Bytes', first('result <= 255')))).toEqual(verified);
+      expect(await check(files('Bytes', first('result <= 254')))).toEqual(failed);
+    });
+
+    test('an array of objects', async () => {
+      const method =
+        (post: string): Method =>
+        () => ({
+          tags: ['@requires xs.length === 2', '@requires xs[0] !== xs[1]', `@ensures ${post}`],
+          result: 'number',
+          code: 'xs[0].x = 1; xs[1].x = 2; return xs[0].x;',
+        });
+      expect(await check(files('Points', method('result === 1')))).toEqual(verified);
+      expect(await check(files('Points', method('result === 2')))).toEqual(failed);
+    });
+
+    test.each([
+      ['Grid', 'Arrays of Row are unsupported here'],
+      ['readonly Point[]', 'Arrays of Point are unsupported here'],
+      ['Row | null', 'Expected a parameter with a supported JSDoc type'],
+    ])('%s is rejected', async (type, message) => {
+      const method: Method = () => ({ tags: ['@ensures true'], result: 'number', code: 'return 1;' });
+      await rejected(files(type, method), message);
+    });
+
+    test.each(['number[]', 'Mutable'])('%s is no result', async (type) => {
+      await rejected(files(type, same('true')), 'Declare array results as readonly number[]');
+    });
+  });
+
+  test('aliases of another file', async () => {
+    for (const type of ['Far', "import('./b.js').Far"]) {
+      expect(await check(typescript(type, same('result.length === xs.length')))).toEqual(verified);
+      expect(await check(typescript(type, same('result.length === 3')))).toEqual(failed);
+    }
+    const message = 'If Far is an array type, write it out, such as readonly number[]';
+    await rejected(javascript('Far', length('true')), message);
+    await rejected(javascript("import('./b.js').Far", length('true')), 'Types of other files are unsupported here');
+  });
+
+  test('an alias in a namespace names the types of the namespace', async () => {
+    const { verified: proved } = await check(`export class P { x: number = 1; }
+declare namespace N {
+  interface P { get x(): number; set x(value: number); }
+  type Ps = Array<P>;
+}
+export class A {
+  /** @requires ps.length === 2
+   * @ensures result === 7 */
+  m(ps: N.Ps): number { ps[0].x = 7; return ps[0].x; }
+}`);
+    expect(proved).toEqual([]);
+  });
+
+  test('a name of the file is no numeric type', async () => {
+    const files = javascript('Bytes', first('result <= 255'));
+    await rejected({ ...files, 'a.js': `const uint8 = 5;\n${files['a.js']}` }, 'Shadowed numeric type uint8');
+  });
+});

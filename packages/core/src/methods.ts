@@ -907,7 +907,12 @@ export class Methods {
     const cls = type && this.classDeclaration(type);
     if (!cls) {
       const problem = type && `Cannot resolve ${type.name}, so ${key} may be an accessor`;
-      if (type && (type.generic || this.imported(type) || this.bound(type))) throw new Error(problem);
+      if (type && (type.generic || this.imported(type) || this.bound(type)))
+        throw new Error(
+          key === 'length' && !type.generic
+            ? `${problem}. If ${type.name} is an array type, write it out, such as readonly number[]`
+            : problem,
+        );
       this.undeclared(type, key);
       if (type && !declaresData(type, key))
         throw new Error(problem + '. Import the class with `import` or `@import`, or list the fields in a `@typedef`');
