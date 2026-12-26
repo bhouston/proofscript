@@ -503,14 +503,10 @@ renderers/common/BufferUtils.js#getVectorLength
 renderers/common/InspectorBase.js#InspectorBase.begin
 renderers/common/InspectorBase.js#InspectorBase.finish
 renderers/common/XRManager.js#XRManager.getFramebufferScaleFactor
-renderers/common/nodes/NodeManager.js#NodeManager.getForRenderCacheKey
-renderers/common/nodes/NodeUniform.js#NumberNodeUniform.getValue
 renderers/webgl-fallback/WebGLBackend.js#WebGLBackend.needsRenderUpdate
 renderers/webgl/WebGLProgram.js#filterEmptyLine
 renderers/webgpu/descriptors/GPUExtent3D.js#GPUExtent3D.reset
 renderers/webgpu/descriptors/GPURenderPipelineDescriptor.js#GPUMultisampleState.reset
-renderers/webgpu/utils/WebGPUCapabilities.js#WebGPUCapabilities.getMaxAnisotropy
-renderers/webgpu/utils/WebGPUCapabilities.js#WebGPUCapabilities.getUniformBufferLimit
 renderers/webgpu/utils/WebGPUUtils.js#WebGPUUtils.getSampleCount
 utils.js#arrayMax
 utils.js#arrayMin
@@ -631,7 +627,11 @@ rejected: renderers/common/Renderer.js#Renderer.getViewport
 rejected: renderers/common/Renderer.js#Renderer.setClearAlpha
 rejected: renderers/common/Renderer.js#Renderer.setClearDepth
 rejected: renderers/common/Renderer.js#Renderer.setClearStencil
+rejected: renderers/common/nodes/NodeManager.js#NodeManager.getForRenderCacheKey
+rejected: renderers/common/nodes/NodeUniform.js#NumberNodeUniform.getValue
 rejected: renderers/webgl-fallback/nodes/GLSLNodeBuilder.js#GLSLNodeBuilder.isFlipY
 rejected: renderers/webgpu/nodes/WGSLNodeBuilder.js#WGSLNodeBuilder.isFlipY
+rejected: renderers/webgpu/utils/WebGPUCapabilities.js#WebGPUCapabilities.getMaxAnisotropy
+rejected: renderers/webgpu/utils/WebGPUCapabilities.js#WebGPUCapabilities.getUniformBufferLimit
 rejected: textures/Texture.js#Texture.addUpdateRange
 rejected: textures/Texture.js#Texture.clearUpdateRanges
