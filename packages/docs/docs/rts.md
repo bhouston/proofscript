@@ -579,7 +579,7 @@ The checker treats the local as a fresh array with its own length. `push(a, b)` 
 
 ### Use Map and Set
 
-Read a `ReadonlyMap<K, V>` or `ReadonlySet<K>` parameter with `size`, `has` and `get`, or create an empty local with `new Map<K, V>()` or `new Set<K>()` and change it with `set`, `add`, `delete` and `clear`. Keys and values are `bigint`, `number`, `int`, `boolean` or `string`. In [inventory.rts](https://github.com/bhouston/rattlescript/blob/main/examples/native/inventory.rts), `stock` requires the item to be present and `distinct` counts different values.
+Read a `ReadonlyMap<K, V>` or `ReadonlySet<K>` parameter with `size`, `has` and `get`, or create an empty local with `new Map<K, V>()` or `new Set<K>()` and change it with `set`, `add`, `delete` and `clear`. Keys and values are `bigint`, `number`, `int`, `boolean` or `string`, not types with a range such as `uint8`. In [inventory.rts](https://github.com/bhouston/rattlescript/blob/main/examples/native/inventory.rts), `stock` requires the item to be present and `distinct` counts different values.
 
 ```text
 export function stock(counts: ReadonlyMap<string, int>, item: string): int

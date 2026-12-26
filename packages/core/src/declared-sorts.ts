@@ -4,8 +4,8 @@ import { arrayOf, isNullable, nullable, sortParts } from './ir.js';
 import type { ArraySort, CollectionSort, Nullable, Param, Scalar, Sort } from './ir.js';
 import { generatedType, knownNumericType, numericAnnotationName } from './jsdoc-numeric.js';
 import { resolveSymbol, type CheckedFunction } from './module-scope.js';
-import { numericSort } from './numeric-refinement.js';
-import { dateHint, fail } from './unsupported.js';
+import { numericRefinement, numericSort } from './numeric-refinement.js';
+import { dateHint, fail, location } from './unsupported.js';
 
 const written = (node: ts.Node) =>
   (ts.isFunctionDeclaration(node) || ts.isArrowFunction(node)
@@ -630,7 +630,14 @@ export function collectionSort(
         'Map and Set keys and values must be bigint, number, boolean or string. Object keys are unsupported',
       );
     }
-    return nullable(declared(base, scalarAnnotation(a), checker, policy), nil);
+    const sort = declared(base, scalarAnnotation(a), checker, policy);
+    const range = numericAnnotationName(scalarAnnotation(a), checker);
+    if (range && numericRefinement(range, '', location(a), false))
+      fail(
+        a,
+        `The keys and values of a Map or Set cannot have the range of ${range}. Declare ${sort === 'number' ? 'int' : 'number'} and test the value where the range matters`,
+      );
+    return nullable(sort, nil);
   });
   return {
     sort: map ? `Map<${key as Scalar},${value!}>` : `Set<${key as Scalar}>`,
