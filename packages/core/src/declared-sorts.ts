@@ -543,12 +543,24 @@ export function declared(base: Sort, type: ts.TypeNode | undefined, checker: ts.
   return policy.defaultSort;
 }
 
-/** The element type of `T[]` or `Array<T>`. */
-export function arrayElement(type: ts.TypeNode, checker: ts.TypeChecker): ts.TypeNode | undefined {
-  if (ts.isArrayTypeNode(type)) return type.elementType;
-  if (!ts.isTypeReferenceNode(type) || type.typeName.getText() !== 'Array') return;
-  const binding = checker.getSymbolAtLocation(type.typeName)?.declarations?.[0];
-  return builtIn(binding) ? type.typeArguments?.[0] : undefined;
+/** The element type of `T[]`, `readonly T[]`, `Array<T>` or `ReadonlyArray<T>`, and whether the array is readonly. */
+export function arrayType(
+  type: ts.TypeNode | undefined,
+  checker: ts.TypeChecker,
+): { element: ts.TypeNode; readonly: boolean } | undefined {
+  if (!type) return;
+  if (ts.isTypeOperatorNode(type) && type.operator === ts.SyntaxKind.ReadonlyKeyword) {
+    const array = arrayType(type.type, checker);
+    return array && { ...array, readonly: true };
+  }
+  if (ts.isArrayTypeNode(type)) return { element: type.elementType, readonly: false };
+  const name = ts.isTypeReferenceNode(type) ? type.typeName.getText() : '';
+  if (name !== 'Array' && name !== 'ReadonlyArray') return;
+  const { typeName, typeArguments } = type as ts.TypeReferenceNode;
+  const element = typeArguments?.[0];
+  // The project can declare a type of the same name.
+  if (element && builtIn(checker.getSymbolAtLocation(typeName)?.declarations?.[0]))
+    return { element, readonly: name === 'ReadonlyArray' };
 }
 
 // `plain` also admits a type without readonly, for a local that the body can
@@ -559,15 +571,9 @@ export function arraySort(
   policy: Policy,
   plain?: 'local' | 'parameter',
 ): ArraySort | undefined {
-  const array =
-    annotation &&
-    (ts.isTypeOperatorNode(annotation) && annotation.operator === ts.SyntaxKind.ReadonlyKeyword
-      ? annotation.type
-      : plain
-        ? annotation
-        : undefined);
-  const element = array && arrayElement(array, checker);
-  if (element) {
+  const array = arrayType(annotation, checker);
+  if (array && (array.readonly || plain)) {
+    const { element } = array;
     if (policy.method) refuseNil(element, checker, 'Array elements in a method');
     const nil = nilIn(element, checker);
     const sort = parameterizedSort(checker.getTypeFromTypeNode(element), element, element, checker, policy);

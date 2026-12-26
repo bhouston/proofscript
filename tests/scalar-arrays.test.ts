@@ -120,3 +120,55 @@ test('preserves string array values through filtering', async () => {
   expect(report.diagnostics).toEqual([]);
   expect(report.verified).toEqual(['nonempty']);
 });
+
+test.each(['number[]', 'Array<number>', 'readonly number[]', 'ReadonlyArray<number>'])(
+  '%s is a type of an array parameter',
+  async (type) => {
+    const bytes = type.replace('number', 'uint8');
+    const path = source(`
+/** @param {${type}} xs
+ * @returns {number}
+ * @ensures result === xs.length */
+export function len(xs) { return xs.length; }
+/** @param {${type}} xs
+ * @returns {number}
+ * @ensures result === 0 */
+export function wrong(xs) { return xs.length; }
+/** @param {${bytes}} xs
+ * @requires xs.length > 0
+ * @returns {number}
+ * @ensures result <= 255 */
+export function first(xs) { return xs[0]; }
+/** @param {${type.replace('number', 'int')}} xs
+ * @requires xs.length > 0
+ * @returns {number} */
+export function unproved(xs) { return first(xs); }
+`);
+    const messages = ['Postcondition failed', 'Precondition failed calling first'];
+    for (const isolated of [false, true]) {
+      const report = await verify([path], { isolated });
+      expect(report.verified).toEqual(['len', 'first']);
+      expect(report.diagnostics.map((d) => d.message)).toEqual(messages);
+    }
+  },
+);
+
+test('a ReadonlyArray can be a result, and a type of the project with that name is not an array', async () => {
+  const check = async (code: string) => {
+    const path = join(dir, `readonly${++id}.ts`);
+    writeFileSync(path, code);
+    const { verified, diagnostics } = await verify([path]);
+    return { verified, messages: diagnostics.map((d) => d.message) };
+  };
+  const copy = (type: string) =>
+    `/** @ensures result.length === xs.length */\nexport function copy(xs: readonly number[]): ${type} { return xs.map((x) => x); }`;
+  expect(await check(copy('ReadonlyArray<number>'))).toEqual({ verified: ['copy'], messages: [] });
+  expect((await check(copy('Array<number>'))).messages).toEqual([
+    'Expected bigint, number, boolean or string, found an array. Declare array results as readonly number[]',
+  ]);
+  const own = 'interface ReadonlyArray<T> { length: T }\n';
+  const len =
+    '/** @ensures result === xs.length */\nexport function len(xs: ReadonlyArray<number>): number { return xs.length; }';
+  expect((await check(len)).verified).toEqual(['len']);
+  expect((await check(own + len)).verified).toEqual([]);
+});

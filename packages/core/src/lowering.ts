@@ -1,6 +1,7 @@
 import ts from 'typescript';
 import type { TrustedDeclaration } from './assumptions.js';
 import {
+  arrayType,
   declared,
   generic,
   isAny,
@@ -504,11 +505,9 @@ export class Lowering {
       };
       return { ...check, expr };
     }
-    const inner =
-      type && ts.isTypeOperatorNode(type) && type.operator === ts.SyntaxKind.ReadonlyKeyword ? type.type : type;
-    const array = inner && ts.isArrayTypeNode(inner) ? inner : undefined;
+    const array = arrayType(type, this.checker);
     const numericType =
-      numericAnnotationName(array ? scalarAnnotation(array.elementType) : type, this.checker) ??
+      numericAnnotationName(array ? scalarAnnotation(array.element) : type, this.checker) ??
       (this.fn.heap ? listedValues(type) : this.listed(type, isArray(sort)));
     if (numericType) {
       const expr = numericRefinement(
