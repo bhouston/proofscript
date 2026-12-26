@@ -75,7 +75,15 @@ function connectedFiles(
   const edges = new Map<string, Set<string>>();
   const types = new Set<string>();
   function* imports(file: string) {
-    for (const node of program.getSourceFile(file)?.statements ?? []) {
+    const source = program.getSourceFile(file);
+    const written = [
+      ...(source?.statements ?? []),
+      // `@import` tags, and types such as `import('./b.js').T`. TypeScript lists every specifier that it resolves.
+      ...((source as { imports?: ts.StringLiteralLike[] } | undefined)?.imports ?? [])
+        .map(({ parent }) => parent)
+        .filter((node) => ts.isJSDocImportTag(node) || ts.isLiteralTypeNode(node)),
+    ];
+    for (const node of written) {
       const specifier = moduleSpecifier(node);
       const target = specifier && checker.getSymbolAtLocation(specifier)?.declarations?.find(ts.isSourceFile);
       if (!target || (!relativePath(specifier.text) && !aliased(target))) continue;
@@ -893,7 +901,8 @@ export async function analyze(
     kinds,
   });
   const { review, assumptions, evidence, tests } = collectors;
-  const typesOnly = checked ? unreadContracts(checked) : [];
+  // An isolated check reports only on its own files, also for an import that runs.
+  const typesOnly = checked && !config.isolated ? unreadContracts(checked) : [];
   let total = typesOnly.reduce((sum, { contracts }) => sum + contracts, unchecked);
   assumptions?.push(...found.assumptions);
   evidence?.push(...found.evidence);
