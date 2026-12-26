@@ -371,6 +371,16 @@ function lowerWith(
     return id;
   }
 
+  /** Gives `this.items` for `this.list` if the class has `get list() { return this.items; }`. */
+  const storedIn = (type: ClassRef) => (path: string) => {
+    const name = /^this\.(\w+)$/.exec(path)?.[1];
+    const only = name && methods.accessor(type, name)?.body?.statements[0];
+    const value = only && ts.isReturnStatement(only) ? only.expression : undefined;
+    return value && ts.isPropertyAccessExpression(value) && value.expression.kind === ts.SyntaxKind.ThisKeyword
+      ? value.getText()
+      : path;
+  };
+
   /** What the invariants of a class say about sequences. */
   function classSequences(type: ClassRef) {
     if (!methods.invariants(type).some(({ comment }) => sequenceClause.test(String(comment)))) return;
@@ -705,7 +715,7 @@ function lowerWith(
     const counters = new Map<ts.Symbol, number>();
     const counterValue = (node: ts.Node) =>
       ts.isIdentifier(node) ? counters.get(checker.getSymbolAtLocation(node)!) : undefined;
-    const sequences = sequencePaths(declaration.body!, checker);
+    const sequences = sequencePaths(declaration.body!, checker, storedIn(type));
     let temporaries = 0;
 
     /** The type of a field, which the method then uses. */
