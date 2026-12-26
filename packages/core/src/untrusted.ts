@@ -455,11 +455,7 @@ export function untrustedStatements(
           (name) => ({ ...location(node), message: name + text + why });
         add(statement, report(' depends on '), report(' uses code that depends on '));
       });
-  for (const [cls, problem] of classes) {
-    const distrust = () => problem;
-    add(topLevel(cls), distrust, distrust);
-  }
-  if (!found.size) return new Map();
+  if (!found.size && !classes.size) return new Map();
   const users = new Map<Part, Set<Part>>();
   for (const source of files)
     for (const user of [...source.statements, source.endOfFileToken]) {
@@ -493,6 +489,15 @@ export function untrustedStatements(
         }
       });
     }
-  for (const { part, indirect } of pending) for (const user of users.get(part) ?? []) mark(user, indirect, indirect);
+  const spread = () => {
+    for (const { part, indirect } of pending) for (const user of users.get(part) ?? []) mark(user, indirect, indirect);
+  };
+  spread();
+  // The problem of a class comes second, because a hidden error can also be in the types of other files.
+  for (const [cls, problem] of classes) {
+    const distrust = () => problem;
+    add(topLevel(cls), distrust, distrust);
+  }
+  spread();
   return new Map([...found].flatMap(([part, distrust]) => ('kind' in part ? [[part, distrust] as const] : [])));
 }

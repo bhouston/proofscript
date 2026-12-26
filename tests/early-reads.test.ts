@@ -131,3 +131,29 @@ test('rejects a function and a class that read such an object in TypeScript', as
   const good = await check(inTypeScript('this.x = a; this.y = s.x;'), { ext: 'ts' });
   expect(good.verified.toSorted()).toEqual(['User.read', 'f', 'other']);
 });
+
+test('an augmentation that names such a class spares other code', async () => {
+  const source = (hidden: string) => `export class C {
+  x: number;
+  y: number;
+  constructor(a: number) { const s = this; this.y = s.x; this.x = a; }
+}
+declare global {
+  interface Registry {
+    c: C;
+    ${hidden}
+    n: number;
+  }
+}
+/** @ensures result === true */
+export function f(r: Registry): boolean { return typeof r.c.y === 'number'; }
+/** @ensures Object.is(result, n) */
+export function other(n: number): number { return n; }`;
+  const report = await check(source(''), { ext: 'ts' });
+  expect(report.verified).toEqual(['other']);
+  expect(report.diagnostics.map((d) => d.message).join('\n')).toMatch(early);
+  // A hidden error there can change the types of all code.
+  const hidden = await check(source('// @ts-ignore\n    m: Missing;'), { ext: 'ts' });
+  expect(hidden.verified).toEqual([]);
+  expect(hidden.diagnostics.map((d) => d.message).join('\n')).toMatch(/suppressions are unsupported/);
+});

@@ -402,17 +402,20 @@ function inspectProgram(
         ...diagnostic(error),
         ...(!error.file && options.configFilePath && { file: options.configFilePath as string }),
       });
-  const untrusted: Untrusted = projected
-    ? new Map()
-    : untrustedStatements(program, overloads, earlyReads(program.getSourceFiles(), program.getTypeChecker()));
-  // An augmentation changes the types of other files, so every proof may depend on it.
+  const early = projected ? new Map() : earlyReads(program.getSourceFiles(), program.getTypeChecker());
+  const untrusted: Untrusted = projected ? new Map() : untrustedStatements(program, overloads, early);
+  const fields = new Set(early.values());
+  // An augmentation changes the types of other files, so every proof may depend on it. A field without a value does not
+  // make a type wrong: it only matters where a name leads to its class.
   for (const [node, distrust] of untrusted)
     if (
       ts.isModuleDeclaration(node) &&
       (ts.isStringLiteral(node.name) || node.flags & ts.NodeFlags.GlobalAugmentation) &&
       !node.getSourceFile().isDeclarationFile
-    )
-      problems.push(distrust(node.name.getText()));
+    ) {
+      const problem = distrust(node.name.getText());
+      if (!fields.has(problem)) problems.push(problem);
+    }
   return { problems, untrusted };
 }
 
