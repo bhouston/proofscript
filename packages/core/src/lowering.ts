@@ -307,6 +307,10 @@ export class Lowering {
   readonly unreachable = new Map<ts.Node, ts.Statement>();
   /** The value of each `++` or `--` in a loop test, whose update is lowered as a statement before the test. */
   readonly updates = new Map<ts.Expression, Typed>();
+  /** The arrays without a name that a statement reads, which its first statements make. See `unnamed`. */
+  readonly parts = new Map<ts.Expression, { name: string; records?: RecordPath }>();
+  /** The arm of an object argument such as `c ? a : b` that the call now being lowered passes. */
+  readonly arms = new Map<ts.Expression, ts.Expression>();
   /** Constants whose initializer divides two safe integers, with the divisor. */
   readonly quotients = new Map<ts.Symbol, Expr>();
   readonly ghosts = new Set<ts.Symbol>();
@@ -466,11 +470,18 @@ export class Lowering {
     return name;
   }
 
-  irName(id: ts.Identifier) {
+  /** Whether an expression has an IR name: an identifier, or an array that got one. */
+  isName(node: ts.Expression) {
+    return ts.isIdentifier(node) || this.parts.has(node);
+  }
+
+  irName(id: ts.Expression) {
+    const part = this.parts.get(id);
+    if (part) return part.name;
     const binding = ts.isShorthandPropertyAssignment(id.parent)
       ? this.checker.getShorthandAssignmentValueSymbol(id.parent)
       : this.checker.getSymbolAtLocation(id);
-    return (binding && this.names.get(binding)) ?? '#unbound:' + id.text;
+    return (binding && this.names.get(binding)) ?? '#unbound:' + id.getText();
   }
 
   // The function that a name means. A name that is not a checked function has none.
