@@ -1,6 +1,6 @@
 import { builtIn } from './extensions.js';
 import ts from 'typescript';
-import type { Expr, Sort, StringMethod } from './ir.js';
+import { nullable, type Expr, type Sort, type StringMethod } from './ir.js';
 import type { Scope } from './loop-inference.js';
 import type { Lowering, Mode } from './lowering.js';
 import { parseRegex } from './regex.js';
@@ -35,7 +35,7 @@ const written = (node: ts.Expression | undefined) =>
 
 // `s.split(',')[k]`. The array itself is not modeled. Each part before the one that is read costs a search.
 const maxPart = 8;
-function splitPart(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode): Typed | undefined {
+export function splitPart(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode): Typed | undefined {
   if (!ts.isElementAccessExpression(node) || !ts.isCallExpression(node.expression)) return;
   const { expression: callee, arguments: args, typeArguments, questionDotToken } = node.expression;
   if (!ts.isPropertyAccessExpression(callee) || callee.name.text !== 'split') return;
@@ -55,7 +55,8 @@ function splitPart(lowering: Lowering, node: ts.Expression, scope: Scope, mode: 
   const loc = location(node);
   const operands = [callee.expression, args[0]!].map((x) => lowering.expected(x, scope, mode, 'string'));
   return {
-    sort: 'string',
+    // There is always a first part.
+    sort: part ? nullable('string', { null: false, undefined: true }) : 'string',
     expr: { kind: 'string', loc, method: 'split', args: [...operands, { kind: 'literal', loc, value: part }] },
   };
 }
@@ -115,8 +116,6 @@ export function text(lowering: Lowering, node: ts.Expression, scope: Scope, mode
       fail(node, 'Expected String(x) with the global String and one argument');
     return { sort: 'string', expr: toText(lowering.expression(arg!, scope, mode), arg!, fail) };
   }
-  const part = splitPart(lowering, node, scope, mode);
-  if (part) return part;
   const access =
     ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)
       ? node
