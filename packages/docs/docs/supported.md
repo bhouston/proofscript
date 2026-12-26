@@ -362,7 +362,7 @@ export function escapeChar(char: string): string {
 - **Names such as `toString`.** Every object inherits members from `Object.prototype`, so `SIZES[name] ?? 0` gives a function for `'toString'`. For an unknown string, ask `Object.hasOwn(SIZES, name)` first, require it with `@requires`, or use a `Map`. A number as a key needs none of this. `name in SIZES` is true for inherited names too.
 - **Equality.** `has`, `get` and `includes` find `NaN` and treat `0` and `-0` as equal. If a key occurs twice, the last one counts.
 - **JavaScript.** An object that is read with a string needs a type, such as `/** @type {Record<string, number>} */`.
-- **`--isolated`.** Tables work in functions and class methods if every entry is a literal. Text with `$` or an escape such as `\n` is rejected. Methods of a class in a TypeScript file cannot read a table.
+- **`--isolated`.** Tables work in functions and class methods if every entry is a literal. A function cannot read a table with `$` or an escape such as `\n` in its text. Methods of a class in a TypeScript file cannot read a table.
 - **Packages.** Another package cannot use a contract that reads a table.
 
 ## Statements and functions
