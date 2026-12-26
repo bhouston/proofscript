@@ -113,7 +113,7 @@ test.each([
 const only = 'new Date(x) is supported only as the value of a const, or where its time value is used at once';
 const change = 'is supported only for a Date that the function makes itself, as in const d = new Date(x)';
 const use = 'The Date e that this function makes can be used only through its methods';
-const hint = 'Date is supported only in parameters of top-level functions';
+const hint = 'Date is supported only in parameters and results of top-level functions';
 test.each([
   ['d?: Date', 'return +d!;', 'd can be null or undefined'],
   ['d: Date', 'return valid(d);', 'Precondition failed calling valid'],
@@ -306,8 +306,38 @@ export function f${i}(x: Date): number { ${body(call)} }`;
   expect(messages).toEqual(cases.map(() => 'Postcondition failed'));
 });
 
-test('a Date is not a result', async () => {
-  expect((await check(f('d: Date', 'return d;', 'true', 'Date'))).messages).toEqual([expect.stringContaining(hint)]);
+test('a result can be a Date that the function gets', async () => {
+  const time = `/** @ensures Object.is(result, +d) */
+export function time(d: Date): number { return +f(d); }`;
+  const same = (ensures: string) => f('d: Date', 'return d;', ensures, 'Date') + '\n' + time;
+  expect((await check(same('result === d'))).messages).toEqual([]);
+  expect((await check(same('true'))).messages).toEqual(['Postcondition failed']);
+  const bound = `/** @ensures result === d || result === null && !d */
+export function f<D extends Date>(d: D | null): D | null { return d; }
+/** @ensures Object.is(result, +d) */
+export function time<D extends Date>(d: D): number { const e = f(d); return e === null ? 0 : +e; }`;
+  expect((await check(bound)).messages).toEqual([]);
+  for (const [params, body, message] of [
+    ['x: unknown', 'return x as Date;', 'Return type invariant failed: Date'],
+    ['x: number', 'const e = new Date(x); return e;', use],
+    ['x: number', 'return new Date(x);', only],
+  ])
+    expect((await check(f(params!, body!, 'true', 'Date'))).messages).toEqual([expect.stringContaining(message!)]);
+  const changed = f('d: Date', 'return d;', 'true', 'Date') + '\nexport function g(d: Date) { f(d).setTime(0); }';
+  expect((await check(changed)).messages).toEqual([expect.stringContaining(change)]);
+});
+
+test('a type parameter for dates is a Date of which nothing more is known', async () => {
+  const time = (bound: string, ensures: string) => `interface Made extends Date { readonly zone: string }
+declare class Day extends Date { override getTime(): number }
+/** @ensures ${ensures} */
+export function f<D extends ${bound}>(d: D | number): number { return typeof d === 'number' ? 1 : d.getTime(); }`;
+  for (const bound of ['Date', 'Date | Made', 'Made']) {
+    expect((await check(time(bound, "typeof d === 'number' || Object.is(result, +d)"))).messages).toEqual([]);
+    expect((await check(time(bound, 'result === result'))).messages).toEqual(['Postcondition failed']);
+  }
+  for (const bound of ['Day', 'Date | Day', 'Date | null', 'Date | string', 'object'])
+    expect((await check(time(bound, 'true'))).verified).toEqual([]);
 });
 
 test('a value that is not the same each time is not in a contract or a callback', async () => {

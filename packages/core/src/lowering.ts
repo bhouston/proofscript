@@ -8,6 +8,7 @@ import {
   isAny,
   literalValues,
   nilOf,
+  hasDate,
   scalarUnion,
   primitive,
   refuseFalsy,
@@ -200,7 +201,7 @@ export interface Signature {
   returnsVoid: boolean;
   /** Set for a function with a parameter of type `never`. No value has the type, so nothing can call it, and it is not checked. */
   uncallable?: true;
-  // Set for a function of a package. Its declaration has a contract and no code.
+  // Set for a function of a package, whose declaration has a contract and no code, and for one with `@trusted`.
   trusted?: TrustedDeclaration;
   preconditions: number;
   declaration: CheckedFunction | ts.MethodDeclaration | ts.AccessorDeclaration | ts.ConstructorDeclaration;
@@ -500,7 +501,7 @@ export class Lowering {
     const given = this.checker.getTypeFromTypeNode(type);
     const value = array ? this.checker.getIndexTypeOfType(given, ts.IndexKind.Number) : given;
     // A type parameter such as T extends 0 | 1 has at most the values of its constraint.
-    const known = value && (this.checker.getBaseConstraintOfType(value) ?? value);
+    const known = value && (hasDate(value) ? value : (this.checker.getBaseConstraintOfType(value) ?? value));
     if (!known) return;
     // The annotation of an optional parameter leaves undefined out.
     const parameter = this.declaration.parameters.find((p) => (p.type ?? ts.getJSDocType(p)) === type);

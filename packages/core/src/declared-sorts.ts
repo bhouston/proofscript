@@ -150,13 +150,18 @@ export function refuseObjects(type: ts.Type, node: ts.Node) {
     );
 }
 
-/** Whether a type is the Date of the platform, and not a subclass or a type of the same name. */
-export function isDate(type: ts.Type) {
-  const symbol = type.getSymbol();
-  return (
-    symbol?.name === 'Date' &&
-    !!symbol.declarations?.every((d) => platformFile(d.getSourceFile()) || packFile(d.getSourceFile()))
-  );
+/**
+ * Whether a type is the Date of the platform, an interface that extends it, a union of these, or a type parameter with
+ * such a constraint. Nothing but the Date is known of the value. A subclass or another type of the same name is none.
+ */
+export function isDate(type: ts.Type): boolean {
+  if (type.isUnion()) return type.types.every(isDate);
+  const constraint = type.flags & ts.TypeFlags.TypeParameter && type.getConstraint();
+  if (constraint) return isDate(constraint);
+  const { name, flags = 0, declarations } = type.getSymbol() ?? {};
+  if (name === 'Date' && declarations?.every((d) => platformFile(d.getSourceFile()) || packFile(d.getSourceFile())))
+    return true;
+  return !!(flags & ts.SymbolFlags.Interface) && !type.isClass() && !!type.getBaseTypes()?.some(isDate);
 }
 
 /** Whether a type is a Date or a union with one. */
@@ -580,7 +585,7 @@ export function scalarSort(
   dates = false,
 ): Sort {
   if (anything(type)) return 'unknown';
-  const parameterized = parameterizedSort(type, node, annotation, checker, policy);
+  const parameterized = !(dates && hasDate(type)) && parameterizedSort(type, node, annotation, checker, policy);
   if (parameterized) return parameterized;
   if (scalarUnion(type, undefined, dates)) {
     refuseRestricted(annotation, checker, policy);
