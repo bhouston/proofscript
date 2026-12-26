@@ -442,18 +442,20 @@ export class A {
     expect(await check(whole('Array<number>', 'Array<number>'))).toEqual(verified);
   });
 
-  test.each(['Array<P>', 'P[]'])('a class of another file is no element: %s', async (type) => {
+  test.each(['Array<P>', 'P[]'])('an imported class as an element: %s', async (type) => {
     const method = `export class A {
   /** @requires ps.length === 1
    * @ensures Object.is(result, ps[0].x) */
   m(ps: ${type}): number { return ps[0].x; }
 }`;
     const point = 'export class P {\n  x: number = 1;\n}\n';
-    await rejected(
-      { 'a.ts': `import { P } from './b.js';\n${method}`, 'b.ts': point },
-      'In a TypeScript file, a method can only use a class of the same file',
-    );
-    if (type === 'Array<P>') expect(await check(point + method)).toEqual(verified);
+    const files = (other: string) => ({ 'a.ts': `import { P } from './b.js';\n${method}`, 'b.ts': other });
+    if (type === 'P[]') await rejected(files(point), 'For objects of a class C, write Array<C>');
+    else for (const code of [files(point), point + method]) expect(await check(code)).toEqual(verified);
+    const derived = 'class Base {}\n' + point.replace('P', 'P extends Base');
+    const report = await check(files(derived));
+    expect(report.verified).toEqual([]);
+    expect(report.messages).toContainEqual(expect.stringContaining('can only use a class without extends'));
   });
 
   const linked = `class Q { z: number = 0; }

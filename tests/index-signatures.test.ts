@@ -41,6 +41,24 @@ describe('reads of a literal key', () => {
     ['{ attrs: { id }, title }: Page', 'return id ?? title;', 'id !== undefined || result === title'],
     ['{ attrs }: Page', "return attrs.id ?? 'x';", "attrs.id !== undefined || result === 'x'"],
     ['r: Text | null', "return r?.a ?? '';", "r !== null || result === ''"],
+    ['r: Text', "return typeof r.a === 'string' ? r.a : '';", "r.a === undefined ? result === '' : result === r.a"],
+    ['r: Text', "if (typeof r.a !== 'string') return ''; return r.a;", "result === (r.a ?? '')"],
+    ['r: Text', "return typeof r.a === 'undefined' ? 'x' : r.a;", "result === (r.a ?? 'x')"],
+    [
+      'r: Text',
+      "const t = typeof r.a; return t === 'undefined' ? 'x' : 'y';",
+      "(r.a === undefined) === (result === 'x')",
+    ],
+    [
+      'r: Text',
+      "const a = r.a; if (typeof a === 'string') return a; return a === undefined ? 'x' : 'y';",
+      "result === (r.a ?? 'x')",
+    ],
+    ["r: Pick<Record<'a' | 'b', string>, 'a'>", 'return r.a;', 'result === r.a'],
+    ["r: Omit<Record<'a' | 'b', string>, 'b'>", 'return r.a;', 'result === r.a'],
+    ["r: Required<Partial<Record<'a', string>>>", 'return r.a;', 'result === r.a'],
+    ["r: Pick<{ x: string; [key: string]: string }, 'a'>", 'return r.a;', 'result === r.a'],
+    ["r: Omit<Text, 'b'>", "return r.a ?? 'x';", "r.a !== undefined || result === 'x'"],
   ])('%s with %s', async (param, body, post) => {
     expect(await one(param, body, post)).toEqual({ verified: ['f'], messages: [] });
     expect(await one(param, body, `!(${post})`)).toEqual({ verified: [], messages: ['Postcondition failed'] });
@@ -54,6 +72,12 @@ describe('reads of a literal key', () => {
     ['{ a }: Text', 'return a;', 'a can be undefined'],
     ['p: Page', 'return p.attrs.id;', 'p.attrs.id can be undefined'],
     ["r: Partial<Record<'a', string>>", 'return r.a!;', 'r.a can be undefined'],
+    ["r: Partial<Pick<Record<'a' | 'b', string>, 'a'>>", 'return r.a!;', 'r.a can be undefined'],
+    ["r: Readonly<Partial<Record<'a', string>>>", 'return r.a!;', 'r.a can be undefined'],
+    ["r: Omit<Text, 'b'>", 'return r.a;', 'r.a can be undefined'],
+    ["r: Required<Record<'a', string | undefined>>", 'return r.a!;', 'can be undefined'],
+    ['r: Text', "return typeof r.a === 'string' ? r.b : '';", 'r.b can be undefined'],
+    ['r: Text', "const a = r.a; if (typeof a === 'string') return a; return a;", 'a can be undefined'],
     ['l: Link', 'return l.b as string;', 'l.b can be something other than string'],
     ['r: Record<string, any>', 'return r.a;', 'Expected string, got a value that can have another type'],
   ])('%s needs a test before %s', async (param, body, message) => {
@@ -245,10 +269,10 @@ export function row(r: { a: string } | undefined): boolean { return r !== undefi
 export function f(${param}): boolean { ${body} }`;
   const outside = 'Array index out of bounds';
   test.each([
-    ['xs: readonly { a: string }[]', 'return there(xs[5]);', outside],
+    ['xs: readonly { a: string }[]', 'return there(xs[5]);', 'Postcondition failed'],
     ['xs: readonly { a: string }[]', 'return any(xs[5]!) && there({});', outside],
-    ['xs: readonly { a: string }[]', 'return row(xs[5]);', outside],
-    ['xs: readonly { a: string }[]', "return there(xs.find((x) => x.a === 'q'));", outside],
+    ['xs: readonly { a: string }[]', 'return row(xs[5]);', 'Postcondition failed'],
+    ['xs: readonly { a: string }[]', "return there(xs.find((x) => x.a === 'q'));", 'Postcondition failed'],
     ['xs: readonly Row[]', 'return there(xs[5]!.at);', outside],
     ['r: Row | null', 'return there(r!.at);', 'r can be null'],
     ['r: Record<string, string> | undefined', 'return any(r!) && there({});', 'r can be undefined'],
@@ -262,6 +286,47 @@ export function f(${param}): boolean { ${body} }`;
     ['r: Record<string, string> | undefined', 'return r === undefined || (there(r) && any(r));'],
   ])('%s passes with %s', async (param, body) => {
     expect(await check(source(param, body))).toEqual({ verified: ['there', 'any', 'row', 'f'], messages: [] });
+  });
+});
+
+describe('an argument that can be missing', () => {
+  const source = (param: string, body: string, post: string) => `interface User { id: bigint; name: string }
+/** @ensures u === undefined ? result === 'none' : result === u.name */
+export function label(u: User | undefined): string { return u === undefined ? 'none' : u.name; }
+/** @ensures s === undefined ? result === 'x' : result === s */
+export function so(s?: string): string { return s ?? 'x'; }
+/** @ensures u === null ? result === 'null' : result === u.name */
+export function orNull(u: User | null = null): string { return u === null ? 'null' : u.name; }
+/** @ensures result === s */
+export function given(s = 'd'): string { return s; }
+/** @ensures result === u.name */
+export function name(u: User): string { return u.name; }
+/** @ensures ${post} */
+export function f(${param}): string { ${body} }`;
+  const helpers = ['label', 'so', 'orNull', 'given', 'name'];
+  const us = 'us: readonly User[]';
+  const r = 'r: Record<string, string>';
+  test.each([
+    [us, 'return label(us[0]);', "result === (us.length > 0 ? us[0].name : 'none')"],
+    [us, 'return label(us.find((u) => u.id > 1n));', "us.some((u) => u.id > 1n) || result === 'none'"],
+    [us, 'const u = us.find((x) => x.id > 1n); return label(u);', "us.some((x) => x.id > 1n) || result === 'none'"],
+    [r, 'return so(r.a);', "result === (r.a ?? 'x')"],
+    [r, "return Boolean(r.a) ? 'y' : 'n';", "(r.a === undefined || r.a === '') === (result === 'n')"],
+    ['', 'return orNull(undefined);', "result === 'null'"],
+    ['', 'return given(undefined);', "result === 'd'"],
+  ])('%s with %s', async (param, body, post) => {
+    expect(await check(source(param, body, post))).toEqual({ verified: [...helpers, 'f'], messages: [] });
+    expect(await check(source(param, body, `!(${post})`))).toEqual({
+      verified: helpers,
+      messages: ['Postcondition failed'],
+    });
+  });
+  test.each([
+    [us, 'return name(us[0]);', 'Array index out of bounds'],
+    [us, 'return orNull(us[0]);', 'Array index out of bounds'],
+    [r, 'return given(r.a);', 'r.a can be undefined'],
+  ])('%s needs a test before %s', async (param, body, message) => {
+    expect(await check(source(param, body, 'true'))).toEqual({ verified: helpers, messages: [message] });
   });
 });
 

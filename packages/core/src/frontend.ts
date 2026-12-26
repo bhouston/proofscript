@@ -274,6 +274,7 @@ function takesUndefined(lowering: Lowering, node: ts.Expression): boolean {
     return parent.left === node || /^[!=]/.test(op) || takesUndefined(lowering, parent);
   }
   if (ts.isReturnStatement(parent) || parent === lowering.declaration) return sortParts(lowering.fn.sort).undefined;
+  if (ts.isCallExpression(parent)) return takesMissing(lowering, parent, parent.arguments.indexOf(node));
   if (ts.isVariableDeclaration(parent)) {
     if (parent.type || ts.getJSDocType(parent) || !ts.isIdentifier(parent.name)) return false;
     // Without a test, the place to report is the one that reads the value.
@@ -285,10 +286,26 @@ function takesUndefined(lowering: Lowering, node: ts.Expression): boolean {
     );
   }
   return (
+    ts.isTypeOfExpression(parent) ||
     (ts.isPrefixUnaryExpression(parent) && parent.operator === ts.SyntaxKind.ExclamationToken) ||
     (ts.isConditionalExpression(parent) && parent.condition === node) ||
     ((ts.isIfStatement(parent) || ts.isWhileStatement(parent)) && parent.expression === node)
   );
+}
+
+/** Whether a call has a meaning for undefined as its argument at a position: `Boolean(x)` or a checked function. */
+function takesMissing(lowering: Lowering, { expression: callee }: ts.CallExpression, at: number) {
+  const target = lowering.signatureOf(callee);
+  // The declaration of a package does not show whether the parameter has a default.
+  if (!target || target.trusted)
+    return (
+      ts.isIdentifier(callee) &&
+      callee.text === 'Boolean' &&
+      builtIn(lowering.checker.getSymbolAtLocation(callee)?.valueDeclaration)
+    );
+  const name = target.declaration.parameters[at]?.name.getText();
+  const sort = target.fn.params.find((p) => p.name === name)?.sort;
+  return sort === 'unknown' || (isNullable(sort) && sortParts(sort).undefined);
 }
 
 /** Whether the code around an expression in a clause tests for a missing value, so that the result has a value. */
@@ -1489,6 +1506,8 @@ export function lower(
             (nil.null || nil.undefined) && !library && !dated && !external
               ? nullableShape(type, checker, numericPolicy, reading(keys))
               : undefined;
+          if (omitted && external && shape)
+            fail(param, 'it takes an object that can be undefined, which only a checked function can take');
           if (omitted && !maybe && (shape || elements || library)) fail(param, onlyScalars);
           if (maybe) {
             firstOrder(param, 'Objects that can be null or undefined');
