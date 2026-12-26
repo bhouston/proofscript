@@ -1,4 +1,5 @@
 import ts from 'typescript';
+import { classProblem, fieldProblem, isClassField, memberName, type ClassField } from './class-fields.js';
 import {
   anything,
   arrayType,
@@ -26,42 +27,54 @@ function refined(type: string | undefined, sort?: Sort) {
   return type && numericRefinement(type, '', { file: '', line: 0, column: 0 }, false, sort) ? { refinement: type } : {};
 }
 
-/** A member of an object type. A utility type such as Partial<T> can change what its declaration says. */
+/** A member of an object type or class. A utility type such as Partial<T> can change what its declaration says. */
 interface Member {
-  node: ts.TypeElement;
+  node: ts.TypeElement | ts.ClassElement | ClassField;
   optional: boolean;
   readonly: boolean;
   /** Whether TypeScript takes undefined out of the type that the declaration gives, as Required<T> does. */
   defined?: boolean;
 }
 
-const declaredMember = (node: ts.TypeElement): Member => ({
+type Data = ts.PropertySignature | ClassField;
+const isData = (node: ts.Node): node is Data => ts.isPropertySignature(node) || isClassField(node);
+
+const declaredMember = (node: Member['node']): Member => ({
   node,
-  optional: !!node.questionToken,
-  readonly: ts.isPropertySignature(node) && !!node.modifiers?.some((m) => m.kind === ts.SyntaxKind.ReadonlyKeyword),
+  optional: 'questionToken' in node && !!node.questionToken,
+  readonly:
+    isData(node) &&
+    ts.canHaveModifiers(node) &&
+    !!node.modifiers?.some((m) => m.kind === ts.SyntaxKind.ReadonlyKeyword),
 });
 
-const hasType = (prop: ts.PropertySignature): prop is ts.PropertySignature & { type: ts.TypeNode } => !!prop.type;
+/** The type that a field declares. A class can leave it out. */
+const typeOf = (prop: Data): ts.TypeNode | undefined =>
+  (ts.isBinaryExpression(prop) ? undefined : prop.type) ?? ts.getJSDocType(prop);
+
+const isMember = (d: ts.Node): d is Member['node'] => ts.isTypeElement(d) || ts.isClassElement(d) || isClassField(d);
 
 /**
  * The type of the value in a field, and the null and undefined that a read can give instead, which `names` names. An
  * optional field that is absent reads as undefined, like one that holds undefined. A default replaces both.
  */
 function fieldType(
-  prop: ts.PropertySignature & { type: ts.TypeNode },
-  { optional, defined }: Member,
+  prop: ts.Node,
+  name: string,
+  type: ts.TypeNode,
+  { optional, defined }: Pick<Member, 'optional' | 'defined'>,
   checker: ts.TypeChecker,
   fail: Fail,
   defaulted = false,
 ) {
   // Such a read would find the member of the prototype instead.
-  if (optional && !defaulted && prop.name.getText() in Object.prototype)
-    fail(prop, `Every object has a member ${prop.name.getText()}, so this field cannot be optional`);
-  const nil = nilIn(prop.type, checker);
+  if (optional && !defaulted && name in Object.prototype)
+    fail(prop, `Every object has a member ${name}, so this field cannot be optional`);
+  const nil = nilIn(type, checker);
   if (defined) nil.undefined = false;
   if (optional) nil.undefined = true;
   return {
-    value: nil.null || nil.undefined || defined ? scalarAnnotation(prop.type)! : prop.type,
+    value: nil.null || nil.undefined || defined ? scalarAnnotation(type)! : type,
     names: [nil.null && 'null', nil.undefined && 'undefined'].filter(Boolean).join(' and '),
     admit: (sort: Sort) => nullable(sort, { ...nil, undefined: nil.undefined && !defaulted }),
     ...(optional && !defaulted && { optional: true as const }),
@@ -92,7 +105,7 @@ export function recordFields(
         !ts.isIdentifier(prop.name) ||
         prop.name.text === '__proto__' ||
         !prop.modifiers?.some((m) => m.kind === ts.SyntaxKind.ReadonlyKeyword) ||
-        !hasType(prop)
+        !prop.type
       )
         return fail(prop, 'Expected a readonly data field');
       const name = prop.name.text;
@@ -104,7 +117,7 @@ export function recordFields(
         tags.add(tag);
         continue;
       }
-      const { value, admit, optional } = fieldType(prop, declaredMember(prop), checker, fail);
+      const { value, admit, optional } = fieldType(prop, name, prop.type, declaredMember(prop), checker, fail);
       const numericType = numericAnnotationName(value, checker);
       const sort =
         value.kind === ts.SyntaxKind.BigIntKeyword
@@ -203,10 +216,10 @@ function utilityMembers(type: ts.TypeReferenceNode, name: string, checker: ts.Ty
   if (!record) return;
   const made = new Map(checker.getPropertiesOfType(checker.getTypeFromTypeNode(type)).map((f) => [f.name, f]));
   const list = record.list.flatMap((member): Member[] => {
-    const key = member.node.name;
+    const key = memberName(member.node);
     // An index signature or a computed name stays, and is unsupported.
     if (!key || !('text' in key)) return [member];
-    const field = made.get(key.text);
+    const field = made.get(key.text as string);
     if (!field) return [];
     return [
       {
@@ -220,17 +233,31 @@ function utilityMembers(type: ts.TypeReferenceNode, name: string, checker: ts.Ty
   return { owner: type, list };
 }
 
+const builtInObject = (name: string) => `${name} is a built-in object. Pass the values that the function needs instead`;
+
 function interfaceMembers(type: ts.TypeNode, { name, declarations }: ts.Symbol): Members {
   const [declaration] = declarations as ts.InterfaceDeclaration[];
   const platform = declarations!.filter((d) => platformFile(d.getSourceFile())).length;
   // Another library also adds to Date.
   if (platform && name === 'Date') unsupported(type, dateHint);
   // Its properties can be getters whose value changes, such as History.length.
-  if (platform === declarations!.length)
-    unsupported(type, `${name} is a built-in object. Pass the values that the function needs instead`);
+  if (platform === declarations!.length) unsupported(type, builtInObject(name));
   if (declarations!.length !== 1 || declaration!.heritageClauses)
     unsupported(type, 'Expected a record interface without extends or merged declarations');
   return ownMembers(declaration!);
+}
+
+/** What the instances of a class have, also from its base classes. */
+function classMembers(type: ts.TypeNode, declaration: ts.ClassDeclaration, checker: ts.TypeChecker): Members {
+  const problem = classProblem(declaration, checker);
+  if (problem) unsupported(type, problem);
+  const list = checker
+    .getPropertiesOfType(checker.getTypeAtLocation(declaration))
+    // The members of a built-in base class can be getters. See `recordField`.
+    .flatMap(({ valueDeclaration: d }) =>
+      d && isMember(d) && !platformFile(d.getSourceFile()) ? [declaredMember(d)] : [],
+    );
+  return { owner: declaration, list };
 }
 
 /**
@@ -272,6 +299,10 @@ export function members(type: ts.TypeNode, checker: ts.TypeChecker): Members | u
   if (ts.isInterfaceDeclaration(declaration)) return interfaceMembers(type, symbol);
   // A generic alias needs type arguments, which were rejected above.
   if (ts.isTypeAliasDeclaration(declaration)) return members(declaration.type, checker);
+  if (ts.isClassDeclaration(declaration)) {
+    if (platformFile(declaration.getSourceFile())) unsupported(type, builtInObject(symbol.name));
+    return classMembers(type, declaration, checker);
+  }
   if (ts.isJSDocTypedefTag(declaration) && declaration.typeExpression)
     return members(
       ts.isJSDocTypeExpression(declaration.typeExpression)
@@ -315,6 +346,45 @@ export function recordShape(
   return shape;
 }
 
+/** The type of a field of a class. An error if the field is not plain data in every instance. */
+function plainField(field: ClassField, id: ts.Node, checker: ts.TypeChecker): ts.Type {
+  const type = checker.getTypeOfSymbol(checker.getSymbolAtLocation(id)!);
+  const problem = fieldProblem(field, type, checker);
+  if (problem) unsupported(field, problem);
+  return type;
+}
+
+/** A field of a class without a declared type. It has the one that TypeScript infers. */
+function inferredField(
+  id: ts.Identifier,
+  given: ts.Type,
+  { optional, defined }: Member,
+  checker: ts.TypeChecker,
+  policy: Policy,
+  defaulted: boolean,
+): Shape[number] {
+  const type = checker.getNonNullableType(given);
+  let base: Sort;
+  try {
+    base = primitive(type, id);
+  } catch {
+    return unsupported(
+      id,
+      `Declare the type of ${id.text}. Without one, only number, bigint, boolean and string fields can be read`,
+    );
+  }
+  const nil = given.isUnion() ? nilOf(given) : { null: false, undefined: false };
+  if (defined || defaulted) nil.undefined = false;
+  else if (optional) nil.undefined = true;
+  const sort = base === 'number' ? policy.defaultSort : base;
+  return {
+    name: id.text,
+    sort: nullable(sort, nil),
+    ...refined(literalValues(type), sort),
+    ...(optional && !defaulted && { optional }),
+  };
+}
+
 /** The field that a member of an object type declares. A constant default replaces undefined in a `defaulted` one. */
 function recordField(
   member: Member,
@@ -324,20 +394,34 @@ function recordField(
   defaulted = false,
 ): Shape[number] {
   const { node: prop } = member;
-  if (reading && --reading.budget.left < 0)
+  if (ts.isAccessor(prop) && ts.isClassLike(prop.parent))
+    unsupported(
+      prop,
+      `${prop.name.getText()} is a getter or setter, so using it runs code. Pass its value as a parameter of its own`,
+    );
+  if (platformFile(prop.getSourceFile()))
+    unsupported(prop, `${memberName(prop)?.getText()} belongs to a built-in object, so reading it can run a getter`);
+  // The methods of a class do not count as fields.
+  if (reading && !ts.isMethodDeclaration(prop) && --reading.budget.left < 0)
     unsupported(
       prop,
       'The type has too many nested fields. Declare a type with only the fields that the function reads',
     );
   if (ts.isIndexSignatureDeclaration(prop))
     unsupported(prop, 'Index signatures are unsupported. Declare each field by name');
-  if (!ts.isPropertySignature(prop)) unsupported(prop, 'Expected a data field, not a method or signature');
-  if (!ts.isIdentifier(prop.name) || prop.name.text === '__proto__')
-    unsupported(prop, 'Expected a plain field name other than __proto__');
-  if (!hasType(prop)) return unsupported(prop, 'Expected a field with a type');
-  const { value, names, admit, optional } = fieldType(prop, member, checker, unsupported, defaulted);
+  if (!isData(prop)) return unsupported(prop, 'Expected a data field, not a method or signature');
+  const id = memberName(prop);
+  if (!id || !ts.isIdentifier(id) || id.text === '__proto__')
+    return unsupported(prop, 'Expected a plain field name other than __proto__');
+  const name = id.text;
+  const propType = typeOf(prop);
+  if (isClassField(prop)) {
+    const given = plainField(prop, id, checker);
+    if (!propType) return inferredField(id, given, member, checker, policy, defaulted);
+  }
+  if (!propType) return unsupported(prop, 'Expected a field with a type');
+  const { value, names, admit, optional } = fieldType(prop, name, propType, member, checker, unsupported, defaulted);
   const mark = optional && { optional };
-  const name = prop.name.text;
   const numericType = numericAnnotationName(value, checker);
   const sort = numericSort(numericType);
   if (sort) return { name, sort: admit(sort), ...refined(numericType), ...mark };
@@ -345,19 +429,19 @@ function recordField(
   if (nested && names)
     unsupported(prop, 'A nested record cannot be optional, null or undefined. Only a field with a scalar can');
   if (nested) return { name, sort: nested };
-  const type = checker.getNonNullableType(checker.getTypeFromTypeNode(prop.type));
-  refuseObjects(type, prop.type);
+  const type = checker.getNonNullableType(checker.getTypeFromTypeNode(propType));
+  refuseObjects(type, propType);
   let base: Sort;
   try {
-    base = primitive(type, prop.type, names);
+    base = primitive(type, propType, names);
   } catch {
-    if (anything(checker.getTypeFromTypeNode(prop.type)))
+    if (anything(checker.getTypeFromTypeNode(propType)))
       unsupported(
-        prop.type,
-        `A field of type ${prop.type.getText()} is unsupported. Declare a scalar type, or pass the value as a parameter of its own`,
+        propType,
+        `A field of type ${propType.getText()} is unsupported. Declare a scalar type, or pass the value as a parameter of its own`,
       );
     return unsupported(
-      prop.type,
+      propType,
       'Record fields must be number, int, float64, float32, bigint, boolean, string or a nested record',
     );
   }
@@ -371,12 +455,13 @@ export function missingField(
   declaration: ts.Node | undefined,
   checker: ts.TypeChecker,
   // A type such as Partial<T> can say something else than the declaration.
-  optional = !!declaration && ts.isTypeElement(declaration) && !!declaration.questionToken,
+  optional = !!declaration && isMember(declaration) && declaredMember(declaration).optional,
   other = 'Recursive record types are unsupported',
 ): never {
-  if (declaration && ts.isTypeElement(declaration))
+  const member = declaration && isMember(declaration) ? declaredMember(declaration) : undefined;
+  if (member)
     try {
-      recordField({ ...declaredMember(declaration), optional }, checker, {
+      recordField({ ...member, optional }, checker, {
         mixed: false,
         floating: true,
         defaultSort: 'float64',
@@ -385,14 +470,22 @@ export function missingField(
       if (e instanceof Unsupported) unsupported(node, e.message);
       throw e;
     }
-  return unsupported(node, declaration ? other : 'Expected a field that the type of the parameter declares');
+  return unsupported(node, member ? other : 'Expected a field that the type of the parameter declares');
 }
 
+/** The types that the readable fields of a class declare. */
+export const classFieldTypes = (cls: ts.ClassDeclaration, checker: ts.TypeChecker) =>
+  checker.getPropertiesOfType(checker.getTypeAtLocation(cls)).flatMap(({ valueDeclaration: d }) => {
+    const type = d && isClassField(d) && readableField(d, checker) && typeOf(d);
+    return type ? [type] : [];
+  });
+
 /** Whether a function can read the field or a part of it, so that the names in its type matter. */
-export function readableField(prop: ts.PropertySignature, checker: ts.TypeChecker): boolean {
+export function readableField(prop: Data, checker: ts.TypeChecker): boolean {
   try {
     // A pattern can read an object in which every field is optional.
-    if (prop.type && members(prop.type, checker)) return true;
+    const type = typeOf(prop);
+    if (type && members(type, checker)) return true;
     return !!recordField(
       declaredMember(prop),
       checker,
@@ -437,10 +530,10 @@ function writableField(
   }
   if (!found || open.includes(found.owner)) return;
   for (const { node: prop, readonly } of found.list) {
-    if (!ts.isPropertySignature(prop)) continue;
-    const name = prop.name.getText();
+    if (!isData(prop)) continue;
+    const name = memberName(prop)!.getText();
     if (!readonly) return name;
-    const nested = writableField(prop.type, checker, [...open, found.owner]);
+    const nested = writableField(typeOf(prop), checker, [...open, found.owner]);
     if (nested) return name + '.' + nested;
   }
 }
@@ -474,13 +567,16 @@ export function patternShape(
     const key = propertyKey(element);
     if (keys.has(key)) unsupported(element, `The pattern reads ${key} twice. Bind it once`);
     keys.add(key);
-    const member = found.list.find(({ node: { name: own } }) => own && ts.isIdentifier(own) && own.text === key);
+    const member = found.list.find(({ node }) => {
+      const own = memberName(node);
+      return own && ts.isIdentifier(own) && own.text === key;
+    });
     const prop = member?.node;
     if (ts.isObjectBindingPattern(name)) {
       if (initializer) unsupported(initializer, 'A nested pattern cannot have a default. Give its fields defaults');
-      if (!prop || !ts.isPropertySignature(prop) || member.optional)
-        return missingField(element, prop, checker, member?.optional);
-      return [{ name: key, sort: patternShape(name, prop.type, checker, policy) }];
+      if (!prop || !isData(prop) || member.optional) return missingField(element, prop, checker, member?.optional);
+      if (isClassField(prop)) plainField(prop, memberName(prop)!, checker);
+      return [{ name: key, sort: patternShape(name, typeOf(prop), checker, policy) }];
     }
     // The pattern reads the field, whether the function uses the name or not.
     if (!member || ts.isAccessor(member.node)) return missingField(element, prop, checker);

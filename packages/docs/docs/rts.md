@@ -155,7 +155,7 @@ export function level(state: { root: ReturnType<typeof reducer> }): int {
 
 It is rejected if the result can be `null` or `undefined`, is a utility type or has type arguments, and if its type comes from an object literal. If the result is a numeric type such as `int`, write that type directly.
 
-The type can have other fields too, such as methods, arrays, optional nested records and an index signature. Reading one of them is an error where the function does it. At least one field must be readable. Interfaces with `extends` or type parameters, `Record<string, T>`, classes and built-in objects such as `Date` are rejected.
+The type can have other fields too, such as methods, arrays, optional nested records and an index signature. Reading one of them is an error where the function does it. At least one field must be readable. Interfaces with `extends` or type parameters, `Record<string, T>` and built-in objects such as `Date` are rejected. In TypeScript and JavaScript, the type can also be [a class](classes.md#read-an-instance-in-a-function).
 
 Read fields by name, as in `box.min.x`, in code and contracts. Pass a record parameter, a nested record such as `box.min`, or a fresh object literal with the declared fields to another verified function or a specification. A literal can give a field that the function cannot read another object, an array literal, an arrow function, a parameter or a field of one, as in `total({ total: 1n, tags: order.tags })`. The type of an argument must declare each field that the parameter declares, also one that is optional or cannot be read. Otherwise reading it could run a getter, which TypeScript accepts there. A fresh literal can leave out optional fields. A local pattern such as `const { x, y } = box.min` names fields, with renames and nesting but without defaults and rest elements. The record itself cannot be stored in a local, returned or read with a computed key.
 
@@ -245,7 +245,7 @@ export function priceOf(items: readonly Item[], tag: string, limit: int): int {
 - `every`, `some`, `findIndex` and `reduce` take callbacks over records. `map` does too if the callback returns a number or a bigint.
 - Pass the array, or an element such as `items[i]`, to another checked function. For the array, both functions must declare each field with the same type.
 - An element is only a way to its fields. Comparing two elements, comparing one with `undefined`, storing one with `let`, and returning an element or the array are rejected. So are `filter`, `find`, `includes`, `indexOf`, `slice` and spread. To return a match, return its index.
-- Elements that can be `null`, class instances, reading an array in a field of an element, generic functions, functions of a package and class methods are rejected too.
+- Elements that can be `null`, reading an array in a field of an element, generic functions, functions of a package and class methods are rejected too.
 
 ## Check array callbacks
 

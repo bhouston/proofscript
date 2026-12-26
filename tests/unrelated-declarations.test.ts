@@ -49,10 +49,17 @@ describe('declarations that no checked function uses', () => {
     expect(report).toEqual({ verified: ['same'], unchecked: undefined, messages: ['Postcondition failed'] });
   });
 
-  test('a function expression is counted as not checked', async () => {
-    const report = await check(`export const f = function (): number { return 1; };\nclass Q {}\n${good}`);
+  test('a function expression and a class without methods are counted as not checked', async () => {
+    const report = await check(
+      `export const f = function (): number { return 1; };\nclass Q { a = 1; constructor() { this.a = 2; } }\n${good}`,
+    );
+    expect(report).toEqual({ verified: ['same'], unchecked: 2, messages: [] });
+  });
+
+  test.each(['m() {}', 'static m() {}', 'get a() { return 1; }'])('a class with %s is reported', async (member) => {
+    const report = await check(`class Q { ${member} }\n${good}`);
     expect(report.verified).toEqual(['same']);
-    expect(report.unchecked).toBe(1);
+    expect(report.unchecked).toBeUndefined();
     expect(report.messages).toEqual([expect.stringContaining('Unsupported top-level class')]);
   });
 
