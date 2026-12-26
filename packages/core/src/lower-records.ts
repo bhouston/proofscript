@@ -2,7 +2,7 @@ import ts from 'typescript';
 import { isAny } from './declared-sorts.js';
 import { arrayOf, sortParts, type Expr, type Fn, type Location, type Shape, type Sort, type Stmt } from './ir.js';
 import type { Scope } from './loop-inference.js';
-import { contract, convert, executable, type Lowering, type Mode, type RecordPath } from './lowering.js';
+import { contract, convert, executable, narrowTo, type Lowering, type Mode, type RecordPath } from './lowering.js';
 import { leaves, missingField, propertyKey } from './records.js';
 import { platformFile } from './library.js';
 import { numericRefinement } from './numeric-refinement.js';
@@ -339,7 +339,8 @@ export function recordArgument(
       if (typeof sort !== 'string') return project(path, sort);
       if (typeof field.sort !== 'string' || sortParts(field.sort).base !== sortParts(sort).base)
         return fail(arg, 'Record argument needs field ' + name + ' of type ' + sort);
-      return [convert({ sort: field.sort, expr: read(path.name, path.index, loc) }, sort, arg)];
+      // A test before the call can exclude a missing value, which the type of the record does not show.
+      return [narrowTo({ sort: field.sort, expr: read(path.name, path.index, loc) }, sort).expr];
     });
   const source = recordPath(lowering, arg, scope, mode);
   if (source?.array) return fail(arg, 'Expected an object, not an array');

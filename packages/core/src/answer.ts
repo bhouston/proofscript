@@ -45,6 +45,8 @@ export interface Query {
   expectSat?: boolean;
   /** Only a proof that nothing satisfies the formula is a failure, not an unknown answer. */
   optional?: boolean;
+  /** The formula says that a value is null or undefined where an expression needs another one. */
+  missing?: true;
   // The path to a library call, whose contract must not contradict itself there.
   library?: Bool;
   result?: AnyTerm;
