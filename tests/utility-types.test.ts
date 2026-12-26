@@ -237,5 +237,6 @@ export function direct(): ReturnType<typeof g> { return 0.5; }
 export function alias(): R { return 0.5; }`;
   const report = await verify([save(source)]);
   expect(report.verified).toEqual(['g']);
-  expect(messages(report)).toEqual(Array(2).fill(expect.stringContaining('without aliases')));
+  // Both functions lead to the same place, the `int` of g.
+  expect(messages(report)).toEqual([expect.stringContaining('without aliases')]);
 });

@@ -368,7 +368,7 @@ export function recordArgument(
     guarded(
       padding(sort, loc),
       not(present(when, tag)),
-      `The argument needs the field ${name} if ${when.tag} is ${tagValues(when)}`,
+      `The argument needs the field ${name}, with the type of the parameter, if ${when.tag} is ${tagValues(when)}`,
     );
   // TypeScript has checked the shape, but int, float64 and float32 are all number there.
   const scalar = (source: RecordPath, name: string, sort: Sort, when?: When): Expr => {

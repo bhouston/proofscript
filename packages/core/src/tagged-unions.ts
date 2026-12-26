@@ -4,6 +4,7 @@ import { isNullable, type Expr, type Location, type Shape, type Sort, type When 
 import { resolveSymbol } from './module-scope.js';
 import { listed, predicate } from './numeric-refinement.js';
 import { members, recordShape } from './records.js';
+import { quote } from './strings.js';
 import { fail } from './unsupported.js';
 
 // A parameter such as `{ kind: 'square'; side: bigint } | { kind: 'none' }` has an input for each field of each member.
@@ -90,11 +91,17 @@ export function ifPresent(when: When, condition: Expr): Expr {
 }
 
 /** The values of a tag, for a message. */
-export const tagValues = ({ values }: When) => values.replaceAll('|', ' or ');
+export const tagValues = ({ values }: When) =>
+  listed(values)!
+    .map((value) => (typeof value === 'bigint' ? value + 'n' : JSON.stringify(value)))
+    .join(' or ');
 
-/** The values of a tag as a counterexample shows them. */
-export const shownValues = ({ values }: When) =>
-  listed(values)!.map((value) => (typeof value === 'string' ? JSON.stringify(value) : String(value)));
+/** Whether the tag has one of the values, given the tag as a counterexample shows it. */
+export const shows = ({ values }: When, tag: string) =>
+  listed(values)!.some(
+    (value) => (typeof value === 'string' ? quote(value.split('').map((c) => c.charCodeAt(0))) : String(value)) === tag,
+  ) ||
+  (tag === '-0' && listed(values)!.includes(0));
 
 /** A value that can be used only where `test` holds. */
 export function checked(name: string, value: Expr, test: Expr, message: string, loc: Location): Expr {

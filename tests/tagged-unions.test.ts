@@ -110,7 +110,10 @@ test.each([
     "(s: { kind: 'a'; v: bigint } | { kind: 'b'; v: undefined }): bigint { return wide(s); }",
     's.v exists only if s.kind is "a"',
   ],
-  ['(c: Clash): bigint { return noB(c); }', 'The argument needs the field v if kind is "a"'],
+  [
+    '(c: Clash): bigint { return noB(c); }',
+    'The argument needs the field v, with the type of the parameter, if kind is "a"',
+  ],
 ])('needs a proof of the tag in f%s', async (text, message) => {
   const { verified, messages } = await check(`
 function noB(c: { kind: 'a'; v: bigint } | { kind: 'b' }): bigint { return c.kind === 'a' ? c.v : 0n; }
@@ -145,6 +148,18 @@ test.each([
   const { verified, messages } = await check(`export function f${text}`);
   expect(verified).toEqual([]);
   expect(messages).toEqual([expect.stringContaining(message)]);
+});
+
+test.each([
+  ["'é' | 'e'", "'é'", '"\\u00e9"'],
+  ["'a|b'", "'a|b'", '"a|b"'],
+  ['-3n', '-3n', '-3'],
+])('a counterexample has the field that the tag %s selects', async (tag, value, shown) => {
+  const report = await verify([
+    fixture(`/** @ensures result */
+export function f(s: { c: ${tag}; v: bigint } | { c: ${tag.endsWith('n') ? '4n' : "'z'"} }): boolean { return s.c === ${value} ? s.v === 0n : true; }`),
+  ]);
+  expect(report.diagnostics[0]!.counterexample).toMatchObject({ 's.c': shown, 's.v': expect.any(String) });
 });
 
 test('a counterexample leaves out the fields that the object does not have', async () => {
