@@ -220,8 +220,33 @@ function utilityMembers(type: ts.TypeReferenceNode, name: string, checker: ts.Ty
   return { owner: type, list };
 }
 
+function interfaceMembers(type: ts.TypeNode, { name, declarations }: ts.Symbol): Members {
+  const [declaration] = declarations as ts.InterfaceDeclaration[];
+  const platform = declarations!.filter((d) => platformFile(d.getSourceFile())).length;
+  // Another library also adds to Date.
+  if (platform && name === 'Date') unsupported(type, dateHint);
+  // Its properties can be getters whose value changes, such as History.length.
+  if (platform === declarations!.length)
+    unsupported(type, `${name} is a built-in object. Pass the values that the function needs instead`);
+  if (declarations!.length !== 1 || declaration!.heritageClauses)
+    unsupported(type, 'Expected a record interface without extends or merged declarations');
+  return ownMembers(declaration!);
+}
+
+/**
+ * The members of a `ReturnType<typeof f>` that is an interface or an object type without type parameters. The
+ * declaration of each member still has its numeric name, which TypeScript does not know.
+ */
+function resultMembers(type: ts.TypeReferenceNode, checker: ts.TypeChecker): Members | undefined {
+  const symbol = checker.getTypeFromTypeNode(type).getSymbol();
+  const declaration = symbol?.declarations?.[0];
+  if (!declaration) return;
+  if (ts.isTypeLiteralNode(declaration)) return ownMembers(declaration);
+  if (ts.isInterfaceDeclaration(declaration) && !declaration.typeParameters) return interfaceMembers(type, symbol);
+}
+
 // The members of an object type: an inline type literal, or a named interface,
-// type alias or JSDoc typedef of one, also in a utility type such as Partial<T>. A checked function only reads the object,
+// type alias or JSDoc typedef of one, also in a utility type such as Partial<T> or ReturnType<F>. A checked function only reads the object,
 // and nothing else runs while it does, so each field is one stable value. This
 // assumes own data properties, as checked exports enforce.
 export function members(type: ts.TypeNode, checker: ts.TypeChecker): Members | undefined {
@@ -238,22 +263,13 @@ export function members(type: ts.TypeNode, checker: ts.TypeChecker): Members | u
   if (!symbol?.declarations) return;
   const { declarations } = symbol;
   const declaration = declarations[0]!;
-  if (type.typeArguments)
-    return utilities.has(symbol.name) && platformFile(declaration.getSourceFile())
-      ? utilityMembers(type, symbol.name, checker)
-      : undefined;
-  if (ts.isInterfaceDeclaration(declaration)) {
-    const platform = declarations.filter((d) => platformFile(d.getSourceFile())).length;
-    // Another library also adds to Date.
-    if (platform && symbol.name === 'Date') unsupported(type, dateHint);
-    // Its properties can be getters whose value changes, such as History.length.
-    if (platform === declarations.length)
-      unsupported(type, `${symbol.name} is a built-in object. Pass the values that the function needs instead`);
-    // A generic interface needs type arguments, which were rejected above.
-    if (declarations.length !== 1 || declaration.heritageClauses)
-      unsupported(type, 'Expected a record interface without extends or merged declarations');
-    return ownMembers(declaration);
+  if (type.typeArguments) {
+    if (!platformFile(declaration.getSourceFile())) return;
+    if (symbol.name === 'ReturnType') return resultMembers(type, checker);
+    return utilities.has(symbol.name) ? utilityMembers(type, symbol.name, checker) : undefined;
   }
+  // A generic interface needs type arguments, which were rejected above.
+  if (ts.isInterfaceDeclaration(declaration)) return interfaceMembers(type, symbol);
   // A generic alias needs type arguments, which were rejected above.
   if (ts.isTypeAliasDeclaration(declaration)) return members(declaration.type, checker);
   if (ts.isJSDocTypedefTag(declaration) && declaration.typeExpression)
