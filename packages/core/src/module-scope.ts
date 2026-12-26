@@ -386,9 +386,14 @@ export function resolveSymbol(name: ts.Node, checker: ts.TypeChecker) {
   return unalias(checker.getSymbolAtLocation(name), checker, name);
 }
 
-/** The module that a statement imports or re-exports from. */
+/** The module that a statement imports or re-exports from, or that a JSDoc `@import` tag or a type names. */
 export function moduleSpecifier(node: ts.Node) {
-  const module = ts.isImportDeclaration(node) || ts.isExportDeclaration(node) ? node.moduleSpecifier : undefined;
+  const module =
+    ts.isImportDeclaration(node) || ts.isExportDeclaration(node) || ts.isJSDocImportTag(node)
+      ? node.moduleSpecifier
+      : ts.isLiteralTypeNode(node)
+        ? node.literal
+        : undefined;
   return module && ts.isStringLiteral(module) ? module : undefined;
 }
 
@@ -396,6 +401,7 @@ export function moduleSpecifier(node: ts.Node) {
 export function loadsNothing(node: ts.Node, verbatim: boolean) {
   const all = (names: ts.NodeArray<ts.ImportSpecifier | ts.ExportSpecifier>) =>
     !verbatim && names.length > 0 && names.every((name) => name.isTypeOnly);
+  if (ts.isJSDocImportTag(node) || ts.isLiteralTypeNode(node)) return true;
   // An import between .rts files brings definitions that a proof uses.
   if (isNative(node.getSourceFile())) return false;
   if (ts.isExportDeclaration(node))
