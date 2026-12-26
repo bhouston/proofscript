@@ -545,6 +545,8 @@ class Execution {
   // Optimization hint only. We still guard each rewrite with the predicate.
   private readonly checkedIntegers = new Set<number>();
   private hasExpensiveMath = false;
+  /** The array parameters that something reads. */
+  private readonly touched = new Set<string>();
   /** The results of toLowerCase and toUpperCase, by the number of the term. */
   private readonly cased = new Map<number, Cased>();
   /** Whether to compare the bits of two integers where both have 32. Integer arithmetic says little about bits. */
@@ -3320,7 +3322,14 @@ class Execution {
         // The arrays of an array of records have one length.
         const length = lengths.get(arrayName(name)) ?? z;
         lengths.set(arrayName(name), length);
-        const array = freshArray(this.ctx, sort, String(i), length);
+        const { read, ...rest } = freshArray(this.ctx, sort, String(i), length);
+        const array: ArrayValue = {
+          ...rest,
+          read: (index) => {
+            this.touched.add(name);
+            return read(index);
+          },
+        };
         this.arrays.set(name, array);
         this.inputs.set(array, name);
         path = path.and(length.ge(0)).and(length.le(0xffffffff));
@@ -3332,7 +3341,7 @@ class Execution {
     });
     // The new object is proved against the fields that the constructor leaves, as at a call.
     this.invoke(fn, args, path, undefined, fn.constructs ? new Map() : undefined);
-    const { heap, queries, refuted, arrays, inputs, reads, folds, hasExpensiveMath, unitTests } = this;
+    const { heap, queries, refuted, arrays, inputs, reads, folds, hasExpensiveMath, touched, unitTests } = this;
     return {
       fn,
       args,
@@ -3345,6 +3354,7 @@ class Execution {
       reads,
       folds,
       hasExpensiveMath,
+      touched,
       unitTests,
       hasGuardedIntegers: this.checkedIntegers.size > 0,
       hasFreshSymbols: this.fresh > 0 || this.cells.size > 0,

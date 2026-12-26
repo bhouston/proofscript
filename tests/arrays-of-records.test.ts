@@ -417,6 +417,48 @@ test('a counterexample says which elements are one object', async () => {
   expect(JSON.stringify(report.diagnostics)).not.toContain('#id');
 });
 
+test.each([
+  ['a callback', 'xs.length === 2', 'return !xs.every((x) => x === xs[0]);'],
+  ['find', 'xs.length === 2', 'return xs.find((x) => x === xs[1]) !== xs[0];'],
+  ['a loop', 'xs.length === 2', 'let n = 0; for (const x of xs) { if (x === xs[0]) n++; } return n < 2;'],
+  ['a slice', 'xs.length === 2', 'const ys = xs.slice(1); return ys[0] !== xs[0];'],
+  ['a call', 'xs.length === 2', 'return !twins(xs);'],
+  ['every in the precondition', 'xs.length === 2 && xs.every((x) => x.a === 1)', 'return xs[0] !== xs[1];'],
+])('a counterexample says which elements are one object with %s', async (_, before, body) => {
+  const report = await check(`function twins(xs: readonly S[]): boolean {
+  requires(xs.length > 1);
+  ensures((r: boolean) => r === (xs[0] === xs[1]));
+  return xs[0] === xs[1];
+}
+export function f(xs: readonly S[]): boolean {
+  requires(${before});
+  ensures((r: boolean) => r);
+  ${body}
+}`);
+  expect(report.diagnostics).toMatchObject([
+    { message: expect.stringContaining('Postcondition failed'), counterexample: { 'xs[0] === xs[1]': 'true' } },
+  ]);
+});
+
+test('a counterexample with elements that no objects can be is a solver model', async () => {
+  const report = await check(`interface A { readonly a: int }
+export function apart(xs: readonly S[], zs: readonly A[]): boolean {
+  requires(xs.length === 1 && zs.length === 1);
+  ensures((r: boolean) => r);
+  return xs[0] !== zs[0];
+}
+export function chain(xs: readonly S[], ys: readonly S[], zs: readonly A[]): boolean {
+  requires(xs.length === 1 && ys.length === 1 && zs.length === 1);
+  ensures((r: boolean) => r);
+  return !(xs[0] === zs[0] && ys[0] === zs[0]) || xs[0] === ys[0];
+}`);
+  expect(report.diagnostics).toMatchObject([
+    { message: 'Postcondition failed', counterexample: { 'xs[0] === zs[0]': 'true' } },
+    { message: 'Postcondition failed', abstract: true },
+  ]);
+  expect(report.diagnostics[0]).not.toHaveProperty('abstract');
+});
+
 test('a checked export compares elements at run time', async () => {
   const source = `${prelude}
 export function twice(xs: readonly S[]): boolean {
