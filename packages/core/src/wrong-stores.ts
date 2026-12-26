@@ -13,7 +13,7 @@ export type WrongStore = (cls: ts.ClassDeclaration, key: string) => string | und
 
 // For a store in a field or an array that is read-only, or a `delete` of such a field, TypeScript reports only that.
 // The last code is for a derived class that declares a field with another type.
-const otherCodes = new Set([2540, 2542, 2704, 2416, 2564]);
+const otherCodes = new Set([2540, 2542, 2704, 2416]);
 // A property that does not exist gives undefined, and a cast can be wrong. In JavaScript, TypeScript often does not know
 // a property that is there.
 const typescriptCodes = new Set([2339, 2352, 2551, 7053]);
@@ -86,8 +86,6 @@ export function wrongStores(
         const misfit = misfitOf(store.node, misfits);
         if (!misfit) continue;
         const at = placeOf(source, store.node.getStart());
-        if (ts.isPropertyDeclaration(store.node) && !store.node.initializer && store.node.parent === store.object)
-          return `Field ${key} may be undefined, see line ${at.line} of ${basename(at.file)}: ${misfit.message}`;
         return `Field ${key} is given a value of another type in line ${at.line} of ${basename(at.file)}: ${misfit.message}`;
       }
   };
