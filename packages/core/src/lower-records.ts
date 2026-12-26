@@ -1,9 +1,20 @@
 import ts from 'typescript';
 import { isAny } from './declared-sorts.js';
-import { arrayOf, sortParts, type Expr, type Fn, type Location, type Shape, type Sort, type Stmt } from './ir.js';
+import {
+  arrayOf,
+  sortParts,
+  type Expr,
+  type Fn,
+  type Location,
+  type Shape,
+  type Sort,
+  type Stmt,
+  type When,
+} from './ir.js';
 import type { Scope } from './loop-inference.js';
 import { contract, convert, executable, type Lowering, type Mode, type RecordPath } from './lowering.js';
-import { leaves, missingField, propertyKey } from './records.js';
+import { leaves, missingField, padding, propertyKey } from './records.js';
+import { checked, present, tagValues } from './tagged-unions.js';
 import { platformFile } from './library.js';
 import { numericRefinement } from './numeric-refinement.js';
 import type { Typed } from './scalar.js';
@@ -22,8 +33,8 @@ const valueSymbol = (node: ts.Identifier, checker: ts.TypeChecker) =>
     ? checker.getShorthandAssignmentValueSymbol(node.parent)
     : checker.getSymbolAtLocation(node);
 
-const missing = (node: ts.Node, field: ts.Symbol | undefined, checker: ts.TypeChecker) =>
-  missingField(node, field?.declarations?.[0], checker, !!field && !!(field.flags & ts.SymbolFlags.Optional));
+const missing = (node: ts.Node, field: ts.Symbol | undefined, checker: ts.TypeChecker, other?: string) =>
+  missingField(node, field?.declarations?.[0], checker, !!field && !!(field.flags & ts.SymbolFlags.Optional), other);
 
 export const unsupportedCall = (method: string) =>
   `Array method ${method} is unsupported on an array of objects. Use every, some, findIndex, map, reduce or a loop, which can read the fields`;
@@ -62,18 +73,35 @@ export function recordPath(lowering: Lowering, node: ts.Expression, scope: Scope
   if (node.questionDotToken || !ts.isPropertyAccessExpression(node) || typeof parent.sort === 'string')
     return fail(node, 'Read record fields by name, as in p.x');
   const field = parent.sort.find((f) => f.name === node.name.text);
-  if (!field) return missing(node, checker.getSymbolAtLocation(node.name), checker);
-  return fieldOf(parent, field);
+  if (field) return fieldOf(parent, field);
+  const other = 'In a union, give this field the same scalar type in each member that has it, or another name in each';
+  return missing(
+    node,
+    checker.getSymbolAtLocation(node.name),
+    checker,
+    parent.sort.some((f) => f.tag) ? other : undefined,
+  );
 }
 
 const fieldOf = ({ name, index }: RecordPath, field: Shape[number]): RecordPath => ({
   name: name + '.' + field.name,
   sort: field.sort,
   ...(index && { index }),
+  ...(field.when && { when: { ...field.when, tag: name + '.' + field.when.tag } }),
 });
 
 const read = (name: string, index: Expr | undefined, loc: Location): Expr =>
   index ? { kind: 'index', name, index, loc } : { kind: 'var', name, loc };
+
+const onlyIf = (name: string, when: When) => `${name} exists only if ${when.tag} is ${tagValues(when)}`;
+
+/** A read of a scalar field. The tag has to say that the object has it. */
+function readField(lowering: Lowering, { name, index, when }: RecordPath, loc: Location): Expr {
+  const value = read(name, index, loc);
+  if (!when) return value;
+  const test = present(when, read(when.tag, undefined, loc));
+  return checked(lowering.freshCallbackBinding(), value, test, onlyIf(name, when), loc);
+}
 
 /** The first field of an array of records. It stands for the array where only the length matters. */
 export function firstField({ name, sort }: RecordPath) {
@@ -90,8 +118,8 @@ export function recordValue(lowering: Lowering, node: ts.Expression, scope: Scop
   }
   const path = recordPath(lowering, node, scope, mode);
   if (!path) return;
-  const { name, sort, index } = path;
-  if (typeof sort === 'string') return { sort, expr: read(name, index, loc) };
+  const { sort, index } = path;
+  if (typeof sort === 'string') return { sort, expr: readField(lowering, path, loc) };
   return fail(
     node,
     index || path.array
@@ -213,7 +241,10 @@ function isStored(node: ts.Expression, checker: ts.TypeChecker): boolean {
 /** The names in a chain of properties, from the parameter on. */
 function steps(node: ts.Expression, checker: ts.TypeChecker): { name: string; optional?: boolean }[] {
   if (!ts.isPropertyAccessExpression(node)) return [{ name: node.getText() }];
-  const optional = !!(checker.getSymbolAtLocation(node.name)!.flags & ts.SymbolFlags.Optional);
+  const symbol = ts.isIdentifier(node.expression) && valueSymbol(node.expression, checker);
+  // The other members of a union can lack the field.
+  const union = symbol && checker.getTypeOfSymbol(symbol).isUnion();
+  const optional = union || !!(checker.getSymbolAtLocation(node.name)!.flags & ts.SymbolFlags.Optional);
   return [...steps(node.expression, checker), { name: node.name.text, optional }];
 }
 
@@ -329,17 +360,39 @@ export function recordArgument(
   const element = (name: string) =>
     pattern && ts.isObjectBindingPattern(pattern) ? pattern.elements.find((e) => propertyKey(e) === name) : undefined;
   const absent: Typed = { sort: 'undefined', expr: { kind: 'literal', value: undefined, loc } };
+  const not = (operand: Expr): Expr => ({ kind: 'unary', op: '!', operand, loc });
+  const guarded = (value: Expr, test: Expr, message: string) =>
+    checked(lowering.freshCallbackBinding(), value, test, message, loc);
+  // The called function cannot read a field that its tag excludes, so any value stands for it.
+  const unused = (name: string, sort: Sort, when: When, tag: Expr) =>
+    guarded(
+      padding(sort, loc),
+      not(present(when, tag)),
+      `The argument needs the field ${name} if ${when.tag} is ${tagValues(when)}`,
+    );
   // TypeScript has checked the shape, but int, float64 and float32 are all number there.
-  const project = (source: RecordPath, want: Shape): Expr[] =>
-    want.flatMap(({ name, sort }) => {
-      const field = typeof source.sort === 'string' ? undefined : source.sort.find((f) => f.name === name);
+  const scalar = (source: RecordPath, name: string, sort: Sort, when?: When): Expr => {
+    const field = typeof source.sort === 'string' ? undefined : source.sort.find((f) => f.name === name);
+    const tag = when && scalar(source, when.tag, when.sort);
+    if (!field || typeof field.sort !== 'string' || sortParts(field.sort).base !== sortParts(sort).base) {
+      if (tag) return unused(name, sort, when, tag);
       // Its type can leave out an optional field that the object has.
       if (!field) return fail(arg, `The type of the argument needs a field ${name} of a supported type`);
-      const path = fieldOf(source, field);
-      if (typeof sort !== 'string') return project(path, sort);
-      if (typeof field.sort !== 'string' || sortParts(field.sort).base !== sortParts(sort).base)
-        return fail(arg, 'Record argument needs field ' + name + ' of type ' + sort);
-      return [convert({ sort: field.sort, expr: read(path.name, path.index, loc) }, sort, arg)];
+      return fail(arg, 'Record argument needs field ' + name + ' of type ' + sort);
+    }
+    const path = fieldOf(source, field);
+    const value = convert({ sort: field.sort, expr: read(path.name, path.index, loc) }, sort, arg);
+    if (!path.when) return value;
+    const test = present(path.when, read(path.when.tag, undefined, loc));
+    const needed: Expr = tag ? { kind: 'binary', op: '||', left: not(present(when, tag)), right: test, loc } : test;
+    return guarded(value, needed, onlyIf(path.name, path.when));
+  };
+  const project = (source: RecordPath, want: Shape): Expr[] =>
+    want.flatMap(({ name, sort, when }) => {
+      if (typeof sort === 'string') return [scalar(source, name, sort, when)];
+      const field = typeof source.sort === 'string' ? undefined : source.sort.find((f) => f.name === name);
+      if (!field) return fail(arg, `The type of the argument needs a field ${name} of a supported type`);
+      return project(fieldOf(source, field), sort);
     });
   const source = recordPath(lowering, arg, scope, mode);
   if (source?.array) return fail(arg, 'Expected an object, not an array');
@@ -359,10 +412,11 @@ export function recordArgument(
         : recordArgument(lowering, value, field.sort, scope, mode, element(name)?.name, unread),
     );
   }
-  return shape.flatMap(({ name, sort, optional }) => {
+  return shape.flatMap(({ name, sort, optional, when }) => {
     const given = values.get(name);
     if (given) return given;
     if (optional) return [convert(absent, sort as Sort, arg)];
+    if (when) return [unused(name, sort as Sort, when, values.get(when.tag)![0]!)];
     const initial = element(name)?.initializer;
     if (!initial)
       return fail(

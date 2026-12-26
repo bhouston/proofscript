@@ -12,6 +12,7 @@ import { support, type Assumption, type Support } from './premises.js';
 import { simplestModel, type Special } from './simplest-model.js';
 import { defaultTimeoutMs, limitSolver, resourceCount, resourceLimits, simplerTimeoutMs } from './solver-limits.js';
 import { showString } from './strings.js';
+import { shownValues } from './tagged-unions.js';
 import { bool, tags, type AnyTerm, type Term } from './terms.js';
 import { queryDuration, sampleClock } from './verified-clock.js';
 import type { Settings } from './settings.js';
@@ -485,6 +486,9 @@ export class Answering {
                     ],
               ),
             );
+            // A field that the object does not have.
+            for (const { name, when } of fn.params)
+              if (when && !shownValues(when).includes(counterexample[when.tag]!)) delete counterexample[name];
             const records = new Map<string, Fields[]>();
             for (const [array, name] of problem.inputs) {
               const length = Number(display(this.ctx, model, { sort: 'number', z: array.length }));

@@ -1,0 +1,103 @@
+import ts from 'typescript';
+import type { Policy } from './declared-sorts.js';
+import { isNullable, type Expr, type Location, type Shape, type Sort, type When } from './ir.js';
+import { resolveSymbol } from './module-scope.js';
+import { listed, predicate } from './numeric-refinement.js';
+import { members, recordShape } from './records.js';
+import { fail } from './unsupported.js';
+
+// A parameter such as `{ kind: 'square'; side: bigint } | { kind: 'none' }` has an input for each field of each member.
+// The input of a field that the actual member lacks has any value, so each read first proves that the tag allows it.
+
+/** The members of a union type, also through aliases. A type that is no union is its own only member. */
+function membersOf(type: ts.TypeNode, checker: ts.TypeChecker): ts.TypeNode[] {
+  if (ts.isParenthesizedTypeNode(type)) return membersOf(type.type, checker);
+  if (ts.isUnionTypeNode(type)) return type.types.flatMap((member) => membersOf(member, checker));
+  if (!ts.isTypeReferenceNode(type) || type.typeArguments || !ts.isIdentifier(type.typeName)) return [type];
+  const alias = resolveSymbol(type.typeName, checker)?.declarations?.[0];
+  const aliased =
+    alias && ts.isTypeAliasDeclaration(alias)
+      ? alias.type
+      : alias && ts.isJSDocTypedefTag(alias) && alias.typeExpression && ts.isJSDocTypeExpression(alias.typeExpression)
+        ? alias.typeExpression.type
+        : undefined;
+  const types = aliased ? membersOf(aliased, checker) : [];
+  return types.length > 1 ? types : [type];
+}
+
+/** The fields of a tagged union of object types, or undefined for any other type. */
+export function taggedShape(type: ts.TypeNode | undefined, checker: ts.TypeChecker, policy: Policy): Shape | undefined {
+  const types = type ? membersOf(type, checker) : [];
+  if (types.length < 2) return;
+  if (!types.every((member) => checker.getTypeFromTypeNode(member).flags & ts.TypeFlags.Object)) return;
+  const shapes = types.map((member) => recordShape(member, checker, policy)!);
+  if (shapes.includes(undefined!)) return;
+  const named = (name: string) => shapes.map((shape) => shape.find((field) => field.name === name));
+  const names = [...new Set(shapes.flat().map(({ name }) => name))];
+  const tag = names.find((name) => {
+    const fields = named(name);
+    const values = fields.map((f) =>
+      f && typeof f.sort === 'string' && !isNullable(f.sort) && f.refinement ? listed(f.refinement) : undefined,
+    );
+    const all = values.flat();
+    return (
+      !all.includes(undefined) && new Set(all).size === all.length && fields.every((f) => f!.sort === fields[0]!.sort)
+    );
+  });
+  if (!tag)
+    return fail(
+      type!,
+      "A union of object types needs a tag, which is a field such as kind: 'square' with a different literal in each member",
+    );
+  const tags = named(tag).map((field) => field!.refinement!);
+  const sort = named(tag)[0]!.sort as Sort;
+  return [
+    { name: tag, sort, refinement: tags.join('|'), tag: true },
+    ...names.flatMap((name): Shape => {
+      const fields = named(name);
+      const field = fields.find((f) => f)!;
+      // A read of any other field is an error. See `recordPath`.
+      if (name === tag || typeof field.sort !== 'string') return [];
+      if (fields.some((f) => f && JSON.stringify(f) !== JSON.stringify(field))) return [];
+      if (fields.every((f) => f)) return [field];
+      const values = tags.filter((_, i) => fields[i]).join('|');
+      return [{ ...field, when: { tag, sort, values } }];
+    }),
+  ];
+}
+
+// A top-level interface or type alias of an object type runs no code and is
+// accepted silently. Other type declarations are reported.
+export function recordDeclaration(node: ts.Node, checker: ts.TypeChecker): boolean {
+  if (ts.isInterfaceDeclaration(node)) return !node.heritageClauses && node.members.length > 0;
+  try {
+    if (!ts.isTypeAliasDeclaration(node)) return false;
+    const union = taggedShape(node.type, checker, { mixed: false, floating: true, defaultSort: 'float64' });
+    return !!union || !!members(node.type, checker)?.list.length;
+  } catch {
+    return false;
+  }
+}
+
+/** Whether the tag says that a field is present. */
+export const present = (when: When, tag: Expr): Expr => predicate(when.values, tag, when.sort)!;
+
+/** A condition on a field that counts only if the field is present. */
+export function ifPresent(when: When, condition: Expr): Expr {
+  const { loc } = condition;
+  const absent: Expr = { kind: 'unary', op: '!', operand: present(when, { kind: 'var', name: when.tag, loc }), loc };
+  return { kind: 'binary', op: '||', left: absent, right: condition, loc };
+}
+
+/** The values of a tag, for a message. */
+export const tagValues = ({ values }: When) => values.replaceAll('|', ' or ');
+
+/** The values of a tag as a counterexample shows them. */
+export const shownValues = ({ values }: When) =>
+  listed(values)!.map((value) => (typeof value === 'string' ? JSON.stringify(value) : String(value)));
+
+/** A value that can be used only where `test` holds. */
+export function checked(name: string, value: Expr, test: Expr, message: string, loc: Location): Expr {
+  const trivial: Expr = { kind: 'literal', value: true, loc };
+  return { kind: 'binding', name, value: trivial, check: { expr: test, message }, body: value, loc };
+}

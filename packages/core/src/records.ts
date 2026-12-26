@@ -7,11 +7,12 @@ import {
   nilIn,
   nilOf,
   primitive,
+  refuseObjects,
   scalarAnnotation,
   type Policy,
 } from './declared-sorts.js';
 import { isNullable, nullable, sortParts } from './ir.js';
-import type { Expr, Field, Location, Nullable, Shape, Sort } from './ir.js';
+import type { Expr, Field, Location, Nullable, Param, Shape, Sort } from './ir.js';
 import { numericAnnotationName } from './jsdoc-numeric.js';
 import { platformFile } from './library.js';
 import { dateHint, fail as unsupported, location, Unsupported } from './unsupported.js';
@@ -136,6 +137,13 @@ function missing(sort: Nullable, loc: Location): Expr {
   return { kind: 'convert', target: sort, operand: { kind: 'literal', value, loc }, loc };
 }
 
+/** A value for a field that nothing can read. Zero lies in every refined numeric type. */
+export function padding(sort: Sort, loc: Location): Expr {
+  if (isNullable(sort)) return missing(sort, loc);
+  const value = sort === 'bigint' ? 0n : sort === 'boolean' ? false : sort === 'string' ? '' : 0;
+  return { kind: 'literal', loc, value, floating: sort === 'float64' || sort === 'float32' };
+}
+
 export function recordValues(
   givenNode: ts.Expression,
   fields: Field[],
@@ -166,14 +174,7 @@ export function recordValues(
     if (payload && !ok) {
       if (value) fail(value, 'No payload on failure');
       // Padding for merging paths. A separate obligation guards every read.
-      // Zero lies in every refined numeric type.
-      if (isNullable(sort)) return missing(sort, expected(tag!, 'boolean').loc);
-      return {
-        kind: 'literal',
-        loc: expected(tag!, 'boolean').loc,
-        value: sort === 'bigint' ? 0n : sort === 'boolean' ? false : 0,
-        floating: sort === 'float64' || sort === 'float32',
-      };
+      return padding(sort, expected(tag!, 'boolean').loc);
     }
     if (!value) return optional ? missing(sort as Nullable, location(node)) : fail(node, 'Missing field ' + name);
     return expected(value, sort);
@@ -223,7 +224,7 @@ function utilityMembers(type: ts.TypeReferenceNode, name: string, checker: ts.Ty
 // type alias or JSDoc typedef of one, also in a utility type such as Partial<T>. A checked function only reads the object,
 // and nothing else runs while it does, so each field is one stable value. This
 // assumes own data properties, as checked exports enforce.
-function members(type: ts.TypeNode, checker: ts.TypeChecker): Members | undefined {
+export function members(type: ts.TypeNode, checker: ts.TypeChecker): Members | undefined {
   if (ts.isTypeLiteralNode(type)) return ownMembers(type);
   if (ts.isJSDocTypeLiteral(type))
     unsupported(
@@ -329,6 +330,7 @@ function recordField(
     unsupported(prop, 'A nested record cannot be optional, null or undefined. Only a field with a scalar can');
   if (nested) return { name, sort: nested };
   const type = checker.getNonNullableType(checker.getTypeFromTypeNode(prop.type));
+  refuseObjects(type, prop.type);
   let base: Sort;
   try {
     base = primitive(type, prop.type, names);
@@ -354,6 +356,7 @@ export function missingField(
   checker: ts.TypeChecker,
   // A type such as Partial<T> can say something else than the declaration.
   optional = !!declaration && ts.isTypeElement(declaration) && !!declaration.questionToken,
+  other = 'Recursive record types are unsupported',
 ): never {
   if (declaration && ts.isTypeElement(declaration))
     try {
@@ -366,10 +369,7 @@ export function missingField(
       if (e instanceof Unsupported) unsupported(node, e.message);
       throw e;
     }
-  return unsupported(
-    node,
-    declaration ? 'Recursive record types are unsupported' : 'Expected a field that the type of the parameter declares',
-  );
+  return unsupported(node, declaration ? other : 'Expected a field that the type of the parameter declares');
 }
 
 /** Whether a function can read the field or a part of it, so that the names in its type matter. */
@@ -440,6 +440,7 @@ export function patternShape(
   policy: Policy,
 ): Shape {
   const found = type && members(type, checker);
+  if (type && !found) refuseObjects(checker.getTypeFromTypeNode(type), pattern);
   if (!found)
     return unsupported(
       pattern,
@@ -513,17 +514,6 @@ export function patternInputs(
   });
 }
 
-// A top-level interface or type alias of an object type runs no code and is
-// accepted silently. Other type declarations are reported.
-export function recordDeclaration(node: ts.Node, checker: ts.TypeChecker): boolean {
-  if (ts.isInterfaceDeclaration(node)) return !node.heritageClauses && node.members.length > 0;
-  try {
-    return ts.isTypeAliasDeclaration(node) && !!members(node.type, checker)?.list.length;
-  } catch {
-    return false;
-  }
-}
-
 /** The object type of the elements of an array parameter. The function only reads them, like a record. */
 export function elementShape(
   type: ts.TypeNode | undefined,
@@ -544,6 +534,7 @@ export function elementShape(
   if (anything(given) || !isObject(checker.getNonNullableType(given))) return;
   const nil = nilOf(given);
   if (nil.null || nil.undefined) unsupported(element, 'Elements that are objects cannot be null or undefined');
+  refuseObjects(given, element);
   if (given.isIntersection())
     unsupported(
       element,
@@ -552,10 +543,17 @@ export function elementShape(
   return;
 }
 
-export function leaves(prefix: string, shape: Shape): { name: string; sort: Sort; refinement?: string }[] {
-  return shape.flatMap(({ name, sort, refinement }) =>
+export function leaves(prefix: string, shape: Shape): (Param & { sort: Sort })[] {
+  return shape.flatMap(({ name, sort, refinement, when }) =>
     typeof sort === 'string'
-      ? [{ name: prefix + '.' + name, sort, ...(refinement && { refinement }) }]
+      ? [
+          {
+            name: prefix + '.' + name,
+            sort,
+            ...(refinement && { refinement }),
+            ...(when && { when: { ...when, tag: prefix + '.' + when.tag } }),
+          },
+        ]
       : leaves(prefix + '.' + name, sort),
   );
 }

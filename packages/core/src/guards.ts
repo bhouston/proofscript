@@ -21,7 +21,9 @@ import {
   type Location,
   type Param,
   type Shape,
+  type When,
 } from './ir.js';
+import { present } from './tagged-unions.js';
 import { inertArrowBinding } from './module-scope.js';
 import type { Parsed } from './syntax.js';
 
@@ -148,6 +150,10 @@ function predicate(e: Expr): string | undefined {
   }
 }
 
+/** Whether the tag of an object says that it has a field. */
+const selected = (path: string, when: When) =>
+  predicate(present(when, { kind: 'var', name: path + '.' + when.tag, loc: { file: '', line: 0, column: 0 } }))!;
+
 // Statements that throw unless a value has its sort. A record must be an object whose fields are own data
 // properties. Accessors are rejected before any field is read.
 function sortChecks(
@@ -175,10 +181,12 @@ function sortChecks(
         const value = path + '.' + field.name;
         // An optional field can be absent, but not inherited.
         const none = field.optional ? `${JSON.stringify(field.name)} in ${path}` : 'true';
-        return [
+        const checks = [
           `if (${cell} ? !globalThis.Object.hasOwn(${cell}, "value") : ${none}) ${fail(value)}`,
           ...sortChecks(value, field.sort, fail),
         ];
+        // The tag is the first field, so it is checked already.
+        return field.when ? [`if (${selected(path, field.when)}) {`, ...checks, '}'] : checks;
       }),
     ];
   const base = isArray(sort) || isCollection(sort) ? undefined : sortParts(sort).base;
@@ -198,7 +206,12 @@ function sortChecks(
 const entry = (path: string, sort: Param['sort'] | Shape): string =>
   typeof sort === 'string'
     ? path
-    : `{ ${sort.map((field) => `${field.name}: ${entry(path + '.' + field.name, field.sort)}`).join(', ')} }`;
+    : `{ ${sort
+        .map((field) => {
+          const copy = `${field.name}: ${entry(path + '.' + field.name, field.sort)}`;
+          return field.when ? `...(${selected(path, field.when)} && { ${copy} })` : copy;
+        })
+        .join(', ')} }`;
 
 // A field that the body copies must be data too, or its getter could change what the guard has checked.
 const copyChecks = (steps: NonNullable<Fn['copied']>[number], fail: (path: string) => string): string[] =>

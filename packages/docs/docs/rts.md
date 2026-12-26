@@ -144,6 +144,44 @@ The fields do not have to be `readonly`. Without it, a checked function still on
 
 The proof assumes every field is an own data property whose value does not change during the call, so it ignores getters, proxies and inherited fields. The same object can be passed twice, as in `dot(p, p)`, because no checked function writes to it. With `--checked-exports`, an exported function first checks that each record argument is a non-null object and that each field that a checked function can read is an own data property of the declared type, using `Object.getOwnPropertyDescriptor`. An optional field can be absent. Accessors, inherited fields and nested values that are not objects throw a `TypeError`. A proxy can still report one value to the guard and another to the function.
 
+### Pass a tagged union
+
+A parameter can be a union of object types if a field with literal types, the tag, says which one the value is. The other fields can be read where the tag is known:
+
+```ts
+import type { uint8 } from '@rattlescript/core';
+
+type Shape = { kind: 'square'; side: uint8 } | { kind: 'box'; width: uint8; height: uint8 } | { kind: 'none' };
+
+/**
+ * @ensures 0 <= result && result <= 65025
+ * @ensures s.kind !== 'square' || result === s.side * s.side
+ */
+export function area(s: Shape): number {
+  switch (s.kind) {
+    case 'square':
+      return s.side * s.side;
+    case 'box':
+      return s.width * s.height;
+    default:
+      return 0;
+  }
+}
+
+/** @ensures result === 9 */
+export function nine(): number {
+  return area({ kind: 'square', side: 3 });
+}
+```
+
+- Every read of a field that some members lack is proved to happen only where the tag allows it. TypeScript's narrowing is not enough for the proof. A `@requires` for the tag counts in the proof, but TypeScript still wants an `if` or `switch` before the read.
+- A caller proves that the tag has one of the listed values, and that the fields of that member are there and in their range. An argument can be an object literal, a parameter with the same type, or one with only some of the members, also after a test of its tag.
+- The tag is a string, number, bigint or boolean. A member can list several values, as in `kind: 'dot' | 'point'`, but no value can belong to two members. An alias, a nested union, an `interface` and a JSDoc `@typedef` work too.
+- The other fields need a scalar type, which can be optional or `null`. If several members have a field, its type must be the same in all of them. A function that does not read a field of another type can still take the union.
+- An object can have more fields than its type says, so nothing is known about `side` if `kind` is `'none'`. For the same reason, `'side' in s` is rejected. Compare the tag.
+- The union must be the type of a named parameter. Results, fields, elements of arrays, destructured parameters and `Shape | null` cannot have such a type, and neither can the parameters of package functions.
+- With `--checked-exports`, an exported function tests the tag first and then the fields of that member.
+
 ### Destructure a parameter
 
 A top-level function can take the fields out in its parameter list. Contracts use the bound names. This works in JavaScript, TypeScript and `.rts` files.
