@@ -136,6 +136,25 @@ export function red(s: State): int {
 
 Which fields there are, and which can be `undefined`, follows from TypeScript. So `Partial` of a type with a nested record makes that record optional, and the function cannot read it. The keys must be known: `Pick<T, K>` with a type parameter for `T` or `K` is rejected. Other generic types, also those that you declare, are rejected as record types.
 
+`ReturnType<typeof f>` works in the same places if the result of `f` is such a record type, declared or inferred from one. It can also be the declared type of a constant `f`, such as `Reducer<Root>` in Redux. The fields keep their numeric types and ranges:
+
+```ts
+import type { int, uint8 } from '@rattlescript/core';
+
+interface Root {
+  gap: number;
+  level: uint8;
+}
+declare const reducer: (state: Root | undefined, action: string) => Root;
+
+/** @ensures 0 <= result && result <= 255 */
+export function level(state: { root: ReturnType<typeof reducer> }): int {
+  return state.root.level;
+}
+```
+
+It is rejected if the result can be `null` or `undefined`, is a utility type or has type arguments, and if its type comes from an object literal. If the result is a numeric type such as `int`, write that type directly.
+
 The type can have other fields too, such as methods, arrays, optional nested records and an index signature. Reading one of them is an error where the function does it. At least one field must be readable. Interfaces with `extends` or type parameters, `Record<string, T>`, classes and built-in objects such as `Date` are rejected.
 
 Read fields by name, as in `box.min.x`, in code and contracts. Pass a record parameter, a nested record such as `box.min`, or a fresh object literal with the declared fields to another verified function or a specification. A literal can give a field that the function cannot read another object, an array literal, an arrow function, a parameter or a field of one, as in `total({ total: 1n, tags: order.tags })`. The type of an argument must declare each field that the parameter declares, also one that is optional or cannot be read. Otherwise reading it could run a getter, which TypeScript accepts there. A fresh literal can leave out optional fields. The record itself cannot be stored in a local, returned or read with a computed key.
@@ -143,6 +162,44 @@ Read fields by name, as in `box.min.x`, in code and contracts. Pass a record par
 The fields do not have to be `readonly`. Without it, a checked function still only reads them: assigning to a field, `delete` and passing the record to a function that is not checked are errors. A package function with a contract needs `readonly` fields, because nothing else shows that it leaves them alone. Every field of its type must also be one that a checked function can read.
 
 The proof assumes every field is an own data property whose value does not change during the call, so it ignores getters, proxies and inherited fields. The same object can be passed twice, as in `dot(p, p)`, because no checked function writes to it. With `--checked-exports`, an exported function first checks that each record argument is a non-null object and that each field that a checked function can read is an own data property of the declared type, using `Object.getOwnPropertyDescriptor`. An optional field can be absent. Accessors, inherited fields and nested values that are not objects throw a `TypeError`. A proxy can still report one value to the guard and another to the function.
+
+### Pass a tagged union
+
+A parameter can be a union of object types if a field with literal types, the tag, says which one the value is. The other fields can be read where the tag is known:
+
+```ts
+import type { uint8 } from '@rattlescript/core';
+
+type Shape = { kind: 'square'; side: uint8 } | { kind: 'box'; width: uint8; height: uint8 } | { kind: 'none' };
+
+/**
+ * @ensures 0 <= result && result <= 65025
+ * @ensures s.kind !== 'square' || result === s.side * s.side
+ */
+export function area(s: Shape): number {
+  switch (s.kind) {
+    case 'square':
+      return s.side * s.side;
+    case 'box':
+      return s.width * s.height;
+    default:
+      return 0;
+  }
+}
+
+/** @ensures result === 9 */
+export function nine(): number {
+  return area({ kind: 'square', side: 3 });
+}
+```
+
+- Every read of a field that some members lack is proved to happen only where the tag allows it. TypeScript's narrowing is not enough for the proof. A `@requires` for the tag counts in the proof, but TypeScript still wants an `if` or `switch` before the read.
+- A caller proves that the tag has one of the listed values, and that the fields of that member are there and in their range. An argument can be an object literal, a parameter with the same type, or one with only some of the members, also after a test of its tag.
+- The tag is a string, number, bigint or boolean. A member can list several values, as in `kind: 'dot' | 'point'`, but no value can belong to two members. An alias, a nested union, an `interface` and a JSDoc `@typedef` work too.
+- The other fields need a scalar type, which can be optional or `null`. If several members have a field, its type must be the same in all of them. A function that does not read a field of another type can still take the union.
+- An object can have more fields than its type says, so nothing is known about `side` if `kind` is `'none'`. For the same reason, `'side' in s` is rejected. Compare the tag.
+- The union must be the type of a named parameter. Results, fields, elements of arrays, destructured parameters and `Shape | null` cannot have such a type, and neither can the parameters of package functions.
+- With `--checked-exports`, an exported function tests the tag first and then the fields of that member.
 
 ### Destructure a parameter
 

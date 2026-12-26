@@ -217,7 +217,7 @@ test.each([
   ['xs: S[]', 'for (const x of xs) if (x) return 1; return 2;', identity],
   ['xs: S[]', 'return xs.some((x) => x) ? 1 : 2;', identity],
   ['xs: readonly S[]', 'return xs === xs ? 1 : 2;', identity],
-  ['xs: (S | Item)[]', 'return xs.length;', elements],
+  ['xs: (S | Item)[]', 'return xs.length;', 'A union of object types is supported only'],
   ['xs: S[][]', 'return xs.length;', elements],
   ['xs: [S, S]', 'return xs[0].a;', 'Expected bigint, number, boolean or string'],
   ['xs: { ys: S[] }[]', 'return xs[0].ys[0].a;', 'Record fields must be'],

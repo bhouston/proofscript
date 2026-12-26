@@ -8,7 +8,6 @@ import {
   patternInputs,
   patternShape,
   readableField,
-  recordDeclaration,
   recordFields,
   recordShape,
   recordValues,
@@ -75,6 +74,7 @@ import { conversion, mathCall, numberConstant } from './lower-math.js';
 import { switchStatement } from './lower-switch.js';
 import { known, typeTest } from './lower-unknown.js';
 import { refuseFeatures } from './refused-features.js';
+import { recordDeclaration, taggedShape } from './tagged-unions.js';
 import { fail, findJsx, jsxUnsupported, location, replacesNames, Unsupported } from './unsupported.js';
 import { tableOf } from './constant-tables.js';
 import {
@@ -1360,7 +1360,7 @@ export function lower(
             ? undefined
             : external
               ? packageRecord(param, type, checker, numericPolicy)
-              : recordShape(type, checker, numericPolicy);
+              : (taggedShape(type, checker, numericPolicy) ?? recordShape(type, checker, numericPolicy));
           const elements = library || shape ? undefined : elementShape(type, checker, numericPolicy);
           const given = checker.getTypeAtLocation(param);
           // The checker does not know the type of a library object.
