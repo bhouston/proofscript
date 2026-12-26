@@ -556,7 +556,7 @@ test.each([
   ['o.log()', 'is a function of an object parameter'],
   ['o.names.size', 'Record fields must be'],
   ['o.tags[0]', 'Record fields must be'],
-  ['o.maybe?.tags', 'Record fields must be'],
+  ['o.maybe?.tags', 'A nested record cannot be optional'],
   ['o.index[o.total.toString()]', 'Read record fields by name'],
   ['total', "Unknown or unsupported variable 'total'"],
   ['new Map()', 'Unsupported expression'],

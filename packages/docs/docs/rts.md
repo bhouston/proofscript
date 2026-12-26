@@ -134,7 +134,7 @@ export function red(s: State): int {
 }
 ```
 
-Which fields there are, and which can be `undefined`, follows from TypeScript. So `Partial` of a type with a nested record makes that record optional, and the function cannot read it. The keys must be known: `Pick<T, K>` with a type parameter for `T` or `K` is rejected. Other generic types, also those that you declare, are rejected as record types.
+Which fields there are, and which can be `undefined`, follows from TypeScript. So `Partial` of a type with a nested record makes that record optional, and the function cannot read it. The keys must be known: `Pick<T, K>` with a type parameter for `T` or `K` is rejected.
 
 `ReturnType<typeof f>` works in the same places if the result of `f` is such a record type, declared or inferred from one. It can also be the declared type of a constant `f`, such as `Reducer<Root>` in Redux. The fields keep their numeric types and ranges:
 
@@ -155,7 +155,31 @@ export function level(state: { root: ReturnType<typeof reducer> }): int {
 
 It is rejected if the result can be `null` or `undefined`, is a utility type or has type arguments, and if its type comes from an object literal. If the result is a numeric type such as `int`, write that type directly.
 
-The type can have other fields too, such as methods, arrays and optional nested records. Reading one of them is an error where the function does it. At least one field must be readable. Interfaces with `extends` or type parameters are rejected. So are built-in objects such as `Date`, whose properties can be getters, except those that a [contract pack](contracts.md#contract-packs) describes. In TypeScript and JavaScript, the type can also be [a class](classes.md#read-an-instance-in-a-function).
+The type can have other fields too, such as methods, arrays and optional nested records. Reading one of them is an error where the function does it. A parameter without any field that can be read is accepted if the function only passes it on or does not use it. Built-in objects are rejected, such as `Date`, whose properties can be getters, except those that a [contract pack](contracts.md#contract-packs) describes. In TypeScript and JavaScript, the type can also be [a class](classes.md#read-an-instance-in-a-function).
+
+An interface can extend others and have several declarations, and the type can have type arguments:
+
+```ts
+interface Context<D extends Date = Date> {
+  in?: (date: D) => D;
+}
+interface Options<T> extends Context {
+  start?: T;
+}
+
+/** @ensures result === (options?.start ?? 0n) */
+export function start(options?: Options<bigint>): bigint {
+  return options?.start ?? 0n;
+}
+```
+
+TypeScript says which members there are and which types they have. So a field that a child interface declares again has the type of the child, and `Options<T>` with a type parameter of the function has a field `start` that cannot be read. These are rejected where the function reads the field:
+
+- a member of a built-in base type, as in `interface Fault extends Error`
+- a field that two declarations of one interface repeat
+- a numeric type such as `uint8` or `int` as the type argument that gives the field its type, because TypeScript only knows `number`. In `Box<uint8>`, declare the field with `uint8` instead of `T`
+
+An interface that shares its name with a class is rejected as a whole. A field cannot be read if its type is the one around it, also with other type arguments, as `v` in `Box<Box<bigint>>`. Class methods read only an interface without `extends` and type arguments.
 
 Read fields by name, as in `box.min.x`, in code and contracts. Pass a record parameter, a nested record such as `box.min`, or a fresh object literal with the declared fields to another verified function or a specification. A literal can give a field that the function cannot read another object, an array literal, an arrow function, a parameter or a field of one, as in `total({ total: 1n, tags: order.tags })`. The type of an argument must declare each field that the parameter declares, also one that is optional or cannot be read. Otherwise reading it could run a getter, which TypeScript accepts there. A fresh literal can leave out optional fields. A local pattern such as `const { x, y } = box.min` names fields, with renames and nesting but without defaults and rest elements. The record itself cannot be stored in a local, returned or read with a computed key. A literal key works, as in `box['min']`.
 
@@ -260,7 +284,7 @@ export function nine(): number {
 
 - Every read of a field that some members lack is proved to happen only where the tag allows it. TypeScript's narrowing is not enough for the proof. A `@requires` for the tag counts in the proof, but TypeScript still wants an `if` or `switch` before the read.
 - A caller proves that the tag has one of the listed values, and that the fields of that member are there and in their range. An argument can be an object literal, a parameter with the same type, or one with only some of the members, also after a test of its tag.
-- The tag is a string, number, bigint or boolean. A member can list several values, as in `kind: 'dot' | 'point'`, but no value can belong to two members. An alias, a nested union, an `interface` without `extends` and a JSDoc `@typedef` work too. A type with type arguments, such as `Option<bigint>` or `Readonly<Shape>`, does not.
+- The tag is a string, number, bigint or boolean. A member can list several values, as in `kind: 'dot' | 'point'`, but no value can belong to two members. An alias, a nested union, an `interface` and a JSDoc `@typedef` work too. For the whole union, a type with type arguments, such as `Option<bigint>` or `Readonly<Shape>`, does not.
 - The other fields need a scalar type, which can be optional or `null`. If several members have a field with different types, as in `{ kind: 'n'; value: number } | { kind: 's'; value: string }`, a test of the tag gives it the type of that member, and before one it is a [union](supported.md#unions-of-scalar-types). Some members can have only `null` or `undefined` there, as in `{ ok: true; err: null } | { ok: false; err: string }` or with `err?: undefined`. A name such as `int` or `uint8` must be the same in all of the members that have the field, apart from those with only `null` or `undefined`, and then the field can be read only where the tag gives it that type. A function that does not read such a field can still take the union.
 - `const { side } = s` works after a test of the tag. The tag must allow the field wherever `side` is used.
 - A [check that every member is handled](supported.md#a-check-that-every-case-is-handled), such as `assertNever(s)`, is proved.
@@ -328,7 +352,7 @@ export function byTag(items: readonly Item[], tag: string): Item | undefined {
 
 ## Check array callbacks
 
-Array parameters may contain numeric, bigint, boolean or string elements, which can also be [`null` or `undefined`](supported.md#values-that-can-be-null-or-undefined). The type can be `readonly number[]`, `ReadonlyArray<number>`, `Readonly<number[]>`, `number[]` or `Array<number>`. With the last two, the function can only read the array or pass it directly to another checked function. An alias, such as `type Row = readonly number[]`, is the same as the type that it names, also if another file declares it. An alias with type parameters is rejected. Elements can also be [records](#read-an-array-of-records). String and boolean arrays support length, indexed reads, `for...of`, bounded quantifiers and predicate callbacks; mapped array results and mutable local arrays still require numeric or bigint elements.
+Array parameters may contain numeric, bigint, boolean or string elements, which can also be [`null` or `undefined`](supported.md#values-that-can-be-null-or-undefined). The type can be `readonly number[]`, `ReadonlyArray<number>`, `Readonly<number[]>`, `number[]` or `Array<number>`. With the last two, the function can only read the array or pass it directly to another checked function. An alias, such as `type Row = readonly number[]`, is the same as the type that it names, also if another file declares it. An alias with type parameters is rejected. An element can have an alias of `number`, `bigint`, `boolean` or `string`, such as `type Id = number`. Elements can also be [records](#read-an-array-of-records). String and boolean arrays support length, indexed reads, `for...of`, bounded quantifiers and predicate callbacks; mapped array results and mutable local arrays still require numeric or bigint elements.
 
 In [arrays.rts](https://github.com/bhouston/rattlescript/blob/main/examples/native/arrays.rts), `every`, `findIndex` and `map` take inline arrow callbacks over a readonly dense array. The checker models them exactly: `every` is true and `some` is false on an empty array, `findIndex` returns the least matching index or `-1`, `find` returns the element there or `undefined`, and `map` returns a fresh array of the same length whose element `i` is the callback applied to `xs[i]` and `i`.
 

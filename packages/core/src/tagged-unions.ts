@@ -108,7 +108,7 @@ export function nullableShape(
 // A top-level interface or type alias of an object type runs no code and is
 // accepted silently. Other type declarations are reported.
 export function recordDeclaration(node: ts.Node, checker: ts.TypeChecker): boolean {
-  if (ts.isInterfaceDeclaration(node)) return !node.heritageClauses && node.members.length > 0;
+  if (ts.isInterfaceDeclaration(node)) return !!node.heritageClauses || node.members.length > 0;
   try {
     if (!ts.isTypeAliasDeclaration(node)) return false;
     const union = taggedShape(node.type, checker, { mixed: false, floating: true, defaultSort: 'float64' });
