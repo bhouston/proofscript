@@ -158,6 +158,16 @@ function undoing(read: ts.PropertyAccessExpression, checker: ts.TypeChecker): ts
   return body && visit(body);
 }
 
+/** The type that the base class gives a field. `this.x = 1` in the constructor of a JavaScript class declares it again. */
+function inherited(target: ts.Expression, checker: ts.TypeChecker) {
+  if (!ts.isPropertyAccessExpression(target) || target.expression.kind !== ts.SyntaxKind.ThisKeyword) return;
+  const cls = ts.findAncestor(target, ts.isClassLike);
+  const own = cls && checker.getTypeAtLocation(cls);
+  const base = own?.isClassOrInterface() ? checker.getBaseTypes(own)[0] : undefined;
+  const field = base && checker.getPropertyOfType(base, target.name.text);
+  return field && checker.getTypeOfSymbolAtLocation(field, target);
+}
+
 /**
  * The stores that can be wrong without a type error there. TypeScript keeps what a check says about a field, although
  * a call that follows can change the field, and it takes the declared result of a function for the one that it returns.
@@ -197,8 +207,15 @@ export function hiddenMisfits(file: ts.SourceFile, checker: ts.TypeChecker) {
     ts.forEachChild(node, visit);
     if (ts.isPropertyDeclaration(node) && node.initializer)
       store(node, node.initializer, checker.getTypeAtLocation(node));
-    if (ts.isBinaryExpression(node) && changed(node.left))
+    if (ts.isBinaryExpression(node) && changed(node.left)) {
       store(node.left, node.right, checker.getTypeAtLocation(node.left));
+      const type = inherited(node.left, checker);
+      const value = checker.getTypeAtLocation(node.right);
+      if (type && node.operatorToken.kind === ts.SyntaxKind.EqualsToken && !checker.isTypeAssignableTo(value, type)) {
+        const message = `the base class gives it the type ${checker.typeToString(type)}, not ${checker.typeToString(value)}`;
+        found.push({ store: node.left, message, nullable: false });
+      }
+    }
     if (!ts.isCallExpression(node) || !ts.isPropertyAccessExpression(node.expression)) return;
     if (changers.has(node.expression.name.text))
       for (const arg of node.arguments) {

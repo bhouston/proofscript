@@ -2026,31 +2026,64 @@ function excludes(type: Member, value: ts.Expression) {
 
 /** An error in the code around a store, or where a variable that this code uses gets a wrong value. */
 export function misfitOf(node: ts.Node, misfits: readonly Misfit[]) {
-  let whole = node;
-  while (!ts.isStatement(whole.parent) && !ts.isFunctionLike(whole.parent) && !ts.isClassLike(whole.parent))
-    whole = whole.parent;
-  const ranges = [whole];
-  if (ts.isForOfStatement(whole.parent)) ranges.push(whole.parent.expression);
-  const visit = (inner: ts.Node): void => {
+  const whole = around(node);
+  // The code that gives a variable its value, without the functions in it, which do not run there.
+  const givers = new Set<ts.Node>();
+  const add = (giver: ts.Node): void => {
+    if (giver === whole || givers.has(giver)) return;
+    givers.add(giver);
+    const { parent } = ts.isVariableDeclaration(giver) ? giver.parent : giver;
+    if (ts.isForOfStatement(parent)) add(parent.expression);
+    follow(giver);
+  };
+  const follow = (inner: ts.Node): void => {
     const binding = ts.isIdentifier(inner) && bindingOf(inner);
     if (binding)
       for (const use of namesOf(inner.getSourceFile()).get(inner.text)!)
-        if (use === binding || (bindingOf(use) === binding && changed(use)))
-          ranges.push(ts.isParameter(use.parent) ? use.parent : use);
-    ts.forEachChild(inner, visit);
+        if (use === binding || (bindingOf(use) === binding && fills(use))) add(around(use));
+    ts.forEachChild(inner, (child) =>
+      ts.isFunctionLike(child) && !(whole.pos <= child.pos && child.end <= whole.end) ? undefined : follow(child),
+    );
   };
-  visit(whole);
+  const within = (range: ts.Node, { start, end }: Misfit) => range.getStart() <= start && end <= range.end;
+  if (ts.isForOfStatement(whole.parent)) add(whole.parent.expression);
+  follow(whole);
+  const given = (giver: ts.Node, misfit: Misfit): boolean =>
+    within(giver, misfit) &&
+    !ts.isFunctionLike(giver) &&
+    !ts.forEachChild(giver, (child) => within(child, misfit) && !given(child, misfit));
   // The solver knows the contract, as in `@requires value !== null`.
   const proven = hasContract(node);
   // `const te = this.elements; te[0] = n11` is how math code stores its parameters. If a parameter has several types or is
   // optional, it is trusted that the caller gives one that fits. A store in the field itself is not.
   const alias = ts.isIdentifier(node);
   return misfits.find(
-    ({ start, end, provable, parameter }) =>
-      !(proven && provable) &&
-      !(alias && parameter) &&
-      ranges.some((range) => range.getStart() <= start && end <= range.end),
+    (misfit) =>
+      !(proven && misfit.provable) &&
+      !(alias && misfit.parameter) &&
+      (within(whole, misfit) || [...givers].some((giver) => given(giver, misfit))),
   );
+}
+
+/** Whether code gives a variable or a part of the object in it another value, as in `o.a.b = 1`. */
+function fills(use: ts.Expression): boolean {
+  const { parent } = use;
+  const part =
+    (ts.isPropertyAccessExpression(parent) || ts.isElementAccessExpression(parent)) && parent.expression === use;
+  return changed(use) || (part && fills(parent));
+}
+
+/** The statement or variable that a node belongs to, without a keyword such as `return`. */
+function around(node: ts.Node) {
+  let whole = node;
+  while (
+    !ts.isVariableDeclaration(whole) &&
+    !ts.isStatement(whole.parent) &&
+    !ts.isFunctionLike(whole.parent) &&
+    !ts.isClassLike(whole.parent)
+  )
+    whole = whole.parent;
+  return whole;
 }
 
 function numericExpression(node: ts.Expression | undefined): string {

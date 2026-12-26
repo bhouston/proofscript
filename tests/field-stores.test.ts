@@ -351,12 +351,31 @@ test.each([
   expect(messages).toEqual(valid ? [] : [expect.stringMatching(wrong)]);
 });
 
+// TypeScript reports a wrong value where a variable gets it, not where the field does.
+const annotated = '/** @type {{ n: number }} */ ';
+test.each([
+  [`const ${annotated}o = { n: 'a' }; this.f = o.n`, false],
+  [`const ${annotated}{ n } = { n: 'a' }; this.f = n`, false],
+  [`let ${annotated}o = { n: 1 }; o = { n: 'a' }; this.f = o.n`, false],
+  [`const ${annotated}o = { n: 1 }; o.n = 'a'; this.f = o.n`, false],
+  [`const ${annotated}o = { n: 'a' }; const m = o.n; this.f = m`, false],
+  ["const /** @type {number} */ n = 'a'; const m = n; const k = m; this.f = k", false],
+  ["const /** @type {number[]} */ ns = ['a']; for (const n of ns) this.f = n", false],
+  [`const ${annotated}o = { n: 1 }; const m = o.n; this.f = m`, true],
+  [`const ${annotated}o = { n: 'a' }; const m = 1; this.f = m`, true],
+  ["const g = () => { /** @type {number} */ const n = 'a'; return 1; }; this.f = g()", true],
+])('follows a value through variables: %s', async (body, valid) => {
+  const { verified, messages } = await check(lamp('number', method(body)));
+  expect(verified).toEqual(valid ? ['Lamp.read'] : []);
+  expect(messages).toEqual(valid ? [] : [expect.stringMatching(wrong)]);
+});
+
 /** The verified methods of an ordinary run, and what it says about fields. */
-async function run(files: Record<string, string>) {
+async function run(files: Record<string, string>, roots = [Object.keys(files)[0]!]) {
   const folder = join(dir, String(++index));
   mkdirSync(folder);
   for (const [name, text] of Object.entries(files)) writeFileSync(join(folder, name), text);
-  const { verified, diagnostics } = await verify([join(folder, Object.keys(files)[0]!)]);
+  const { verified, diagnostics } = await verify(roots.map((name) => join(folder, name)));
   return { verified, messages: diagnostics.map((d) => d.message).filter((message) => message.startsWith('Field ')) };
 }
 const typed = `export class Point {
@@ -434,6 +453,25 @@ test.each([
   expect(verified).toEqual(['Point.second']);
   expect(messages).toEqual(inLine(`\\d of ${name}`));
   expect(await run(files('1'))).toEqual({ verified: ['Point.known', 'Point.second'], messages: [] });
+});
+
+// In JavaScript the constructor of a derived class declares the field again, so there is no type error at the store.
+test.each([
+  ["this.f = 'a'", false],
+  ['this.f = null', false],
+  ['this.f = 2', true],
+  ["this.g = 'a'", true],
+])('compares a store in a derived class with the type of the base class: %s', async (store, valid) => {
+  const base = lamp('number', '');
+  const derived = (parent: string) => `class Next extends ${parent} { constructor() { super(); ${store}; } }\n`;
+  const start = "import { Lamp } from './lamp.js';\n";
+  for (const code of [derived('Lamp'), 'class Between extends Lamp {}\n' + derived('Between')]) {
+    const { verified, messages } = await run({ 'lamp.js': base, 'main.js': start + code }, ['lamp.js', 'main.js']);
+    expect(verified).toEqual(valid ? ['Lamp.read'] : []);
+    expect(messages).toEqual(
+      valid ? [] : [expect.stringMatching(/^Field f .* of main\.js: the base class gives it the type number, not /)],
+    );
+  }
 });
 
 test('finds a store in a field of an imported class in a third file', async () => {
