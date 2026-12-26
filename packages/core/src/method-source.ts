@@ -5,7 +5,7 @@ import { methodContracts } from './jsdoc.js';
 import { withNumericTypes } from './jsdoc-numeric.js';
 import type { ClassInputs } from './load-program.js';
 import { libraryTypes, type Libraries } from './library.js';
-import { undoneChecks } from './undone-checks.js';
+import { hiddenMisfits } from './undone-checks.js';
 import { locate } from './unsupported.js';
 import type { WrongStore } from './wrong-stores.js';
 
@@ -57,7 +57,7 @@ function provable(source: ts.SourceFile, start: number, end: number, checker: ts
   return visit(source);
 }
 
-/** What does not fit where the code of a file stores it: its type errors that say so, and each {@link undoneChecks}. */
+/** What does not fit where the code of a file stores it: its type errors that say so, and each {@link hiddenMisfits}. */
 export function misfitsOf(
   source: ts.SourceFile,
   checker: ts.TypeChecker,
@@ -71,16 +71,16 @@ export function misfitsOf(
     const message = typeof messageText === 'string' ? messageText : messageText.messageText;
     return { start, end, message, provable: provable(source, start, end, checker) };
   });
-  const undone = undoneChecks(source, checker).map(({ store, by, message, nullable }): Misfit => {
-    const line = lineOf(by.getStart());
+  const hidden = hiddenMisfits(source, checker).map(({ store, by, message, nullable }): Misfit => {
+    const change = by && `, and the code that line ${lineOf(by.getStart())} runs can change it after a check. `;
     return {
       start: store.getStart(),
       end: store.end,
-      message: `${message}, and the code that line ${line} runs can change it after a check. Copy it to a constant and check that`,
+      message: message + (change ? change + 'Copy it to a constant and check that' : ''),
       provable: nullable,
     };
   });
-  return [...errors, ...undone];
+  return [...errors, ...hidden];
 }
 
 // TypeScript reads `Array<number, string>` as an array of numbers, and does not check a store in a `@readonly` field.

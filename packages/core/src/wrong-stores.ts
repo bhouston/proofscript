@@ -4,6 +4,7 @@ import { fieldChanges, type FieldChange } from './field-types.js';
 import { misfitsOf } from './method-source.js';
 import { misfitOf } from './methods.js';
 import { mayDerive } from './patches.js';
+import { typeErrors } from './undone-checks.js';
 import type { Location } from './ir.js';
 
 /** The problem of a field that some code gives a value of another type, for a class of the second pass. */
@@ -12,20 +13,6 @@ export type WrongStore = (cls: ts.ClassDeclaration, key: string) => string | und
 // For a store in a field or an array that is read-only, or a `delete` of such a field, TypeScript reports only that.
 // The last code is for a derived class that declares a field with another type.
 const otherCodes = new Set([2540, 2542, 2704, 2416]);
-
-/** The type errors of a file, also those that a comment such as `@ts-ignore` hides. */
-function typeErrors(source: ts.SourceFile, checker: ts.TypeChecker) {
-  const file = source as ts.SourceFile & { checkJsDirective?: object };
-  const { checkJsDirective } = file;
-  file.checkJsDirective = undefined;
-  try {
-    return (checker as ts.TypeChecker & { getDiagnostics(file: ts.SourceFile): ts.Diagnostic[] })
-      .getDiagnostics(file)
-      .map((error) => (otherCodes.has(error.code) ? { ...error, code: 2322 } : error));
-  } finally {
-    file.checkJsDirective = checkJsDirective;
-  }
-}
 
 /** Whether a change can be one of a field. The type of a calculated key can list its names. */
 function changes({ key, node }: FieldChange, name: string, checker: ts.TypeChecker) {
@@ -72,7 +59,10 @@ export function wrongStores(
   const find = () =>
     files.flatMap((source) => {
       const line = (offset: number) => placeOf(source, offset).line;
-      const misfits = misfitsOf(source, checker, typeErrors(source, checker), line);
+      const errors = typeErrors(source, checker).map((error) =>
+        otherCodes.has(error.code) ? { ...error, code: 2322 } : error,
+      );
+      const misfits = misfitsOf(source, checker, errors, line);
       return misfits.length ? [{ source, misfits, stores: fieldChanges(source) }] : [];
     });
   let wrong: ReturnType<typeof find> | undefined;

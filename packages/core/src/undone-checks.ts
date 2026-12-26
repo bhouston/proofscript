@@ -2,14 +2,15 @@ import ts from 'typescript';
 import { marker } from './lowering.js';
 import { builtIn } from './extensions.js';
 import { changed, changers } from './field-types.js';
+import { wrapper } from './module-writes.js';
 
-/** A store of a field that the code has checked, with code in between that can change the field. */
-export interface UndoneCheck {
+/** A store that can be wrong without a type error at the store. */
+export interface HiddenMisfit {
   store: ts.Node;
-  /** The declared type of the checked field, which may not fit where the code stores it. */
+  /** The declared type of a field or the result of a function, which may not fit where the code stores it. */
   message: string;
-  /** What can change the checked field. */
-  by: ts.Node;
+  /** What can change the field after the code has checked it. */
+  by?: ts.Node;
   /** Whether the check only excludes null. */
   nullable: boolean;
 }
@@ -29,6 +30,99 @@ function sources(value: ts.Expression, checker: ts.TypeChecker, seen = new Set<t
   if (variable && ts.isVariableDeclaration(variable) && variable.initializer && !ts.getJSDocType(variable))
     return inner(variable.initializer);
   return [value];
+}
+
+// Operators that can give one of their values, or a text that contains it.
+const passing = new Set(['+', '&&', '||', '??', ',', '=']);
+
+/** The calls and getters that can give a value its result, also through a variable. */
+function results(value: ts.Expression, checker: ts.TypeChecker, seen = new Set<ts.Node>()): ts.Expression[] {
+  if (seen.has(value)) return [];
+  seen.add(value);
+  const inner = (...values: ts.Expression[]) => values.flatMap((x) => results(x, checker, seen));
+  // A cast is trusted.
+  if (ts.isAssertionExpression(value) || (ts.isParenthesizedExpression(value) && ts.getJSDocType(value))) return [];
+  if (wrapper(value) || ts.isAwaitExpression(value)) return inner(value.expression);
+  if (ts.isConditionalExpression(value)) return inner(value.whenTrue, value.whenFalse);
+  if (ts.isArrayLiteralExpression(value)) return inner(...value.elements);
+  if (ts.isObjectLiteralExpression(value))
+    return inner(...value.properties.flatMap((p) => (ts.isPropertyAssignment(p) ? p.initializer : [])));
+  if (ts.isBinaryExpression(value))
+    return passing.has(value.operatorToken.getText()) ? inner(value.left, value.right) : [];
+  const variable = ts.isIdentifier(value) && checker.getSymbolAtLocation(value)?.valueDeclaration;
+  if (variable && ts.isVariableDeclaration(variable)) return variable.initializer ? inner(variable.initializer) : [];
+  return [value];
+}
+
+/** The function that a call or a getter runs, with the declaration that says what it returns. */
+function called(value: ts.Expression, checker: ts.TypeChecker) {
+  const own = ts.isCallExpression(value) ? checker.getResolvedSignature(value)?.declaration : undefined;
+  const name = ts.isCallExpression(value)
+    ? value.expression
+    : ts.isPropertyAccessExpression(value)
+      ? value.name
+      : undefined;
+  const at = name && (ts.isPropertyAccessExpression(name) ? name.name : name);
+  const found = at && checker.getSymbolAtLocation(at);
+  const symbol = found && found.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(found) : found;
+  for (const node of [own, ...(symbol?.declarations ?? [])]) {
+    if (!node || (!own && !ts.isGetAccessor(node))) continue;
+    if (ts.isFunctionLike(node) && 'body' in node && node.body) return { fn: node, declared: node };
+    // The type of the variable or the field says what such a function returns.
+    const holds = own && (ts.isVariableDeclaration(node) || ts.isPropertyDeclaration(node)) && node.initializer;
+    if (holds && (ts.isArrowFunction(holds) || ts.isFunctionExpression(holds)))
+      return { fn: holds, declared: own as ts.SignatureDeclaration };
+  }
+}
+
+/** The type of a value that a function returns although its declared type says something else. */
+function wrongResult(value: ts.Expression, checker: ts.TypeChecker, seen: Set<ts.Node>): string | undefined {
+  const { fn, declared } = called(value, checker) ?? {};
+  if (!fn?.body || seen.has(fn) || ('asteriskToken' in fn && fn.asteriskToken)) return;
+  seen.add(fn);
+  const signature = checker.getSignatureFromDeclaration(declared as ts.SignatureDeclaration);
+  if (!signature) return;
+  const awaits = !!(ts.getCombinedModifierFlags(fn) & ts.ModifierFlags.Async);
+  const typeOf = (type: ts.Type) => (awaits && checker.getAwaitedType(type)) || type;
+  const target = typeOf(checker.getReturnTypeOfSignature(signature));
+  if (target.flags & ts.TypeFlags.Void) return;
+  const wrong = (result: ts.Expression | undefined) => {
+    const type = result ? typeOf(checker.getTypeAtLocation(result)) : checker.getUndefinedType();
+    if (!checker.isTypeAssignableTo(type, target)) return checker.typeToString(type);
+    for (const inner of result ? results(result, checker) : []) {
+      const found = wrongResult(inner, checker, seen);
+      if (found) return found;
+    }
+  };
+  const visit = (node: ts.Node): string | undefined =>
+    ts.isReturnStatement(node)
+      ? wrong(node.expression)
+      : ts.isFunctionLike(node)
+        ? undefined
+        : ts.forEachChild(node, visit);
+  if (!ts.isBlock(fn.body)) return wrong(fn.body);
+  return visit(fn.body) ?? (endsWithout(fn, checker) ? 'undefined' : undefined);
+}
+
+/** The type errors of a file, also those that a comment such as `@ts-ignore` hides. */
+export function typeErrors(source: ts.SourceFile, checker: ts.TypeChecker) {
+  const file = source as ts.SourceFile & { checkJsDirective?: object };
+  const { checkJsDirective } = file;
+  file.checkJsDirective = undefined;
+  try {
+    return (checker as ts.TypeChecker & { getDiagnostics(file: ts.SourceFile): ts.Diagnostic[] }).getDiagnostics(file);
+  } finally {
+    file.checkJsDirective = checkJsDirective;
+  }
+}
+
+/** Whether TypeScript reports that a function with a declared result can end without a `return`. */
+function endsWithout(fn: ts.SignatureDeclaration, checker: ts.TypeChecker) {
+  const type = fn.type ?? ts.getJSDocReturnType(fn);
+  if (!type || !(fn.flags & ts.NodeFlags.HasImplicitReturn)) return false;
+  return typeErrors(fn.getSourceFile(), checker).some(
+    ({ code, start }) => (code === 2355 || code === 2366) && type.pos <= start! && start! <= type.end,
+  );
 }
 
 /** Whether a node runs code that is not written in it, other than a built-in function. */
@@ -64,10 +158,22 @@ function undoing(read: ts.PropertyAccessExpression, checker: ts.TypeChecker): ts
   return body && visit(body);
 }
 
-/** TypeScript keeps what a check says about a field, although a call that follows can change the field. */
-export function undoneChecks(file: ts.SourceFile, checker: ts.TypeChecker) {
-  const found: UndoneCheck[] = [];
+/**
+ * The stores that can be wrong without a type error there. TypeScript keeps what a check says about a field, although
+ * a call that follows can change the field, and it takes the declared result of a function for the one that it returns.
+ */
+export function hiddenMisfits(file: ts.SourceFile, checker: ts.TypeChecker) {
+  const found: HiddenMisfit[] = [];
   const store = (node: ts.Node, value: ts.Expression, target: ts.Type) => {
+    for (const result of results(value, checker)) {
+      const type = wrongResult(result, checker, new Set());
+      if (type)
+        found.push({
+          store: node,
+          message: `${result.getText()} has the type ${checker.typeToString(checker.getTypeAtLocation(result))}, but the function can return a value of type ${type}`,
+          nullable: false,
+        });
+    }
     for (const read of sources(value, checker)) {
       const symbol = ts.isPropertyAccessExpression(read) && checker.getSymbolAtLocation(read.name);
       if (!symbol) continue;
@@ -89,8 +195,10 @@ export function undoneChecks(file: ts.SourceFile, checker: ts.TypeChecker) {
   };
   const visit = (node: ts.Node): void => {
     ts.forEachChild(node, visit);
+    if (ts.isPropertyDeclaration(node) && node.initializer)
+      store(node, node.initializer, checker.getTypeAtLocation(node));
     if (ts.isBinaryExpression(node) && changed(node.left))
-      store(node, node.right, checker.getTypeAtLocation(node.left));
+      store(node.left, node.right, checker.getTypeAtLocation(node.left));
     if (!ts.isCallExpression(node) || !ts.isPropertyAccessExpression(node.expression)) return;
     if (changers.has(node.expression.name.text))
       for (const arg of node.arguments) {
