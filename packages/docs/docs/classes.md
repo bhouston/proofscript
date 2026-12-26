@@ -38,7 +38,7 @@ For a class with an `@invariant`, no constructor and no base class, RattleScript
 
 A method or accessor that RattleScript cannot check is reported, and the others in the file are still checked. With `--isolated`, this holds for functions too, also after a TypeScript error in one of them. A method that calls a rejected one, directly or through other methods, is rejected with `Unverified callee`. The same goes for reading a rejected getter, creating an object with a rejected constructor and calling a rejected function.
 
-The code of a rejected method still counts. If it may replace a method, the methods that use that one are rejected, and if it stores a string in a field, so are the methods that read the field as a number. These problems reject the whole file: `eval`, code that may replace a built-in object such as `Math`, CommonJS, a contract tag on a function with a mistake or in a place where nothing reads it, an invalid class invariant, and a class that is assigned or declared again.
+The code of a rejected method still counts. If it may replace a method, the methods that use that one are rejected, and if it stores a string in a field, so are the methods that read the field as a number. A stored value whose type RattleScript cannot tell, such as `source.x` of an undeclared `source`, is assumed to have the type of the field, as in a method without a contract. These problems reject the whole file: `eval`, code that may replace a built-in object such as `Math`, CommonJS, a contract tag on a function with a mistake or in a place where nothing reads it, an invalid class invariant, and a class that is assigned or declared again.
 
 ### `throw` in a method
 
