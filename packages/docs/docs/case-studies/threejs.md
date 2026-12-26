@@ -8,6 +8,8 @@ Three.js methods usually write their result into a vector you pass in, which avo
 
 The contracts and fixes live on [our fork](https://github.com/bhouston/three.js/tree/bf289493465eea25af1ca42b78dc121c314b41d7). No fix has been accepted upstream, and we do not speak for the Three.js maintainers, who may not consider these cases bugs. A library can reasonably require a separate target.
 
+The solver results and counts on this page are from RattleScript 0.0.11.
+
 ## Two results you can reproduce
 
 Run this in an unmodified Three.js checkout. We used [a691def](https://github.com/mrdoob/three.js/tree/a691def3a43c3a367765b47fba569a3f0a1097bb), from 21 December 2026, on Node 26.3. Save it as `replay.mjs` in the root of the checkout and run `node replay.mjs`.
@@ -119,7 +121,7 @@ That output is trimmed to one of the eleven methods the command verifies.
 
 A checker that confirms a known problem is less impressive than one that finds it, so here is the split.
 
-- **Seen at runtime or in review first.** Both `at` methods above. The solver confirmed them later. The same goes for an [animation error on Bézier tracks with flat time handles](https://github.com/bhouston/rattlescript/blob/main/packages/three/threejs-formal-verification.md) and for `Object3D.add` accepting an ancestor as a child, which can disconnect a subtree.
+- **Seen at runtime or in review first.** Both `at` methods above, which the solver confirms. Also an [animation error on Bézier tracks with flat time handles](https://github.com/bhouston/rattlescript/blob/main/packages/three/threejs-formal-verification.md) and `Object3D.add` accepting an ancestor as a child, which can disconnect a subtree.
 - **Found by the solver first.** The setters and copies on lines, rays, triangles and boxes, and several box operations.
 - **Not recorded.** For some findings, such as `Ray.closestPointToPoint`, our notes do not establish which came first.
 
@@ -135,7 +137,7 @@ The expected result is `5 1`. Upstream copies the new start first, which overwri
 
 ## How much of Three.js was checked
 
-RattleScript verifies **610 of 3,909 eligible declarations (15.6%)** on the fork. Of these, 369 are among the 541 functions and methods in `src/math` (68.2%). Outside math, it verifies 208 of 3,178 functions and methods. It also verifies 33 of 190 accessors. Constructors and static members are not counted.
+RattleScript verifies **610 of 3,909 eligible declarations (15.6%)** on the fork. Of these, 369 are among the 541 functions and methods in `src/math` (68.2%). Outside math, it verifies 208 of 3,178 functions and methods. It also verifies 33 of 190 accessors. Constructors, static members and members with computed names are not counted.
 
 Read those figures with these limits in mind:
 
@@ -147,10 +149,10 @@ Read those figures with these limits in mind:
 
 ## What was not proved
 
-- The other 3,298 eligible declarations, which include most of the code outside math.
+- The other 3,299 eligible declarations, which include most of the code outside math.
 - That anything renders correctly.
 - That these failures happen in real applications. We have no usage data, and many of the findings need an unusual shared object or extreme numbers.
-- That the fork is free of the remaining problems. The Bézier error and the scene graph cycle are still open there.
+- That the fork is free of the remaining problems. The Bézier error and the scene graph cycle are open there.
 
 ## Run it yourself
 

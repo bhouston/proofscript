@@ -4,11 +4,11 @@ title: 'Checkout: money that has to add up'
 
 # Checkout: money that has to add up
 
-**This is a constructed example.** We wrote the functions and planted one bug in each. The counterexamples are real output from RattleScript.
+**This is a constructed example.** We wrote the functions and planted one bug in each. The counterexamples are real output from RattleScript 0.0.11.
 
 A checkout does simple arithmetic with rules that are easy to state: the shares add up to the total, a refund never exceeds the payment, a reservation is never negative. The five functions here are each one to three lines long. Each buggy version passes the unit tests shown beside it.
 
-The code is in [examples/checkout](https://github.com/bhouston/rattlescript/tree/main/examples/checkout), with the buggy versions in `failing/`. To try one, [install the CLI](../tutorial.md#1-install), save the file and run the command shown. The solver may print different inputs from the ones below.
+The code is in [examples/checkout](https://github.com/bhouston/rattlescript/tree/main/examples/checkout), with the buggy versions in `failing/`. To try one, [install the CLI](../tutorial.md#1-install), save the file and run the command shown. The solver may print different inputs from the ones below. The line numbers are those of the files in `failing/`, which start with a comment.
 
 Money is held in whole cents as `bigint`, so nothing here is about floating-point rounding.
 
