@@ -270,8 +270,9 @@ function enclosingParameter(name: ts.Identifier) {
 }
 
 // Where a value comes from. `type` is what a comment declares, `cls` the class
-// of an instance and `literal` an expression that shows its own kind. A source without any of these is unknown.
-type Origin = { types?: Member[]; cls?: ts.ClassLikeDeclaration; literal?: ts.Expression };
+// of an instance and `literal` an expression that shows its own kind. A source without any of these is unknown. If only
+// TypeScript knows the type, it is `inferred`, and the value may still be an object that other code puts there.
+type Origin = { types?: Member[]; cls?: ts.ClassLikeDeclaration; literal?: ts.Expression; inferred?: true };
 
 const typed = (type: ts.TypeNode): Origin => (anyType(type) ? {} : { types: unionMembers(type) });
 
@@ -287,7 +288,7 @@ function arms(node: ts.Expression): ts.Expression[] | undefined {
 }
 
 const syntax = ts.SyntaxKind;
-const keyword = ts.factory.createKeywordTypeNode;
+const keyword = (kind: ts.KeywordTypeSyntaxKind) => ts.factory.createKeywordTypeNode(kind);
 const literalKinds = new Map<ts.SyntaxKind, string>([
   [syntax.NumberKeyword, 'number'],
   [syntax.NumericLiteral, 'number'],
@@ -1331,8 +1332,8 @@ export class Methods {
   // classes, or undefined if they are unknown.
   private classesOf(object: ts.Expression): ts.ClassLikeDeclaration[] | undefined {
     const all: ts.ClassLikeDeclaration[] = [];
-    for (const { types, cls, literal } of this.origins(object)) {
-      const found = cls ? [cls] : types ? this.typeClasses(types) : literal && [];
+    for (const { types, cls, literal, inferred } of this.origins(object)) {
+      const found = inferred ? undefined : cls ? [cls] : types ? this.typeClasses(types) : literal && [];
       if (!found) return;
       all.push(...found);
     }
@@ -1498,7 +1499,7 @@ export class Methods {
   private origins(node: ts.Expression, seen?: ReadonlySet<ts.Node>): Origin[] {
     return this.sourcesOf(node, seen).flatMap((origin) => {
       const { types, cls, literal } = origin;
-      if (!types) return cls || literal ? origin : this.evident(node);
+      if (!types) return cls || literal ? origin : this.evident(node).map((own) => ({ ...own, inferred: true }));
       const found =
         types.every((type) => this.kindOf(type)) && certain(types).length === types.length ? [] : this.evident(node);
       // A check may have excluded null. TypeScript knows, unless the type has a name of another file.
@@ -1684,8 +1685,8 @@ export class Methods {
 
   private owners(object: ts.Expression, seen: ReadonlySet<ts.Node>) {
     const all: ts.ClassLikeDeclaration[] = [];
-    for (const { types, cls } of this.origins(object, seen)) {
-      const found = cls ? [cls] : types && this.typeClasses(types);
+    for (const { types, cls, inferred } of this.origins(object, seen)) {
+      const found = inferred ? undefined : cls ? [cls] : types && this.typeClasses(types);
       if (!found) return;
       all.push(...found);
     }

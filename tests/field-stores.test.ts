@@ -202,3 +202,16 @@ test('does not store a value of an unknown class in a number', async () => {
   const code = lamp('number', `/** @param {One} v */\n  ${method('this.f = v')}`);
   expect((await check(code)).verified).toEqual([]);
 });
+
+test.each(['null', '0'])('does not rely on what TypeScript infers for the object of a store: %s', async (value) => {
+  const code = `const box = { lamp: ${value} };
+export function put(lamp, v) {
+  box.lamp = lamp;
+  /** @type {string} */
+  box.lamp.f = v;
+}
+${lamp('number', '', 'this.f = 0;')}`;
+  const { verified, messages } = await check(code);
+  expect(verified).toEqual([]);
+  expect(messages).toEqual([expect.stringContaining('because the class of box.lamp is unknown')]);
+});
