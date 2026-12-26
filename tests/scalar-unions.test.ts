@@ -437,3 +437,86 @@ export function g(): number { return f(3); }`;
     messages: ['The implementation of f can return a value that the overload excludes. Exclude it in a postcondition'],
   });
 });
+
+const classes = `export class Box { gap: string | number = 1; size = 2; readonly pad?: 'auto' | number | null; }
+interface Has { readonly gap: string | number; readonly size: number }
+/** @ensures typeof b.gap === 'number' || Object.is(result, b.size)
+ * @ensures typeof b.gap !== 'number' || Object.is(result, b.gap) */
+export function gapOf(b: Has): number { return typeof b.gap === 'number' ? b.gap : b.size; }
+export class N { readonly kind = 'n'; value: number; constructor(v: number) { this.value = v; } }
+export class S { readonly kind = 's'; value: string; constructor(v: string) { this.value = v; } }
+/** @ensures v.kind !== 'n' || Object.is(result, v.value) */
+export function valueOf(v: N | S): number { return v.kind === 'n' ? v.value : v.value.length; }
+interface Item { readonly id: number; readonly gap: string | number; readonly size: number; readonly name?: string }
+`;
+const find = 'items.find((it) => it.id === id)';
+const found = 'items.some((it) => it.id === id)';
+test.each([
+  // A field of a class, read directly and through an interface.
+  [
+    'b: Box',
+    'number',
+    'return gapOf(b);',
+    "typeof b.gap === 'number' || Object.is(result, b.size)",
+    'result === b.size',
+  ],
+  ['b: Box', 'boolean', 'return b.pad === null;', "typeof b.pad !== 'number' || !result", 'b.pad !== null || !result'],
+  // A union of classes with a type per member, and one of them as the argument.
+  ['v: N | S', 'number', 'return valueOf(v);', "v.kind !== 'n' || Object.is(result, v.value)", "v.kind === 'n'"],
+  ['n: N', 'number', 'return valueOf(n);', 'Object.is(result, n.value)', 'result === n.value'],
+  // An array of objects keeps its other fields in find, filter and slice.
+  [
+    'items: readonly Item[], id: number',
+    'number | "none"',
+    `return ${find}?.size ?? 'none';`,
+    `${found} || result === 'none'`,
+    "result !== 'none'",
+  ],
+  [
+    'items: readonly Item[], id: number',
+    'string | number | undefined',
+    `return ${find}?.size;`,
+    `${found} || result === undefined`,
+    'result !== undefined',
+  ],
+  [
+    'items: readonly Item[], id: number',
+    'string | number | null',
+    `const hit = ${find}; return hit ? (hit.name ?? hit.size) : null;`,
+    `${found} || result === null`,
+    'result !== null',
+  ],
+  [
+    'items: readonly Item[]',
+    'number',
+    'const big = items.filter((it) => it.size > 1); return big.length;',
+    'result <= items.length',
+    'result === items.length',
+  ],
+  [
+    'items: readonly Item[]',
+    "number | 'none'",
+    "const rest = items.slice(1); return rest.length > 0 ? rest[0].size : 'none';",
+    'items.length < 2 || Object.is(result, items[1].size)',
+    "result !== 'none'",
+  ],
+])('with classes and elements: f(%s): %s { %s }', async (params, result, body, good, bad) => {
+  const text = (ensures: string) =>
+    `${classes}/** @ensures ${ensures} */\nexport function f(${params}): ${result} { ${body} }`;
+  expect(await check(text(good))).toEqual({ verified: ['gapOf', 'valueOf', 'f'], messages: [] });
+  expect(await check(text(bad))).toEqual({ verified: ['gapOf', 'valueOf'], messages: ['Postcondition failed'] });
+});
+
+const element = 'A field with different scalar types, such as string | number, is unsupported in an array of objects';
+test.each([
+  [`return ${find}?.gap === 1;`, element],
+  ['return items.some((it) => it.gap === 1);', element],
+  ['const big = items.filter((it) => it.size > 1); return big.length > 0 && big[0].gap === 1;', element],
+  [`const hit = ${find}; return hit ? gapOf(hit) > 0 : false;`, 'The type of the argument needs a field gap'],
+])('an element has no value for a field with different types: %s', async (body, message) => {
+  const { verified, messages } = await check(
+    `${classes}export function f(items: readonly Item[], id: number): boolean { ${body} }`,
+  );
+  expect(verified).toEqual(['gapOf', 'valueOf']);
+  expect(messages).toEqual([expect.stringContaining(message)]);
+});

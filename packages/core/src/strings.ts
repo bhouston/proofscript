@@ -1,6 +1,17 @@
 import { Z3_decl_kind as Op, type Arith, type Bool, type Context, type IntNum, type Model, type Seq } from 'z3-solver';
 import type { StringMethod } from './ir.js';
-import { cased, firstMatch, lastPart, matchCount, padding, partCount, trimmed } from './string-functions.js';
+import { parseRegex, regexTerm } from './regex.js';
+import {
+  cased,
+  firstMatch,
+  lastPart,
+  matchCount,
+  padding,
+  partCount,
+  replaced,
+  replacedMatches,
+  trimmed,
+} from './string-functions.js';
 import { slicePosition } from './terms.js';
 
 // A JS string is a Z3 string over the BMP alphabet (see getContext). One SMT
@@ -44,6 +55,27 @@ function apart(pattern: string, value: string): boolean {
   return !Array.from(value).some(
     (_, k) => pattern.endsWith(value.slice(0, k + 1)) || pattern.startsWith(value.slice(k)),
   );
+}
+
+/** The text of a constant, or undefined for another term. */
+function constant(z: Seq): string | undefined {
+  try {
+    // Z3 writes some characters as escapes, and a backslash always.
+    return z.asString().replaceAll(/\\u\{([0-9a-f]+)\}/g, (_, code: string) => String.fromCharCode(parseInt(code, 16)));
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Whether the result of a replacement is known. A `$` in the replacement can stand for matched text, and more
+ * arguments are the text around the match in a callback.
+ */
+export function exactReplacement(method: StringMethod, args: Operand[], regex?: string): boolean {
+  const [, pattern, value] = (args as StringTerm[]).map(({ z }) => constant(z));
+  if (args.length > 3 || (value ?? '$').includes('$')) return false;
+  // SMT-LIB differs from JavaScript for an empty pattern of replaceAll.
+  return method === 'replace' || (!regex && !!pattern);
 }
 
 const num = (z: Arith): Result => ({ sort: 'number', z });
@@ -162,17 +194,30 @@ export function stringOperation(
       const hi = ctx.If(a.lt(b), b, a);
       return str(s.extract(lo, hi.sub(lo)));
     }
-    case 'replace':
-      // Only the first occurrence. An empty pattern prepends the replacement,
-      // as in JS. The frontend admits only replacements without `$` patterns.
+    case 'replace': {
+      // Only the first occurrence. An empty pattern prepends the replacement, as in JS.
+      let value = text(2);
+      if (!exactReplacement(method, args, regex)) {
+        const unknown = replaced(ctx, method, args as StringTerm[], regex);
+        value = args.length > 3 ? unknown : ctx.If(value.contains('$'), unknown, value);
+      }
       if (regex) {
         const { found, before, after } = firstMatch(ctx, s, regex, define);
-        return str(before.concat(ctx.If(found, text(2), ctx.String.val(''))).concat(after));
+        return str(before.concat(ctx.If(found, value, ctx.String.val(''))).concat(after));
       }
-      return str(s.replace(text(1), text(2)));
+      return str(s.replace(text(1), value));
+    }
     case 'replaceAll': {
-      // §22.1.3.20. SMT-LIB differs only for an empty pattern, which the frontend rejects.
+      // §22.1.3.20
       const [pattern, value] = [text(1), text(2)];
+      if (!exactReplacement(method, args, regex)) {
+        const found = regex ? ctx.InRe(s, regexTerm(ctx, parseRegex(regex))) : s.contains(pattern);
+        const result = replaced(ctx, method, args as StringTerm[], regex);
+        const literal = args.length > 3 ? undefined : constant(value);
+        if (regex && literal !== undefined && !literal.includes('$'))
+          for (const fact of replacedMatches(s, result, literal, regex)) lemma(found.implies(fact));
+        return str(ctx.If(found, result, s));
+      }
       const result = s.replaceAll(pattern, value);
       lemma(pattern.length().eq(1).and(value.contains(pattern).not()).implies(result.contains(pattern).not()));
       if (apart(pattern.asString(), value.asString())) lemma(result.contains(pattern).not());
@@ -212,7 +257,10 @@ export function stringOperation(
       const end = s.indexOf(separator, start);
       const part = s.extract(start, ctx.If(end.lt(0), n, end).sub(start));
       lemma(part.contains(separator).not());
-      if (!index) lemma(s.eq(part.concat(s.extract(part.length(), n.sub(part.length())))));
+      // The solver needs the whole equation where the string is itself a part, as in `s.split('?')[0].split('/')[0]`.
+      // For a parameter it costs proofs that the shorter fact allows.
+      const rest = s.extract(part.length(), n.sub(part.length()));
+      if (!index) lemma(s.children().length ? s.eq(part.concat(rest)) : part.prefixOf(s));
       return str(part);
     }
     case 'split().length':
