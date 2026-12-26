@@ -309,6 +309,8 @@ export class Lowering {
   readonly updates = new Map<ts.Expression, Typed>();
   /** The arrays without a name that a statement reads, which its first statements make. See `unnamed`. */
   readonly parts = new Map<ts.Expression, { name: string; records?: RecordPath }>();
+  /** The arm of an object argument such as `c ? a : b` that the call now being lowered passes. */
+  readonly arms = new Map<ts.Expression, ts.Expression>();
   /** Constants whose initializer divides two safe integers, with the divisor. */
   readonly quotients = new Map<ts.Symbol, Expr>();
   readonly ghosts = new Set<ts.Symbol>();
