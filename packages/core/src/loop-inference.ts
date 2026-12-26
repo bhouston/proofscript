@@ -19,6 +19,7 @@ export type Scope = Map<string, Param['sort']>;
 // `start` names the value of the counter before the loop, for a counter that
 // `startsAtZero` does not recognize. A start past the limit runs no iteration,
 // so the bounds admit it.
+// Every operand of a `&&` holds in each pass. The first one with a counter or a limit that the body changes counts.
 export function inferLoop(
   test: Expr,
   scope: Scope,
@@ -26,8 +27,17 @@ export function inferLoop(
   start: string,
   startsAtZero: (index: string) => boolean,
 ) {
-  let guard = test;
-  while (guard.kind === 'binary' && guard.op === '&&') guard = guard.left;
+  const conjuncts = (e: Expr): Expr[] =>
+    e.kind === 'binary' && e.op === '&&' ? [...conjuncts(e.left), ...conjuncts(e.right)] : [e];
+  const found = conjuncts(test).flatMap((guard) => inferGuard(guard, scope, body, start, startsAtZero) ?? []);
+  const changes = new Set([...statements(body)].map((s) => s.kind === 'assign' && s.name));
+  return (
+    found.find(({ index, limit }) => changes.has(index) || (limit.kind === 'var' && changes.has(limit.name))) ??
+    found[0]
+  );
+}
+
+function inferGuard(guard: Expr, scope: Scope, body: Stmt[], start: string, startsAtZero: (index: string) => boolean) {
   if (guard.kind !== 'binary') return;
   if (guard.op === '>=' || (stepBack(guard.left) && (guard.op === '>' || guard.op === '!==')))
     return countdown(guard, scope, body, start);

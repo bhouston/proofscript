@@ -179,6 +179,11 @@ export function scalar(
   }
   if (ts.isBinaryExpression(node)) {
     const op = binaryOperators[node.operatorToken.kind as keyof typeof binaryOperators];
+    if (node.operatorToken.kind === ts.SyntaxKind.InKeyword)
+      fail(
+        node.operatorToken,
+        'The operator in is supported only for a lookup table. For another object, compare its tag, or an optional field with undefined',
+      );
     if (!op) fail(node.operatorToken, `Unsupported binary operator ${node.operatorToken.getText()}`);
     return binary(
       node,

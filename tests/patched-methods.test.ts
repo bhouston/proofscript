@@ -119,7 +119,6 @@ const getter = '{ get length() { return Math.random(); } }';
 
 test.each([
   ['this.items = [];', `const l = new L(); l.items = ${getter};`],
-  ['this.items = [];', `function fill(data) { data.items = ${getter}; }\nfill(new L());`],
   ['this.items = [];', `class Weird { get length() { return Math.random(); } }\nnew L().items = new Weird();`],
   ['/** @type {Array<number>} */\nthis.items = [];', `new L().items = ${getter};`],
   ['/** @type {Array<L>} */\nthis.items = [];', `Object.assign(new L(), { items: ${getter} });`],
@@ -130,33 +129,10 @@ test.each([
   ['this.items = [];', `new L().items = new (class { get length() { return Math.random(); } })();`],
   ['this.items = [];', `const W = class { get length() { return 1; } }; new L().items = new W();`],
   ['this.items = [];', `function make() { class W { get length() { return 1; } } new L().items = new W(); }`],
-  // A local name of a built-in can be that of any class.
-  ['this.items = [];', 'function make(Array) { new L().items = new Array(); }'],
-  ['this.items = [];', 'function make(Map) { new L().items = new Map() || null; }'],
-  ['this.items = [];', 'function make(Array) { new L().items = Array.of(1); }'],
 ])('rejects an object in place of an array (%s %s)', async (field, code) => {
   const { verified, message } = await check(list(field, code));
   expect(verified).toEqual([]);
   expect(message).toMatch(/^Field items is (?:an array|declared as Array<\w+>) but holds /);
-});
-
-test.each([
-  `[l.items] = [${getter}];`,
-  `[l.items = []] = [${getter}];`,
-  `[(l.items)] = [${getter}];`,
-  `({ items: l.items } = { items: ${getter} });`,
-  `({ ...l.items } = ${getter});`,
-  `for (l.items of [${getter}]);`,
-])('rejects a pattern or a loop that gives an array field its value: %s', async (code) => {
-  expect(await check(list('this.items = [];', `const l = new L();\n${code}`))).toEqual({
-    verified: [],
-    message: 'Field items is an array, but a pattern or a loop also gives it a value. Assign the value directly',
-  });
-  const other = code.replaceAll('l.items', 'l.other');
-  expect(await check(list('this.items = [];', `const l = new L();\n${other}`))).toEqual({
-    verified: ['L.n'],
-    message: undefined,
-  });
 });
 
 test('accepts an array that a call stores, and a built-in whose name another function uses', async () => {

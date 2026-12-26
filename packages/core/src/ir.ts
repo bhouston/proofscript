@@ -129,8 +129,16 @@ export interface ProofDiagnostic extends Diagnostic {
   /** Present on every failure from the solver, and absent on code that never reached it. */
   kind?: FailureKind;
 }
+/** A field that only some members of a tagged union have: the values of the tag in those, as in `"square"|"circle"`. */
+export interface When {
+  tag: string;
+  sort: Sort;
+  values: string;
+}
 export interface Param {
   refinement?: string;
+  /** The value means something, and has the refinement, only then. */
+  when?: When;
   range?: Range;
   name: string;
   sort: Sort | ArraySort | CollectionSort;
@@ -172,7 +180,13 @@ export type Expr = { loc: Location } & (
   | { kind: 'unary'; op: string; operand: Expr }
   | { kind: 'conditional'; test: Expr; yes: Expr; else: Expr }
   // Evaluate the initializer once, then evaluate the body in its extended scope.
-  | { kind: 'binding'; name: string; value: Expr; body: Expr; check?: { expr: Expr; refinement: string } }
+  | {
+      kind: 'binding';
+      name: string;
+      value: Expr;
+      body: Expr;
+      check?: { expr: Expr; refinement?: string; message?: string };
+    }
   | { kind: 'length'; name: string }
   | { kind: 'index'; name: string; index: Expr }
   | { kind: 'read'; name: string; method: string; offset: Expr; littleEndian?: Expr; spec: ReadMethod; guard?: Guard }
@@ -451,7 +465,15 @@ export interface HeapField {
 // A readonly record parameter. Each leaf field is a separate scalar parameter
 // named by its path, such as `p.x` or `p.min.y`.
 // An `optional` one can be absent, which reads as undefined.
-export type Shape = { name: string; sort: Sort | Shape; refinement?: string; optional?: true }[];
+// In a tagged union, the `tag` is in each member, and `when` says which members have a field.
+export type Shape = {
+  name: string;
+  sort: Sort | Shape;
+  refinement?: string;
+  optional?: true;
+  tag?: true;
+  when?: When;
+}[];
 /** The identifier of a function whose name also gives its file, as in `clamp (volume.ts)`. */
 export const declaredName = (name: string) => name.split(' ')[0]!;
 

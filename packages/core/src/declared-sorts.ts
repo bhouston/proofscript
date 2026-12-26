@@ -4,8 +4,8 @@ import { arrayOf, isNullable, nullable, sortParts } from './ir.js';
 import type { ArraySort, CollectionSort, Nullable, Param, Scalar, Sort } from './ir.js';
 import { generatedType, knownNumericType, numericAnnotationName } from './jsdoc-numeric.js';
 import { resolveSymbol, type CheckedFunction } from './module-scope.js';
-import { numericSort } from './numeric-refinement.js';
-import { dateHint, fail } from './unsupported.js';
+import { numericRefinement, numericSort } from './numeric-refinement.js';
+import { dateHint, fail, location } from './unsupported.js';
 
 const written = (node: ts.Node) =>
   (ts.isFunctionDeclaration(node) || ts.isArrowFunction(node)
@@ -102,6 +102,17 @@ export function refuseAny(node: ts.Node, checker: ts.TypeChecker) {
     );
 }
 
+/** Reject a union of object types at a place that has no input for its fields. See `taggedShape`. */
+export function refuseObjects(type: ts.Type, node: ts.Node) {
+  const object = (t: ts.Type) =>
+    t.flags & ts.TypeFlags.Object && !/^(?:Readonly)?Array$/.test(t.getSymbol()?.name ?? 'Array');
+  if (type.isUnion() && type.types.every(object))
+    fail(
+      node,
+      'A union of object types is supported only as the whole type of a named parameter of a checked function, as in s: Circle | Square, without null and undefined',
+    );
+}
+
 /** The sort of a scalar type. `nil` names the null or undefined beside it, which the caller has removed. */
 export function primitive(type: ts.Type, node: ts.Node, nil?: string): Sort {
   refuseEnum(type, node);
@@ -110,6 +121,7 @@ export function primitive(type: ts.Type, node: ts.Node, nil?: string): Sort {
       written(node),
       `A value of type ${type.flags & ts.TypeFlags.Any ? 'any' : 'unknown'} is unsupported here. Only the parameters, results and locals of top-level functions can have this type. Give a scalar type, such as number | null`,
     );
+  refuseObjects(type, written(node));
   if (type.isUnion()) {
     const nothing = type.types.find((t) => t.flags & (ts.TypeFlags.Null | ts.TypeFlags.Undefined | ts.TypeFlags.Void));
     if (nothing)
@@ -232,19 +244,22 @@ export function reliedOn(node: ts.Expression, checker: ts.TypeChecker, proved: (
 
 /**
  * Reject `n && 1` where TypeScript relies on its type, 0 | 1. For TypeScript, the only false number is 0, and a value
- * of a type parameter or of a type such as Uppercase<string> is never false.
+ * of a type parameter or of a type such as Uppercase<string> is never false. `isTrue` knows the operands that are always
+ * true, such as an array.
  */
 export function refuseFalsy(
   node: ts.Expression,
   checker: ts.TypeChecker,
   integer: boolean,
   proved: (at: ts.Node) => boolean,
+  isTrue: (left: ts.Expression) => boolean,
 ) {
   const { Literal, String, BigInt, Boolean, Null, Undefined, Void, Any, Unknown, Never, Number } = ts.TypeFlags;
   const known = Literal | String | BigInt | Boolean | Null | Undefined | Void | Any | Unknown | Never;
   const incomplete = (child: ts.Node): boolean => {
     if (!ts.isBinaryExpression(child) || child.operatorToken.kind !== ts.SyntaxKind.AmpersandAmpersandToken)
       return false;
+    if (isTrue(child.left)) return false;
     const left = checker.getTypeAtLocation(child.left);
     return (left.isUnion() ? left.types : [left]).some(
       (t) =>
@@ -615,7 +630,14 @@ export function collectionSort(
         'Map and Set keys and values must be bigint, number, boolean or string. Object keys are unsupported',
       );
     }
-    return nullable(declared(base, scalarAnnotation(a), checker, policy), nil);
+    const sort = declared(base, scalarAnnotation(a), checker, policy);
+    const range = numericAnnotationName(scalarAnnotation(a), checker);
+    if (range && numericRefinement(range, '', location(a), false))
+      fail(
+        a,
+        `The keys and values of a Map or Set cannot have the range of ${range}. Declare ${sort === 'number' ? 'int' : 'number'} and test the value where the range matters`,
+      );
+    return nullable(sort, nil);
   });
   return {
     sort: map ? `Map<${key as Scalar},${value!}>` : `Set<${key as Scalar}>`,

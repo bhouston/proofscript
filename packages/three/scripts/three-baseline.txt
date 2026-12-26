@@ -1,5 +1,11 @@
 bf289493465eea25af1ca42b78dc121c314b41d7
 2ace75b517075c5af9987f5edf151c637818776c9caef94faf23649130099340
+animation/AnimationAction.js#AnimationAction.getEffectiveTimeScale
+animation/AnimationAction.js#AnimationAction.getEffectiveWeight
+animation/AnimationAction.js#AnimationAction.setDuration
+animation/AnimationAction.js#AnimationAction.setLoop
+animation/AnimationAction.js#AnimationAction.stopWarping
+animation/AnimationAction.js#AnimationAction.syncWith
 animation/KeyframeTrack.js#KeyframeTrack.getValueSize
 animation/PropertyMixer.js#PropertyMixer._lerp
 animation/PropertyMixer.js#PropertyMixer._lerpAdditive
@@ -577,6 +583,9 @@ renderers/common/Buffer.js#Buffer.update
 renderers/common/BufferUtils.js#getFloatLength
 renderers/common/BufferUtils.js#getStrideLength
 renderers/common/BufferUtils.js#getVectorLength
+renderers/common/CanvasTarget.js#CanvasTarget.getPixelRatio
+renderers/common/CanvasTarget.js#CanvasTarget.getViewport
+renderers/common/CanvasTarget.js#CanvasTarget.setScissorTest
 renderers/common/InspectorBase.js#InspectorBase.begin
 renderers/common/InspectorBase.js#InspectorBase.finish
 renderers/common/XRManager.js#XRManager.getFramebufferScaleFactor
@@ -584,19 +593,45 @@ renderers/webgl-fallback/WebGLBackend.js#WebGLBackend.needsRenderUpdate
 renderers/webgl/WebGLProgram.js#filterEmptyLine
 renderers/webgpu/descriptors/GPUExtent3D.js#GPUExtent3D.reset
 renderers/webgpu/descriptors/GPURenderPipelineDescriptor.js#GPUMultisampleState.reset
+renderers/webgpu/utils/WebGPUCapabilities.js#WebGPUCapabilities.getMaxAnisotropy
 renderers/webgpu/utils/WebGPUUtils.js#WebGPUUtils.getSampleCount
 textures/Texture.js#Texture.addUpdateRange
 textures/Texture.js#Texture.clearUpdateRanges
 utils.js#arrayMax
 utils.js#arrayMin
 utils.js#arrayNeedsUint32
-rejected: animation/AnimationAction.js#AnimationAction.getEffectiveTimeScale
-rejected: animation/AnimationAction.js#AnimationAction.getEffectiveWeight
-rejected: animation/AnimationAction.js#AnimationAction.setDuration
-rejected: animation/AnimationAction.js#AnimationAction.setLoop
 rejected: animation/AnimationAction.js#AnimationAction.startAt
-rejected: animation/AnimationAction.js#AnimationAction.stopWarping
-rejected: animation/AnimationAction.js#AnimationAction.syncWith
+rejected: animation/PropertyMixer.js#PropertyMixer._lerp
+rejected: animation/PropertyMixer.js#PropertyMixer._lerpAdditive
+rejected: nodes/accessors/BufferAttributeNode.js#BufferAttributeNode.setInstanced
+rejected: nodes/accessors/BufferNode.js#BufferNode.clearUpdateRanges
+rejected: nodes/accessors/BuiltinNode.js#BuiltinNode.isCacheable
+rejected: nodes/accessors/ClippingNode.js#ClippingNode.isCacheable
+rejected: nodes/accessors/MaterialNode.js#MaterialNode.isCacheable
+rejected: nodes/accessors/Object3DNode.js#Object3DNode.isCacheable
+rejected: nodes/accessors/PointUVNode.js#PointUVNode.isCacheable
+rejected: nodes/accessors/ReferenceAttributeNode.js#ReferenceBufferAttributeNode.getHash
+rejected: nodes/accessors/ReferenceBaseNode.js#ReferenceBaseNode.isCacheable
+rejected: nodes/accessors/ReferenceNode.js#ReferenceNode.isCacheable
+rejected: nodes/accessors/StorageBufferNode.js#StorageBufferNode.setAccess
+rejected: nodes/accessors/StorageBufferNode.js#StorageBufferNode.setAtomic
+rejected: nodes/accessors/StorageBufferNode.js#StorageBufferNode.setPBO
+rejected: nodes/accessors/StorageBufferNode.js#StorageBufferNode.toAtomic
+rejected: nodes/accessors/StorageTextureNode.js#StorageTextureNode.setAccess
+rejected: nodes/accessors/StorageTextureNode.js#StorageTextureNode.setMipLevel
+rejected: nodes/accessors/TextureSizeNode.js#TextureSizeNode.isCacheable
+rejected: nodes/code/CodeNode.js#CodeNode.isCacheable
+rejected: nodes/code/ExpressionNode.js#ExpressionNode.isCacheable
+rejected: nodes/core/ArrayNode.js#ArrayNode.getArrayCount
+rejected: nodes/core/AssignNode.js#AssignNode.isCacheable
+rejected: nodes/core/AttributeNode.js#AttributeNode.isCacheable
+rejected: nodes/core/AttributeNode.js#AttributeNode.setAttributeName
+rejected: nodes/core/BypassNode.js#BypassNode.isCacheable
+rejected: nodes/core/ContextNode.js#ContextNode.isCacheable
+rejected: nodes/core/DeferredNode.js#DeferredNode.isCacheable
+rejected: nodes/core/IndexNode.js#IndexNode.isCacheable
+rejected: nodes/core/InputNode.js#InputNode.isCacheable
+rejected: nodes/core/IsolateNode.js#IsolateNode.isCacheable
 rejected: nodes/core/Node.js#Node._declaresAssignable
 rejected: nodes/core/Node.js#Node._isFunctionScope
 rejected: nodes/core/Node.js#Node.customCacheKey
@@ -611,10 +646,12 @@ rejected: nodes/tsl/TSLCore.js#FnNode.isCacheable
 rejected: nodes/tsl/TSLCore.js#ShaderNodeInternal.isCacheable
 rejected: nodes/utils/FunctionOverloadingNode.js#FunctionOverloadingNode.isCacheable
 rejected: nodes/utils/MemberNode.js#MemberNode.isCacheable
-rejected: renderers/common/CanvasTarget.js#CanvasTarget.getPixelRatio
+rejected: nodes/utils/RTTNode.js#RTTNode.getResolutionScale
+rejected: nodes/utils/ReflectorNode.js#ReflectorBaseNode.isCacheable
+rejected: nodes/utils/RotateNode.js#RotateNode.setOrder
+rejected: nodes/utils/SampleNode.js#SampleNode.isCacheable
+rejected: nodes/utils/SplitNode.js#SplitNode.isCacheable
 rejected: renderers/common/CanvasTarget.js#CanvasTarget.getScissor
-rejected: renderers/common/CanvasTarget.js#CanvasTarget.getViewport
-rejected: renderers/common/CanvasTarget.js#CanvasTarget.setScissorTest
 rejected: renderers/common/Renderer.js#Renderer.get.samples
 rejected: renderers/common/Renderer.js#Renderer.getActiveCubeFace
 rejected: renderers/common/Renderer.js#Renderer.getActiveMipmapLevel
@@ -633,5 +670,4 @@ rejected: renderers/common/nodes/NodeManager.js#NodeManager.getForRenderCacheKey
 rejected: renderers/common/nodes/NodeUniform.js#NumberNodeUniform.getValue
 rejected: renderers/webgl-fallback/nodes/GLSLNodeBuilder.js#GLSLNodeBuilder.isFlipY
 rejected: renderers/webgpu/nodes/WGSLNodeBuilder.js#WGSLNodeBuilder.isFlipY
-rejected: renderers/webgpu/utils/WebGPUCapabilities.js#WebGPUCapabilities.getMaxAnisotropy
 rejected: renderers/webgpu/utils/WebGPUCapabilities.js#WebGPUCapabilities.getUniformBufferLimit

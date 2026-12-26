@@ -37,7 +37,7 @@ export function numericRefinement(
 }
 
 /** The values of a literal union, from listedValues or literalValues. */
-const listed = (type: string) =>
+export const listed = (type: string) =>
   /^(?:["\d-]|true$|false$)/.test(type)
     ? type
         .match(/"(?:[^"\\]|\\.)*"|[^"|]+/g)!
@@ -46,7 +46,8 @@ const listed = (type: string) =>
         )
     : undefined;
 
-function predicate(type: string, value: Expr, sort: Sort | undefined): Expr | undefined {
+/** Whether a value is one that the type admits. */
+export function predicate(type: string, value: Expr, sort: Sort | undefined): Expr | undefined {
   const { loc } = value;
   const values = listed(type);
   if (values) {

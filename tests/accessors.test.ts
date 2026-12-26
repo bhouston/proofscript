@@ -163,7 +163,7 @@ test('an undeclared field stays a number, with NaN unequal to itself', async () 
     'Field version holds value, which is not a number. Declare its type',
   );
   expect((await failure(flags.replace('this._reversedDepth = value', 'this._reversedDepth = 1')))?.message).toBe(
-    'Expected boolean, got float64',
+    'Field _reversedDepth is declared as boolean but holds 1, which has another type. Declare one type',
   );
   const getter =
     'class Camera {\n/** @ensures result === this._reversedDepth */\nget reversedDepth() { return this._reversedDepth; } }';
@@ -193,7 +193,10 @@ test.each([
   const changed = flags.replace(from, to);
   expect(changed).not.toBe(flags);
   const result = await check(changed);
-  expect(result.verified).toEqual([]);
+  // The first problem is in the changed accessor, and the others are checked.
+  const last = [10, 15, 19, 24].findIndex((line) => result.diagnostics[0]!.line <= line);
+  expect(result.verified).not.toContain(names[last]);
+  expect(result.verified.length).toBeGreaterThan(0);
   expect(result.diagnostics[0]?.message).toMatch(
     /^Expected |^Unsupported unary |^Accessor Camera.reversedDepth cannot be written|^Field _reversedDepth is declared as boolean but holds value, which has another type/,
   );
@@ -418,7 +421,10 @@ test.each([
   const changed = nested.replace(from, to);
   expect(changed).not.toBe(nested);
   const result = await check(changed);
-  expect(result.verified).toEqual([]);
+  // The first problem is in the changed getter, and the others are checked.
+  const last = [16, 20, 25].findIndex((line) => result.diagnostics[0]!.line <= line);
+  expect(result.verified).not.toContain(nestedNames[last]);
+  expect(result.verified.length).toBeGreaterThan(0);
   expect(result.diagnostics[0]?.message).toMatch(message);
 });
 

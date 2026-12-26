@@ -145,10 +145,15 @@ export class Q {
    * @ensures result === 2 */
   a() { return this.rate.get(); }
 }
-function other(Map) { ${again} const q = new Map(); q.rate = { get() { return 3; } }; }
+function other(Map) {
+  ${again}
+  const q = new Map();
+  /** @type {string} */
+  q.rate = 'a';
+}
 other(Q);`);
   expect(verified).toEqual([]);
-  expect(messages[0]).toContain('Field rate is declared as Rate but holds { get() { return 3; } }');
+  expect(messages[0]).toContain('Field rate is declared as Rate and also as string');
 });
 
 test('a method cannot expand a helper that shadows a built-in', async () => {

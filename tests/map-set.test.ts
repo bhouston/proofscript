@@ -361,3 +361,30 @@ test('aliasing, iteration and unsupported Map and Set forms are rejected', async
     expect(found.join('\n'), source).toContain(message);
   }
 }, 120_000);
+
+test.each([
+  ['parameter', "export function f(m: ReadonlyMap<string, T>): boolean { return m.has('a'); }"],
+  ['nullable value', "export function f(): void { const m = new Map<string, T | null>(); m.set('a', 1); }"],
+  ['declared local', "export function f(): void { const m: Map<string, T> = new Map(); m.set('a', 1); }"],
+  ['key', "export function f(): void { const m = new Map<T, string>(); m.set(1, 'a'); }"],
+  ['element of a Set', 'export function f(): void { const m = new Set<T>(); m.add(1); }'],
+])('a range is rejected in the type of a %s', async (_, code) => {
+  const source = (type: string) =>
+    `import type { FiniteNumber, int, uint8 } from '@rattlescript/core';\n${code.replace(/\bT\b/, type)}`;
+  expect(await check(source('int'), 'ts')).toEqual({ verified: ['f'], diagnostics: [] });
+  for (const [range, instead] of [
+    ['uint8', 'int'],
+    ['FiniteNumber', 'number'],
+  ] as const) {
+    const report = await check(source(range), 'ts');
+    expect(report.verified).toEqual([]);
+    expect(report.diagnostics[0]!.message).toContain(`cannot have the range of ${range}. Declare ${instead} `);
+  }
+});
+
+test('a range is rejected in the JSDoc type of a Map', async () => {
+  const source = `/** @param {ReadonlyMap<string, uint8>} m
+ * @returns {boolean} */
+export function f(m) { return m.has('a'); }`;
+  expect(await messages(source, 'js')).toEqual([expect.stringContaining('cannot have the range of uint8')]);
+});

@@ -430,11 +430,11 @@ export function changes(p: { b?: int }): int { p.b = undefined; return 0; }`,
   );
   expect(verified).toEqual(['either', 'omits', 'byte', 'passes', 'chooses']);
   expect(messages.sort()).toEqual([
-    'Expected number|null, got number|null|undefined. Compare it with null or undefined first',
     'Object parameter p.b is changed here, but a checked function can only read it. Return the new value instead',
     'Postcondition failed',
     'Postcondition failed',
     'Type invariant failed: uint8',
+    'p.b can be undefined',
   ]);
   const wrongNull = new Function('{ b = 3 }', 'return b;');
   expect(wrongNull({ b: null })).toBe(null);
@@ -647,6 +647,72 @@ export declare function slot({ size }: { readonly size: bigint | void }): bigint
     expect(verified).toEqual([]);
     expect(messages[0]).toContain(message);
   }
+});
+
+test('a tested field of a record goes to a package function by name', async () => {
+  const folder = join(dir, 'narrowed');
+  mkdirSync(join(folder, 'node_modules/acme'), { recursive: true });
+  writeFileSync(join(folder, 'package.json'), '{"name":"shop","type":"module"}');
+  writeFileSync(
+    join(folder, 'node_modules/acme/package.json'),
+    '{"name":"acme","version":"1.0.0","type":"module","types":"./index.d.ts"}',
+  );
+  writeFileSync(
+    join(folder, 'node_modules/acme/index.d.ts'),
+    `/** @ensures p.b === undefined || result === p.b */
+export declare function named(p: { readonly b?: bigint }): bigint;
+/** @ensures p.b === undefined || p.b === null || result === p.b */
+export declare function both(p: { readonly b?: bigint | null; readonly c?: bigint }): bigint;
+/** @ensures true */
+export declare function changes(p: { b?: bigint }): bigint;`,
+  );
+  type O = { b?: bigint | null; c?: bigint };
+  const run = async (body: string, contract = '@ensures true', type = 'b?: bigint; c?: bigint') => {
+    const file = join(folder, 'main.ts');
+    const text = `/** ${contract} */\nexport function f(o: { ${type} }): bigint { ${body} }`;
+    writeFileSync(file, `import { both, changes, named } from 'acme';\n${text}`);
+    const { diagnostics } = await verify([file]);
+    return diagnostics.map((d) => d.message);
+  };
+  const node = (body: string, o: O) => {
+    // Each function of the package would replace a field that is undefined by its default.
+    const acme = `const named = ({ b = -1n }) => b; const both = ({ b = -1n, c = -2n }) => (c === -2n ? c : b ?? 0n);`;
+    return new Function('o', acme + body)(o) as bigint;
+  };
+
+  expect(await run('return named(o);', '@requires o.b !== undefined && o.b > 0n\n * @ensures result === o.b')).toEqual(
+    [],
+  );
+  expect(await run('if (o.b === undefined) return 0n; return named(o);', '@ensures result === (o.b ?? 0n)')).toEqual(
+    [],
+  );
+  expect(await run('return o.b !== undefined && o.b > 5n ? named(o) : 0n;')).toEqual([]);
+  const nullable = 'b?: bigint | null; c?: bigint';
+  expect(
+    await run('return both(o);', '@requires o.b !== undefined && o.c !== undefined\n * @ensures true', nullable),
+  ).toEqual([]);
+
+  // With this argument, the package function would use a default in place of the field.
+  for (const [body, o, message, type] of [
+    ['return named(o);', {}, 'o.b can be undefined'],
+    ['return named(o);', { b: undefined }, 'o.b can be undefined'],
+    ['if (o.b !== undefined) return 0n; return named(o);', {}, 'o.b can be undefined'],
+    ['return o.b !== undefined || o.c !== undefined ? named(o) : 0n;', { c: 1n }, 'o.b can be undefined'],
+    ['if (o.b === undefined) return 0n; return both(o);', { b: 1n }, 'o.c can be undefined'],
+    ['if (o.b === null || o.c === undefined) return 0n; return both(o);', { c: 1n }, 'o.b can be undefined', nullable],
+  ] as const) {
+    expect(await run(body, undefined, type)).toEqual([message]);
+    expect(node(body, o)).toBeLessThan(0n);
+  }
+
+  // The field cannot change between the test and the call.
+  for (const change of ['o.b = undefined;', 'delete o.b;'])
+    expect((await run(`if (o.b === undefined) return 0n; ${change} return named(o);`)).join()).toContain(
+      'Object parameter o.b is changed here',
+    );
+  expect((await run('if (o.b === undefined) return 0n; return changes(o);')).join()).toContain(
+    'it can change the field p.b',
+  );
 });
 
 const tags = (params: string, returns: string, ensures: string) =>
