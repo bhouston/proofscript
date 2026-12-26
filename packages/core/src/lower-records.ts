@@ -94,6 +94,8 @@ export function optionalPath(
   mode: Mode,
 ): RecordPath | undefined {
   const { checker, recordParams } = lowering;
+  const part = lowering.parts.get(node);
+  if (part) return part.records;
   // Neither changes the value. A read of a field still has to prove that the index is inside.
   if (ts.isParenthesizedExpression(node)) return recordPath(lowering, node.expression, scope, mode);
   if (ts.isNonNullExpression(node))
@@ -104,7 +106,7 @@ export function optionalPath(
   }
   if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)) {
     const { expression: object, name } = node.expression;
-    const records = ts.isIdentifier(object) && recordPath(lowering, object, scope, mode);
+    const records = lowering.isName(object) && recordPath(lowering, object, scope, mode);
     if (!records || !records.array || ['every', 'some', 'findIndex', 'map', 'reduce'].includes(name.text)) return;
     if (name.text !== 'find' || ts.isOptionalChain(node)) return fail(node, unsupportedCall(name.text));
     // Without a match, the index is -1, where the array has no element.

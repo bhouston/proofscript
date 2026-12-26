@@ -77,16 +77,19 @@ import {
   ofRecord,
   recordValue,
 } from './lower-records.js';
-import { arrayValue, count, iterate, push, recordCall, reduce, search } from './lower-arrays.js';
+import { arrayValue, count, iterate, push, recordCall, reduce, search, withoutName } from './lower-arrays.js';
 import { assign, variables } from './lower-locals.js';
 import {
   chained,
   literalResult,
+  makesArray,
   noElement,
   recordResult,
   resultPath,
+  returnedArms,
   returnedRecords,
   sameElement,
+  unnamed,
 } from './record-results.js';
 import { forLoop, forOf, measure, whileLoop } from './lower-loops.js';
 import { functionCall, rangedParameters } from './lower-calls.js';
@@ -552,10 +555,10 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
   if (
     (ts.isElementAccessExpression(node) || ts.isPropertyAccessExpression(node)) &&
     !node.questionDotToken &&
-    ts.isIdentifier(node.expression)
+    lowering.isName(node.expression)
   ) {
     const name = lowering.irName(node.expression);
-    const spelling = node.expression.text;
+    const spelling = node.expression.getText();
     if (isCollection(scope.get(name))) {
       if (ts.isPropertyAccessExpression(node) && node.name.text === 'size')
         return { sort: 'number', expr: { kind: 'size', loc, name } };
@@ -582,7 +585,7 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
     const sort = scope.get(name);
     if (spelling === 'Number' && !sort && ts.isPropertyAccessExpression(node))
       fail(node, `Number.${node.name.text} is unsupported in this mode. Try --float64`);
-    if (!sort) missingBinding(lowering, node.expression);
+    if (!sort && ts.isIdentifier(node.expression)) missingBinding(lowering, node.expression);
     refuseOpaque(node, sort);
     if (!isArray(sort)) fail(node, 'Expected a readonly array parameter');
     if (ts.isPropertyAccessExpression(node)) {
@@ -607,10 +610,10 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
     !node.questionDotToken &&
     ts.isPropertyAccessExpression(node.expression) &&
     !node.expression.questionDotToken &&
-    (ts.isIdentifier(node.expression.expression) || objectPath(lowering, node.expression.expression))
+    (lowering.isName(node.expression.expression) || objectPath(lowering, node.expression.expression))
   ) {
     const receiver = node.expression.expression;
-    const bound = objectPath(lowering, receiver) ?? lowering.irName(receiver as ts.Identifier);
+    const bound = objectPath(lowering, receiver) ?? lowering.irName(receiver);
     const method = node.expression.name.text;
     const receiverSort = scope.get(bound);
     refuseOpaque(node, receiverSort);
@@ -636,6 +639,9 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
     return functionCall(lowering, node, scope, mode, use);
   if (ts.isOptionalChain(node))
     fail(node, 'Optional chaining is unsupported. Compare the value with null or undefined first');
+  const read = ts.isCallExpression(node) ? node.expression : node;
+  if (ts.isPropertyAccessExpression(read) || ts.isElementAccessExpression(read))
+    if (makesArray(lowering, read.expression)) withoutName(read.expression, mode);
   return fail(node, `Unsupported expression: ${ts.SyntaxKind[node.kind]}`);
 }
 
@@ -659,6 +665,8 @@ function returned(lowering: Lowering, value: ts.Expression, scope: Scope, loc: L
   const { fn } = lowering;
   if (fn.recordResult) return returnedRecords(lowering, value, scope, fn.recordResult);
   if (fn.arrayResult) {
+    const arms = returnedArms(lowering, value, scope, (arm, inner) => returned(lowering, arm, inner, loc));
+    if (arms) return arms;
     const before: Stmt[] = [];
     const array = arrayValue(
       lowering,
@@ -799,7 +807,7 @@ function statement(lowering: Lowering, node: ts.Statement, scope: Scope): Stmt[]
     if (returnsVoid && !node.expression) return [complete(loc)];
     if (!node.expression && omits(lowering)) return [returnsNothing(lowering, loc)];
     if (returnsVoid || !node.expression) fail(node, 'Return value does not match the function return type');
-    return returned(lowering, node.expression, scope, loc);
+    return [...unnamed(lowering, node.expression, scope), ...returned(lowering, node.expression, scope, loc)];
   }
   if (ts.isThrowStatement(node)) return [thrown(lowering, node, scope)];
   if (ts.isTryStatement(node)) return [attempt(lowering, node, scope)];
@@ -811,6 +819,7 @@ function statement(lowering: Lowering, node: ts.Statement, scope: Scope): Stmt[]
     ];
   if (ts.isIfStatement(node)) {
     return [
+      ...unnamed(lowering, node.expression, scope),
       {
         loc,
         kind: 'if',
@@ -827,8 +836,9 @@ function statement(lowering: Lowering, node: ts.Statement, scope: Scope): Stmt[]
     return variables(lowering, node.declarationList, scope, ghost);
   }
   const update = ts.isExpressionStatement(node) ? node.expression : undefined;
+  const before = update && ts.isBinaryExpression(update) ? unnamed(lowering, update.right, scope) : [];
   const assigned = update && assign(lowering, update, node, scope);
-  if (assigned) return assigned;
+  if (assigned) return [...before, ...assigned];
   if (ts.isExpressionStatement(node) && ts.isCallExpression(node.expression)) {
     const call = node.expression;
     if (!call.questionDotToken && lowering.signatureOf(call.expression)?.fn.lemma) {

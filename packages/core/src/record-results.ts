@@ -7,8 +7,10 @@ import { arrayValue, iterate, sliced, type Naming } from './lower-arrays.js';
 import {
   bindPath,
   checkFields,
+  counted,
   existing,
   firstField,
+  hasElement,
   inside,
   isElement,
   optionalPath,
@@ -149,20 +151,62 @@ function created(
 
 /** Names for the arrays of a chain, such as `xs.filter(...)` in `xs.filter(...).slice(1)`. They go in `before`. */
 export function chained(lowering: Lowering, scope: Scope, before: Stmt[]): Naming {
-  const naming: Naming = (node) => {
+  const naming: Naming = (node, target) => {
     const name = '#part' + node.end;
     const records = created(lowering, node, name, scope);
     if (records?.path.array) {
       before.push(...records.made);
       return { name: firstField(records.path).name, records: records.path };
     }
-    const array = arrayValue(lowering, node, scope, executable, undefined, false, naming);
+    const array = arrayValue(lowering, node, scope, executable, target, false, naming);
     if (!array) return;
     scope.set(name, array.sort);
     before.push({ kind: 'const', name, expr: array.expr, loc: location(node) });
     return { name };
   };
   return naming;
+}
+
+/** Whether an expression makes an array: a call of filter, slice or map on one, or of a checked function. */
+export function makesArray(lowering: Lowering, given: ts.Expression): boolean {
+  const node = strip(given);
+  if (!ts.isCallExpression(node) || node.questionDotToken) return false;
+  const made = lowering.signatureOf(node.expression)?.fn;
+  if (made) return !!made.arrayResult || !!made.recordResult?.array;
+  const { checker } = lowering;
+  const { expression } = node;
+  if (!ts.isPropertyAccessExpression(expression) || expression.questionDotToken) return false;
+  return (
+    ['filter', 'slice', 'map'].includes(expression.name.text) &&
+    checker.isArrayType(checker.getTypeAtLocation(expression.expression))
+  );
+}
+
+/**
+ * Consts for the arrays without a name that an expression reads, as in `xs.filter(...)[0]`. They run before the
+ * statement, so an array that the expression may not reach gets none. In a method, only the `whole` expression gets one,
+ * because a call before another part can change a field that the part reads.
+ */
+export function unnamed(lowering: Lowering, given: ts.Expression, scope: Scope, whole = false): Stmt[] {
+  const before: Stmt[] = [];
+  const naming = chained(lowering, scope, before);
+  const name = (node: ts.Expression) => {
+    const part = naming(node);
+    if (part) lowering.parts.set(node, part);
+  };
+  const visit = (node: ts.Node): void => {
+    if (ts.isFunctionLike(node)) return;
+    if (ts.isOptionalChain(node)) return visit(node.expression);
+    if (ts.isConditionalExpression(node)) return visit(node.condition);
+    if (ts.isBinaryExpression(node) && /^(?:&&|\|\||\?\?)$/.test(node.operatorToken.getText())) return visit(node.left);
+    const read = (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) && !counted(node);
+    if (read && makesArray(lowering, node.expression)) name(node.expression);
+    ts.forEachChild(node, visit);
+  };
+  if (!makesArray(lowering, given)) {
+    if (!lowering.methods) visit(given);
+  } else if (whole) name(given);
+  return before;
 }
 
 /** A const for a new array of records or for the result of a call. */
@@ -188,17 +232,37 @@ export const noElement = ({ sort }: RecordResult, loc: Stmt['loc']): Stmt => ({
   fields: fieldArrays('', sort).map((field) => ({ kind: 'elements', values: [], sort: field.sort, loc })),
 });
 
+/** `return a ? b : c`, or `return b ?? c` for an element of an array, as an `if` with a return in each arm. */
+export function returnedArms(
+  lowering: Lowering,
+  given: ts.Expression,
+  scope: Scope,
+  lower: (value: ts.Expression, scope: Scope) => Stmt[],
+): Stmt[] | undefined {
+  const node = strip(given);
+  const arm = (value: ts.Expression) => {
+    const inner = new Map(scope);
+    return [...unnamed(lowering, value, inner), ...lower(value, inner)];
+  };
+  const loc = location(node);
+  if (ts.isConditionalExpression(node)) {
+    const test = lowering.condition(node.condition, scope, executable);
+    return [{ kind: 'if', loc, test, yes: arm(node.whenTrue), else: arm(node.whenFalse) }];
+  }
+  if (!ts.isBinaryExpression(node) || node.operatorToken.kind !== ts.SyntaxKind.QuestionQuestionToken) return;
+  const there = hasElement(lowering, node.left, scope, executable);
+  return there && [{ kind: 'if', loc, test: there.expr, yes: arm(node.left), else: arm(node.right) }];
+}
+
 /** Return an element of an array of records, or an array of them. */
 export function returnedRecords(lowering: Lowering, given: ts.Expression, scope: Scope, result: RecordResult): Stmt[] {
   const { checker } = lowering;
   const node = strip(given);
   const loc = location(node);
-  if (ts.isConditionalExpression(node)) {
-    const [yes, no] = [node.whenTrue, node.whenFalse].map((value) =>
-      returnedRecords(lowering, value, new Map(scope), result),
-    );
-    return [{ kind: 'if', loc, test: lowering.condition(node.condition, scope, executable), yes: yes!, else: no! }];
-  }
+  const lower = (value: ts.Expression, inner: Scope) => returnedRecords(lowering, value, inner, result);
+  const arms = returnedArms(lowering, node, scope, lower);
+  if (arms) return arms;
+  if (ts.isAsExpression(node)) fail(node, 'Return an object of an array, or an array of them, without as');
   const tag = !lowering.declaration.type && ts.getJSDocReturnTag(lowering.declaration);
   if (tag && ts.isObjectLiteralExpression(node)) fail(tag, literalResult);
   if (result.array && ts.isArrayLiteralExpression(node) && !node.elements.length) return [noElement(result, loc)];
