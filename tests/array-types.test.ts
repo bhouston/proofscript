@@ -458,6 +458,56 @@ export class A {
     expect(report.messages).toContainEqual(expect.stringContaining('can only use a class without extends'));
   });
 
+  const linked = `class Q { z: number = 0; }
+class P { x: number = 0; q: Q | null = null; get(): number { return this.x; } }
+`;
+  const asserted = (requires: string, ensures: string, method: string) => `${linked}export class A {
+  /** @requires ${requires}
+   * @ensures ${ensures} */
+  m${method}
+}`;
+  test.each([
+    ['ps.length === 1', 'Object.is(result, ps[0].x)', '(ps: Array<P>): number { return ps[0]!.x; }'],
+    ['ps.length === 1', 'Object.is(result, ps[0].x)', '(ps: Array<P>): number { return (ps[0]!).x; }'],
+    ['ps.length === 1', 'Object.is(result, ps[0].x)', '(ps: Array<P>): number { return ps[0]!.get(); }'],
+    ['ps.length === 1', 'Object.is(result, ps[0].x)', '(ps: Array<P>): number { const p = ps[0]!; return p.x; }'],
+    ['ps.length === 1', 'Object.is(ps[0].x, 5)', '(ps: Array<P>): void { ps[0]!.x = 5; }'],
+    ['xs.length === 1', 'Object.is(result, xs[0] + 1)', '(xs: readonly number[]): number { return xs[0]! + 1; }'],
+    ['p.q !== null', 'Object.is(result, p.q.z)', '(p: P): number { return p.q!.z; }'],
+  ])('a value with !: %s, %s, %s', async (requires, ensures, method) => {
+    expect((await check(asserted(requires, ensures, method))).verified).toEqual(['A.m']);
+  });
+
+  test.each([
+    ['ps.length === 1', 'Object.is(result, 5)', '(ps: Array<P>): number { return ps[0]!.x; }', 'Postcondition failed'],
+    ['ps.length === 1', 'Object.is(ps[0].x, 6)', '(ps: Array<P>): void { ps[0]!.x = 5; }', 'Postcondition failed'],
+    ['ps.length === 1', 'true', '(ps: Array<P>): number { return ps[1]!.x; }', 'Expected a constant index below'],
+    ['p.x === 1', 'Object.is(result, p.q.z)', '(p: P): number { return p.q!.z; }', 'The object can be null'],
+    ['p.x === 1', 'result', '(p: P): boolean { return p.q! !== null; }', 'Postcondition failed'],
+  ])('a value with ! is no proof: %s, %s, %s', async (requires, ensures, method, message) => {
+    const { verified, messages } = await check(asserted(requires, ensures, method));
+    expect(verified).toEqual([]);
+    expect(messages).toContainEqual(expect.stringContaining(message));
+  });
+
+  test('a store with ! is trusted, as TypeScript does', async () => {
+    const code = (members: string) => `class Q { z: number = 0; }
+export class A {
+  g: Q | null = null;
+  f: Q = new Q();
+  ${members}
+  /** @ensures Object.is(result, this.f.z) */
+  m(): number { return this.f.z; }
+}`;
+    for (const members of [
+      'set(): void { this.f = this.g!; }',
+      'set(): void { const g = this.g!; this.f = g; }',
+      'get() { return this.g!; }\n  set(): void { this.f = this.get(); }',
+    ])
+      expect((await check(code(members))).verified).toEqual(['A.m']);
+    expect((await check(code('set(): void { this.f = this.g; }'))).verified).toEqual([]);
+  });
+
   test('an alias of an array with elements that are unsupported', async () => {
     const code = (type: string) => `type T = Array<number | null>;
 export class A {

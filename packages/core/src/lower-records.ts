@@ -27,7 +27,16 @@ import {
   type RecordPath,
   once,
 } from './lowering.js';
-import { fieldArrays, leaves, missingField, mixedElement, padding, propertyKey, refuseKey } from './records.js';
+import {
+  asDeclared,
+  fieldArrays,
+  leaves,
+  missingField,
+  mixedElement,
+  padding,
+  propertyKey,
+  refuseKey,
+} from './records.js';
 import { checked, present, tagValues } from './tagged-unions.js';
 import { platformFile } from './library.js';
 import { numericRefinement } from './numeric-refinement.js';
@@ -43,7 +52,17 @@ export function bindRecord(lowering: Lowering, id: ts.Identifier, fields: NonNul
 }
 
 const missing = (node: ts.Node, field: ts.Symbol | undefined, checker: ts.TypeChecker, other?: string) =>
-  missingField(node, field?.declarations?.[0], checker, !!field && !!(field.flags & ts.SymbolFlags.Optional), other);
+  missingField(
+    node,
+    field?.declarations?.[0],
+    checker,
+    field && {
+      optional: !!(field.flags & ts.SymbolFlags.Optional),
+      type: checker.getTypeOfSymbol(field),
+      changed: !asDeclared(field, checker),
+    },
+    other,
+  );
 
 export const unsupportedCall = (method: string) =>
   `Array method ${method} is unsupported on an array of objects. Use every, some, find, findIndex, map, reduce or a loop, which can read the fields. The result of filter or slice needs a name, as in const ys = xs.filter(...), if you read more than its length`;
@@ -551,6 +570,9 @@ function effects(lowering: Lowering, value: ts.Expression, scope: Scope, mode: M
   return [lowering.expression(value, scope, mode).expr];
 }
 
+/** The fields with an input. An object in which the called function can read nothing has none. */
+const withInput = (shape: Shape) => shape.filter(({ sort }) => typeof sort === 'string' || leaves('', sort).length > 0);
+
 // A record argument is a record parameter (or nested field) with at least the
 // expected fields, or a fresh literal. Literal values are lowered in source
 // order, then arranged in parameter order. The defaults are in the pattern of
@@ -560,13 +582,14 @@ function effects(lowering: Lowering, value: ts.Expression, scope: Scope, mode: M
 export function recordArgument(
   lowering: Lowering,
   arg: ts.Expression,
-  shape: Shape,
+  all: Shape,
   scope: Scope,
   mode: Mode,
   pattern?: ts.BindingName,
   unread: Expr[] = [],
 ): Expr[] {
   const loc = location(arg);
+  const shape = withInput(all);
   const element = (name: string) =>
     pattern && ts.isObjectBindingPattern(pattern) ? pattern.elements.find((e) => propertyKey(e) === name) : undefined;
   const absent: Typed = { sort: 'undefined', expr: { kind: 'literal', value: undefined, loc } };
@@ -612,7 +635,7 @@ export function recordArgument(
     return guarded(value, needed, onlyIf(path.name, path.when));
   };
   const project = (source: RecordPath, want: Shape): Expr[] =>
-    want.flatMap(({ name, sort, when }) => {
+    withInput(want).flatMap(({ name, sort, when }) => {
       if (typeof sort === 'string') return [scalar(source, name, sort, when)];
       const field = typeof source.sort === 'string' ? undefined : source.sort.find((f) => f.name === name);
       if (!field) return fail(arg, `The type of the argument needs a field ${name} of a supported type`);
@@ -623,13 +646,15 @@ export function recordArgument(
   if (source) {
     unread.push(...reached(lowering, source, loc));
     // No input proves that the element is there if the called function reads none of its keys.
-    if (source.index && !leaves('', shape).length) unread.push(existing(source, loc));
+    if (source.index && !shape.length) unread.push(existing(source, loc));
     return project(source, shape);
   }
   if (!ts.isObjectLiteralExpression(arg)) return fail(arg, 'Expected a record parameter or a fresh record literal');
   const values = new Map<string, Expr[]>();
   for (const [name, value] of dataFields(arg)) {
     const field = shape.find((f) => f.name === name);
+    // The default also replaces undefined.
+    if (element(name)?.initializer && isUndefined(lowering, value, scope)) continue;
     if (!field) {
       unread.push(...effects(lowering, value, scope, mode));
       continue;

@@ -110,7 +110,7 @@ test('names an unapproved pack only for a library type in rejected code', async 
   };
   // Neither a comment nor a type of the program with the same name is a library type.
   expect(await run('comment.ts', positive + fn('x: number', 'return positive(x); // not Math'))).toEqual([]);
-  expect(await run('own.ts', 'interface DataView { x: Date }\n' + fn('v: DataView', 'return 1;'))).toEqual([
+  expect(await run('own.ts', 'interface DataView { x: Date }\n' + fn('v: DataView', 'return +v.x;'))).toEqual([
     'date.d.ts',
   ]);
   expect(await run('call.ts', fn('x: number', 'return Math\n.sqrt(x);'))).toEqual(['math.d.ts']);

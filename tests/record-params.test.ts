@@ -187,12 +187,12 @@ export function sum(p: Point): int {
 });
 
 test.each([
-  ['optional record', '{ readonly x?: { readonly y: number } }', 'A nested record cannot be optional'],
-  ['array of index signatures', '{ readonly [k: string]: number }[]', 'Index signatures are unsupported here'],
-  ['__proto__ key', '{ readonly __proto__: number }', 'other than __proto__'],
-  ['empty record', '{}', 'at least one field'],
-])('rejects a record parameter with %s', async (_, type, message) => {
-  const report = await verify([save(`export function f(p: ${type}): number { return 1; }`)]);
+  ['optional record', '{ readonly x?: { readonly y: number } }', 'p.x!.y', 'A nested record cannot be optional'],
+  ['array of index signatures', '{ readonly [k: string]: number }[]', '1', 'Index signatures are unsupported here'],
+  ['__proto__ key', '{ readonly __proto__: number }', 'p.__proto__', 'other than __proto__'],
+  ['empty record', '{}', '1', 'at least one field'],
+])('rejects a record parameter with %s', async (_, type, value, message) => {
+  const report = await verify([save(`export function f(p: ${type}): number { return ${value}; }`)]);
   expect(report.verified).toEqual([]);
   expect(report.diagnostics.map((d) => d.message).join('\n')).toContain(message);
 });
@@ -236,15 +236,6 @@ export function forwarded(q) { return f(q); }
     ['Precondition failed calling f', 25],
   ]);
   expect(report.diagnostics[0]).toMatchObject({ counterexample: { 'p.x': '0', $result: '0' } });
-});
-
-test.each([
-  ['interface Base { readonly x: number }\ninterface P extends Base { readonly y: number }', 'without extends'],
-  ['interface P { readonly x: number }\ninterface P { readonly y: number }', 'merged declarations'],
-])('rejects record interface %#', async (declarations, message) => {
-  const report = await verify([save(`${declarations}\nexport function f(p: P): number { return 1; }`)]);
-  expect(report.verified).toEqual([]);
-  expect(report.diagnostics.map((d) => d.message).join('\n')).toContain(message);
 });
 
 test.each([

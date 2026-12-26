@@ -8,7 +8,7 @@ import { newCollection } from './lower-collections.js';
 import { newDate } from './lower-dates.js';
 import { fieldPath, guardOf, input, objectPath, presence } from './lower-objects.js';
 import { bindRecord, changedRecord, ofRecord, recordLocal } from './lower-records.js';
-import { createdLocal } from './record-results.js';
+import { chained, createdLocal } from './record-results.js';
 import { splitLocal, splitPattern } from './lower-strings.js';
 import { storedTypeof, typeofLocal } from './lower-unknown.js';
 import { contract, convert, executable, numericDeclaration, type Lowering } from './lowering.js';
@@ -73,13 +73,15 @@ export function variables(lowering: Lowering, list: ts.VariableDeclarationList, 
     // The first element does not show that others can be null or undefined, so the declared type decides.
     const plain = arraySort(note, checker, policy, 'parameter');
     const target = plain && isNullable(elementSort(plain)) ? plain : arraySort(note, checker, policy);
-    const array = !ghost && arrayValue(lowering, d.initializer, scope, executable, target);
+    const before: Stmt[] = [];
+    const array =
+      !ghost && arrayValue(lowering, d.initializer, scope, executable, target, false, chained(lowering, scope, before));
     if (array) {
       scalarOnly(false);
       if (flags !== ts.NodeFlags.Const) fail(d, 'Array locals must be const');
       if (lowering.nullable) refuseAny(d, checker);
       scope.set(name, array.sort);
-      return [{ loc: location(d), kind: 'const', name, expr: array.expr } as Stmt];
+      return [...before, { loc: location(d), kind: 'const', name, expr: array.expr } as Stmt];
     }
     const initial = lowering.expression(d.initializer, scope, ghost ? contract : executable, {
       bind: !ghost && !d.type && flags === ts.NodeFlags.Const ? name : undefined,

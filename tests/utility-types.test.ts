@@ -99,7 +99,7 @@ test.each([
   [
     'an optional name that every object has',
     't: Partial<{ toString: string }>',
-    '1',
+    't.toString === undefined ? 1 : 2',
     'Every object has a member toString',
   ],
   ['an argument without the field', "t: Omit<{ a: int; n?: int }, 'n'>", 'optional(t)', 'needs a field n'],
@@ -123,11 +123,10 @@ test('a type of the project with the name of a utility type is another type', as
   const report = await verify([
     save(`import type { int } from '@rattlescript/core';
 type Pick<T, K> = { x: K; other: T };
-/** @ensures true */
+/** @ensures result === 'x' */
 export function f(s: Pick<{ x: int }, 'x'>): string { return s.x; }`),
   ]);
-  expect(report.verified).toEqual([]);
-  expect(messages(report).join('\n')).toContain('found Pick');
+  expect(report).toEqual({ verified: ['f'], diagnostics: [] });
 });
 
 test('a package function can take a record that Readonly protects', async () => {

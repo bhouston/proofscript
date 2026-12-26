@@ -34,7 +34,7 @@ import {
   type TypedPlace,
 } from './field-types.js';
 import { bindingOf, bindingsOf, isGlobal, namesOf } from './scopes.js';
-import { extensionOf, javascriptFile } from './extensions.js';
+import { extensionOf, importedScript, relativePath } from './extensions.js';
 import { nullableDomain } from './null-guard.js';
 import { integerDomain } from './numeric-refinement.js';
 import { isEnumValue } from './refused-features.js';
@@ -443,20 +443,15 @@ function contradiction(file: ts.SourceFile, key: string) {
   return values.every(notNumber) ? values[0] : undefined;
 }
 
-const relativeModule = { test: (path: string) => /^\.\.?\//.test(path) && javascriptFile.test(path) };
-
 // The module and exported name behind a named import from a relative file.
 function importedName(file: ts.SourceFile, name: string) {
   for (const node of file.statements) {
     if (!ts.isImportDeclaration(node) || !ts.isStringLiteral(node.moduleSpecifier)) continue;
     const bindings = node.importClause?.namedBindings;
-    if (!bindings || !ts.isNamedImports(bindings) || !relativeModule.test(node.moduleSpecifier.text)) continue;
+    if (!bindings || !ts.isNamedImports(bindings)) continue;
     const binding = bindings.elements.find((item) => item.name.text === name);
-    if (binding)
-      return {
-        path: resolve(dirname(file.fileName), node.moduleSpecifier.text),
-        name: (binding.propertyName ?? binding.name).text,
-      };
+    const path = binding && importedScript(file.fileName, node.moduleSpecifier.text);
+    if (path) return { path, name: (binding.propertyName ?? binding.name).text };
   }
 }
 
@@ -517,7 +512,7 @@ function typedefFile(ref: ClassRef) {
   if (!type || !ts.isJSDocTypeExpression(type) || !ts.isImportTypeNode(type.type)) return;
   const { argument, qualifier } = type.type;
   if (qualifier?.getText() !== ref.name || !ts.isLiteralTypeNode(argument)) return;
-  return resolve(dirname(ref.file.fileName), (argument.literal as ts.StringLiteral).text);
+  return importedScript(ref.file.fileName, (argument.literal as ts.StringLiteral).text);
 }
 
 // The `@import` tags at the top level of a file.
@@ -623,8 +618,6 @@ export class Methods {
     for (const node of imports) {
       if (!(ts.isImportDeclaration(node) || ts.isJSDocImportTag(node)) || !ts.isStringLiteral(node.moduleSpecifier))
         continue;
-      const path = node.moduleSpecifier.text;
-      if (!relativeModule.test(path)) continue;
       const bindings = node.importClause?.namedBindings;
       const binding =
         bindings && ts.isNamedImports(bindings) ? bindings.elements.find((item) => item.name.text === name) : undefined;
@@ -633,8 +626,9 @@ export class Methods {
         : node.importClause?.name?.text === name
           ? 'default'
           : undefined;
-      if (!exported) continue;
-      const found = exportedDeclaration(this.load(resolve(dirname(file.fileName), path)), exported, match);
+      const path = exported && importedScript(file.fileName, node.moduleSpecifier.text);
+      if (!path) continue;
+      const found = exportedDeclaration(this.load(path), exported, match);
       if (found) return stable(found);
     }
   }
@@ -673,8 +667,8 @@ export class Methods {
       if (!item) continue;
       const local = (item.propertyName ?? item.name).text;
       if (!s.moduleSpecifier) return this.moduleNumber(source, local, inner, new Set());
-      if (!ts.isStringLiteral(s.moduleSpecifier) || !relativeModule.test(s.moduleSpecifier.text)) return;
-      return this.exportedNumber(resolve(dirname(path), s.moduleSpecifier.text), local, inner);
+      const module = ts.isStringLiteral(s.moduleSpecifier) && importedScript(path, s.moduleSpecifier.text);
+      return module ? this.exportedNumber(module, local, inner) : undefined;
     }
   }
 
@@ -889,16 +883,17 @@ export class Methods {
       const { moduleSpecifier } = ts.findAncestor(from, ts.isImportDeclaration)!;
       const { text } = moduleSpecifier as ts.StringLiteral;
       // The classes of a package do not derive from those of the program.
-      if (!/^\.\.?\//.test(text)) return false;
+      if (!relativePath(text)) return false;
       const exported = ts.isImportSpecifier(from)
         ? (from.propertyName ?? from.name).text
         : ts.isImportClause(from)
           ? 'default'
           : name.text;
       try {
-        cls = this.consult(() =>
-          exportedDeclaration(this.load(resolve(dirname(file.fileName), text)), exported, ts.isClassDeclaration),
-        );
+        const path = importedScript(file.fileName, text);
+        cls = path
+          ? this.consult(() => exportedDeclaration(this.load(path), exported, ts.isClassDeclaration))
+          : undefined;
       } catch {}
     }
     // An export under another name, or one of a third module, may be any class.
@@ -1389,8 +1384,7 @@ export class Methods {
         if (name !== key) continue;
         const first = misfitOf(node, misfits);
         if (!first || this.mayHold(object, cls) !== true) continue;
-        const line = file.getLineAndCharacterOfPosition(node.getStart()).line + 1;
-        return `Field ${key} is given a value of another type in line ${line}: ${first.message}`;
+        return `Field ${key} is given a value of another type in ${this.place(node)}: ${first.message}`;
       }
     }
     return this.checked?.wrongStore?.(cls, key);
@@ -1404,13 +1398,19 @@ export class Methods {
     return [...this.filesOf(cls)].flatMap((file) => placesOf(file).get(key) ?? []);
   }
 
+  // The line of a node, for a message about the checked file.
+  private place(node: ts.Node) {
+    const file = node.getSourceFile();
+    const line =
+      this.checked?.line(file, node.getStart()) ?? file.getLineAndCharacterOfPosition(node.getStart()).line + 1;
+    return `line ${line}` + (this.roots.includes(file) ? '' : ` of ${shortName(file)}`);
+  }
+
   // How to settle that the class of a receiver is unknown.
   private resolveReceiver(node: ts.Node, object: ts.Expression) {
-    const file = node.getSourceFile();
-    const { line } = file.getLineAndCharacterOfPosition(node.getStart());
     const name = object.getText();
     return (
-      `The assignment to ${node.getText()} in line ${line + 1} may reach this field, because the class of ${name} is unknown. ` +
+      `The assignment to ${node.getText()} in ${this.place(node)} may reach this field, because the class of ${name} is unknown. ` +
       (name === 'this' ? 'Use an arrow function here' : `Declare the type of ${name} with a class that can be found`)
     );
   }
@@ -1555,8 +1555,8 @@ export class Methods {
   // file imports can show that, also if it is another name that the file imports from there.
   private shownNumber({ file, name }: ClassRef, type: ts.TypeNode | undefined, seen: readonly ts.Node[]): boolean {
     const shows = (from: ts.SourceFile, module: ts.Expression | undefined, name: string, paths: string[]): boolean => {
-      if (!module || !ts.isStringLiteral(module) || !relativeModule.test(module.text)) return false;
-      const path = resolve(dirname(from.fileName), module.text);
+      const path = module && ts.isStringLiteral(module) && importedScript(from.fileName, module.text);
+      if (!path) return false;
       const target = paths.includes(path) ? undefined : this.known(() => this.load(path));
       if (!target) return false;
       const ref = { file: target, name };

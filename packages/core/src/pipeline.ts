@@ -708,7 +708,7 @@ function classInputs(
   const wrongStore = wrongStores(
     program,
     [...running].flatMap((file) => program.getSourceFile(file) ?? []),
-    (path) => (generated.has(path) ? path.slice(0, -'.js'.length) : path),
+    (path) => generated.get(path)?.source.fileName ?? path,
     (loc) => parsedSource(loc.file)?.original({ ...loc, message: '' }) ?? loc,
   );
   return { diagnostics, classes: { roots, generated, globals, distrusted, wrongStore } };

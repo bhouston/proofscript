@@ -3,6 +3,7 @@ import ts from 'typescript';
 import { javascriptFile, methodFile } from './extensions.js';
 import { methodContracts } from './jsdoc.js';
 import { withNumericTypes } from './jsdoc-numeric.js';
+import type { ClassInputs } from './load-program.js';
 import { libraryTypes, type Libraries } from './library.js';
 import { undoneChecks } from './undone-checks.js';
 import { locate } from './unsupported.js';
@@ -113,10 +114,17 @@ export class MethodSources {
      * empty, and TypeScript has found every type there. An isolated run has none, and a type that nothing declares can be
      * a class in a file of that name.
      */
-    readonly generated?: ReadonlyMap<string, { text: string }>,
+    readonly generated?: ClassInputs['generated'],
     /** Why a field of a class can hold a value of another type, from the {@link wrongStores} of an ordinary run. */
     readonly wrongStore?: WrongStore,
   ) {}
+
+  /** The line in the file that the user wrote, also for the JavaScript form of a TypeScript file. */
+  line(file: ts.SourceFile, position: number) {
+    const form = this.generated?.get(resolve(file.fileName));
+    const [source, at] = form ? [form.source, form.origin(position)] : [file, position];
+    return source.getLineAndCharacterOfPosition(at).line + 1;
+  }
 
   /** Record the library types that rejected code uses. */
   reject(node: ts.Node) {
@@ -171,7 +179,7 @@ export class MethodSources {
       const { imports: modules } = source as ts.SourceFile & { imports: readonly ts.StringLiteralLike[] };
       const linked = modules.some(({ text }) => text !== core) ? programOf(true) : program;
       const types = linked.getTypeChecker();
-      const line = (offset: number) => file.getLineAndCharacterOfPosition(origin(offset)).line + 1;
+      const line = (offset: number) => this.line(file, origin(offset));
       return misfitsOf(source, types, linked.getSemanticDiagnostics(source), line).map((misfit) => ({
         ...misfit,
         start: origin(misfit.start),
