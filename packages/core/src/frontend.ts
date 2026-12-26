@@ -55,7 +55,15 @@ import {
 import { optionalRead, text } from './lower-strings.js';
 import { namesOf } from './scopes.js';
 import { collectionRead, collectionUpdate } from './lower-collections.js';
-import { bindRecord, changedRecord, checkDefaults, missingBinding, ofRecord, recordValue } from './lower-records.js';
+import {
+  bindRecord,
+  changedRecord,
+  checkDefaults,
+  hasElement,
+  missingBinding,
+  ofRecord,
+  recordValue,
+} from './lower-records.js';
 import { arrayValue, iterate, push, recordCall, reduce, search } from './lower-arrays.js';
 import { assign, variables } from './lower-locals.js';
 import { forLoop, forOf, measure, whileLoop } from './lower-loops.js';
@@ -300,6 +308,7 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
   const { checker, constants, functions, mixed, float64, ghosts, records, methods } = lowering;
   const updated = lowering.updates.get(node);
   if (updated) return updated;
+  if (use.position) return recordCall(lowering, node as ts.CallExpression, scope, mode)!;
   const own = methods?.expression(lowering, node, scope, mode);
   if (own) return own;
   const loc = location(node);
@@ -373,6 +382,8 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
   }
   const always = (value: boolean): Typed => ({ sort: 'boolean', expr: { kind: 'literal', value, loc } });
   if (use.condition && neverMissing(lowering, node, scope)) return always(true);
+  const exists = use.condition && hasElement(lowering, node, scope, mode, true);
+  if (exists) return exists;
   if (
     ts.isBinaryExpression(node) &&
     node.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken &&
@@ -388,6 +399,13 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
       (missing(node.left) && neverMissing(lowering, node.right, scope))
     )
       return always(differs);
+    const [side, other] = missing(node.right) ? [node.left, node.right] : [node.right, node.left];
+    const element = missing(other) && hasElement(lowering, side, scope, mode);
+    if (element) {
+      // The element is undefined, which equals null only with `==`.
+      if (other.kind === ts.SyntaxKind.NullKeyword && node.operatorToken.getText().length === 3) return always(differs);
+      return differs ? element : { sort: 'boolean', expr: { kind: 'unary', op: '!', operand: element.expr, loc } };
+    }
     const nil = (side: ts.Expression) => side.kind === ts.SyntaxKind.NullKeyword;
     const present = nil(node.right)
       ? presence(lowering, node.left)

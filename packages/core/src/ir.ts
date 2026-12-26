@@ -246,6 +246,8 @@ export type Expr = { loc: Location } & (
   | { kind: 'join'; arrays: Expr[]; sort: ArraySort }
   // `name.slice(from, to)`. The positions are safe integers and can be negative.
   | { kind: 'slice'; name: string; from?: Expr; to?: Expr }
+  // The elements of `name` at the positions in the array `at`, which are all inside.
+  | { kind: 'pick'; name: string; at: string }
   // An unaliased local array that the function may mutate. `fresh` creates it
   // from a dense literal; `push` and `store` are the values of the assignments
   // that lower `name.push(...values)` and `name[index] = value`.
@@ -282,6 +284,7 @@ export function mapChildren(e: Expr, f: (child: Expr) => Expr): Expr {
     case 'var':
     case 'length':
     case 'array':
+    case 'pick':
     case 'size':
     case 'collection':
     case 'null':
