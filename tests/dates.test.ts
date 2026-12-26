@@ -64,6 +64,19 @@ test.each([
   ['d: Date', 'return d.getMinutes();', 'Number.isNaN(+d) || result <= 59', 'Number.isNaN(+d) || result <= 58'],
   ['d: Date', 'return d.getDay() * -1;', 'Number.isNaN(result) || result <= 0', 'Number.isNaN(result) || result < 0'],
   ['d: Date', 'return d.getDay() * -1;', '!Object.is(result, 0)', '!Object.is(result, -0)'],
+  [
+    'd: Date',
+    'return -d.getMonth();',
+    'Number.isNaN(result) || (result >= -11 && !Object.is(result, 0))',
+    'result > -11',
+  ],
+  // A division by the negated getter is calculated for each month, which spares the solver the rounding.
+  [
+    't: number, d: Date',
+    'const m = d.getUTCMonth(); return m === 8 ? 2 / -m : 77.25;',
+    'result === -0.25 || result === 77.25',
+    'result === 0.25 || result === 77.25',
+  ],
   // new Date(x) clips a number and copies a Date.
   ['', 'return +new Date(-1.9);', 'result === -1', 'result === -2'],
   ['', 'return +new Date(-0.5);', 'Object.is(result, 0)', 'Object.is(result, -0)'],

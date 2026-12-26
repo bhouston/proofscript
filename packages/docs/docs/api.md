@@ -82,7 +82,7 @@ Every solver attempt has two limits. Reaching either one can make a check inconc
 
 Use `queryResourceLimit` to give a hard query more work, or to fail faster. It applies to the main attempt at each query. Sampling, retries and the [search for a simple counterexample](diagnostics.md#read-a-model) have fixed limits. Z3 counts a resource unit for each internal step, so checking the same function with the same options stops at the same point, however fast or busy the machine is and whatever else is checked. The count for a query can change with another Z3 version.
 
-`queryTimeoutMs` applies to every attempt and stops a solver that hangs. A low value makes the result depend on the machine.
+`queryTimeoutMs` applies to every attempt. A low value makes the result depend on the machine. Some steps of Z3 look at neither limit. If an attempt runs on for half the time limit more, but at least five seconds, the checker stops the solver. That function is then inconclusive, with `The solver did not stop at its time limit`, and the others are still checked.
 
 The solver can also run out of memory, at 1 GB. That function is then inconclusive, and the others are still checked. Counterexamples found before that point are reported without the search for simpler values.
 

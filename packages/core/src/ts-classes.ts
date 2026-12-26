@@ -1,5 +1,6 @@
 import ts from 'typescript';
-import { knownNumericType } from './jsdoc-numeric.js';
+import { arrayType } from './declared-sorts.js';
+import { knownNumericType, numericAnnotationName } from './jsdoc-numeric.js';
 import { contractClass, inert, isStaticMember } from './methods.js';
 import { memberKey, moduleWrites } from './module-writes.js';
 import { resolveSymbol } from './module-scope.js';
@@ -195,6 +196,19 @@ export function classesAsJavaScript(
     if (doc) edits.push({ start: doc.end - 2, end: doc.end - 2, text: '\n' + lines + ' ' });
     else edits.push({ start: node.getStart(), end: node.getStart(), text: '\n/**\n' + lines + ' */\n' });
   }
+  // The names of the program have symbols. The numeric types mean the same in every file.
+  function annotation(node: ts.TypeNode, same: ts.TypeNode | undefined) {
+    const array = arrayType(same, checker);
+    if (!array || array.type === same) return type(node);
+    const { element, readonly } = array;
+    // A class in another file or in a namespace can share the name of one here.
+    const alias = ts.findAncestor(element, ts.isTypeAliasDeclaration);
+    const here = alias ? alias.parent === program : element.getSourceFile() === program;
+    const known = ts.isToken(element) || (ts.isTypeReferenceNode(element) && here);
+    const name = numericAnnotationName(element, checker) ?? (known ? type(element) : undefined);
+    if (!name) return type(node);
+    return readonly ? `readonly ${name}[]` : ts.isArrayTypeNode(array.type) ? `${name}[]` : `Array<${name}>`;
+  }
   const typeOnly = new Set([
     ts.SyntaxKind.PublicKeyword,
     ts.SyntaxKind.PrivateKeyword,
@@ -240,13 +254,16 @@ export function classesAsJavaScript(
       // An inert class has only fields, methods, constructors and accessors.
       const method = member as ts.MethodDeclaration | ts.ConstructorDeclaration | ts.AccessorDeclaration;
       const tags: string[] = [];
-      for (const param of method.parameters) {
+      const same = (program.statements[source.statements.indexOf(cls)] as ts.ClassDeclaration).members[
+        cls.members.indexOf(member)
+      ] as typeof method;
+      for (const [i, param] of method.parameters.entries()) {
         if (!param.type) continue;
-        tags.push('@param {' + type(param.type) + '} ' + param.name.getText());
+        tags.push('@param {' + annotation(param.type, same.parameters[i]!.type) + '} ' + param.name.getText());
         remove(param.type, param.type.getFullStart() - 1);
       }
       if (method.type) {
-        tags.push('@returns {' + type(method.type) + '}');
+        tags.push('@returns {' + annotation(method.type, same.type) + '}');
         remove(method.type, method.type.getFullStart() - 1);
       }
       document(method, tags);

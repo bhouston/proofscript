@@ -173,6 +173,27 @@ test('a crash of Z3 while a check starts is an inconclusive result', async () =>
   expect(report.diagnostics).toMatchObject([{ message: expect.stringContaining('The solver ran out of memory') }]);
 });
 
+// Some steps of Z3 look at neither the resource limit nor the time limit.
+test('a check that does not end is stopped after its time limit, and leaves one function inconclusive', async () => {
+  control.megabytes = 1000;
+  control.inject = (_, em) => {
+    control.inject = undefined;
+    const { ccall } = em;
+    let checks = 0;
+    // The thread of the second check never answers.
+    em.ccall = (name: string, ...rest: unknown[]) =>
+      name === 'async_Z3_solver_check_assumptions' && ++checks === 2 ? undefined : ccall(name, ...rest);
+  };
+  const file = save(light('stuck', 'result >= 0') + light('later', 'result >= 0') + light('wrong', 'result >= 5'));
+  const report = await verify([file], { queryTimeoutMs: 1000 });
+  expect(report.verified).toEqual(['later']);
+  expect(report.diagnostics.map((d) => d.message)).toEqual([
+    'Inconclusive solver result for Missing return. The solver did not stop at its time limit while checking stuck. A smaller function may help',
+    'Postcondition failed',
+  ]);
+  expect(control.modules).toBe(2);
+}, 30_000);
+
 // End the module as Emscripten does when native code calls abort().
 function abort(em: Api['em']): never {
   em.onAbort('native code called abort()');

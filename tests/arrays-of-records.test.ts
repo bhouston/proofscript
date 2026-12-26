@@ -675,7 +675,9 @@ export class C {
 }`;
   const report = await verify([save(method, 'js')], { isolated: true });
   expect(report.verified).toEqual([]);
-  expect(report.diagnostics.map((d) => d.message)).toContain('Expected a parameter with a supported JSDoc type');
+  expect(report.diagnostics.map((d) => d.message)).toContainEqual(
+    expect.stringContaining('Arrays of S are unsupported here'),
+  );
 });
 
 test('checked exports check every element and field', async () => {
