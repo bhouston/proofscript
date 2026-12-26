@@ -362,7 +362,7 @@ export function functionCall(lowering: Lowering, node: ts.CallExpression, scope:
   if (target.uncallable)
     fail(
       node,
-      `Write the call of ${target.fn.name} as a statement of its own or after return, so that it can be proved unreachable`,
+      `Write the call of ${target.fn.name} as a statement of its own, after return or as a branch of a conditional, so that it can be proved unreachable`,
     );
   if (target.fn.lemma) {
     if (!use.lemma) fail(node, 'Call a lemma only as a standalone proof statement');

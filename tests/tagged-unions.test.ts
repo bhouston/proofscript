@@ -162,12 +162,20 @@ test.each([
   ],
   ['s satisfies never; return 5n;', '(s as never) satisfies never; return 5n;'],
   ['return s satisfies never;', 'return s as never satisfies never;'],
+  ['const r = no(s); return r;', 'const r = no(s as never); return r;'],
+  ['let r = 0n; r = no(s); return r;', 'let r = 0n; r = no(s as never); return r;'],
+  ['return 1n + (n > 1n ? no(s) : no(s));', 'return 1n + (n > 1n ? no(s as never) : no(s as never));'],
+  ['throw new Error(`no ${s satisfies never}`);', 'throw new Error(`no ${(s as never) satisfies never}`);'],
+  ["throw new Error('no ' + JSON.stringify(s));", 'const t: never = s as never; throw new Error(JSON.stringify(t));'],
+  ['throw new Error(`no ${(s as any).kind}`);', 'throw new Error(no(s as never));'],
+  ['void (s satisfies never); return 5n;', 'void ((s as never) satisfies never); return 5n;'],
+  ['return s;', 'return (s as never) satisfies never;'],
 ])('proves that { %s } cannot run', async (unreachable, claimed) => {
   const text = (last: string, second = "case 'b': return 2n;") =>
     `${helper}/** @ensures result === (s.kind === 'a' ? s.v : 2n) */
-export function f(s: Two): bigint { switch (s.kind) { case 'a': return s.v; ${second} default: { ${last} } } }
+export function f(s: Two, n: bigint): bigint { switch (s.kind) { case 'a': return s.v; ${second} default: { ${last} } } }
 /** @ensures result === (s.kind === 'a' ? s.v : 2n) */
-export function g(s: Two): bigint { if (s.kind === 'a') return s.v; ${second.replace("case 'b':", "if (s.kind === 'b')")} ${last} }`;
+export function g(s: Two, n: bigint): bigint { if (s.kind === 'a') return s.v; ${second.replace("case 'b':", "if (s.kind === 'b')")} ${last} }`;
   expect(await check(text(unreachable))).toEqual({ verified: ['f', 'g'], messages: [] });
   // TypeScript accepts the cast although a case is missing.
   expect(await check(text(claimed, ''))).toEqual({ verified: [], messages: [never, never] });
@@ -183,6 +191,41 @@ test.each([
   const text = (given: string) => `${helper}/** @ensures ${given} */\nexport function f(s: Two): bigint { ${body} }`;
   expect(await check(text(post))).toEqual({ verified: ['f'], messages: [] });
   expect(await check(text(`!(${post})`))).toEqual({ verified: [], messages: ['Postcondition failed'] });
+});
+
+test.each([
+  ["s.kind === 'a' ? s.v : s.kind === 'b' ? 2n : no(s)", "s.kind === 'a' ? s.v : no(s as never)"],
+  ["s.kind !== 'a' ? (s.kind !== 'b' ? no(s) : 2n) : s.v", "s.kind !== 'a' ? no(s as never) : s.v"],
+  ["0n + (s.kind === 'a' ? s.v : s.kind === 'b' ? 2n : no(s))", "0n + (s.kind === 'b' ? 2n : no(s as never))"],
+])('proves that a branch of %s cannot run', async (unreachable, claimed) => {
+  const text = (value: string, post = "s.kind === 'a' ? s.v : 2n") =>
+    `${helper}/** @ensures result === (${post}) */\nexport function f(s: Two): bigint { return ${value}; }`;
+  expect(await check(text(unreachable))).toEqual({ verified: ['f'], messages: [] });
+  expect(await check(text(unreachable, '2n'))).toEqual({ verified: [], messages: ['Postcondition failed'] });
+  expect(await check(text(claimed))).toEqual({ verified: [], messages: [never] });
+});
+
+test('proves it for each element of an array', async () => {
+  const text = (value: string) =>
+    `${helper}/** @ensures result.length === xs.length */
+export function f(xs: readonly ('a' | 'b')[]): readonly number[] { return xs.map((x) => (x === 'a' ? 1 : ${value})); }`;
+  expect(await check(text("x === 'b' ? 2 : no(x)"))).toEqual({ verified: ['f'], messages: [] });
+  expect(await check(text('no(x as never)'))).toEqual({ verified: [], messages: [never] });
+});
+
+test('proves it in a method of a class', async () => {
+  const text = (body: string) =>
+    `${helper}/** @invariant this.n >= 0 */
+export class K { n = 0;
+/** @ensures result === (k === 'a' ? 1 : 2) */
+f(k: 'a' | 'b'): number { ${body} } }`;
+  const good = { verified: ['K.constructor', 'K.f'], messages: [] };
+  expect(await check(text("if (k === 'a') return 1; if (k === 'b') return 2; return no(k);"))).toEqual(good);
+  expect(await check(text("return k === 'a' ? 1 : k === 'b' ? 2 : no(k);"))).toEqual(good);
+  expect((await check(text("return k === 'a' ? 1 : k === 'b' ? 1 : no(k);"))).messages).toEqual([
+    'Postcondition failed',
+  ]);
+  expect((await check(text("return k === 'a' ? 1 : no(k as never);"))).verified).toEqual(['K.constructor']);
 });
 
 test('a function with a parameter of type never is counted as not checked', async () => {
@@ -218,10 +261,12 @@ test('a function with a parameter of type never is counted as not checked', asyn
 });
 
 test('a function with a parameter of type never has no contract and no value', async () => {
-  const text = (body: string) =>
-    `${helper}export function f(s: Two): bigint { if (s.kind === 'a') return 1n; if (s.kind === 'b') return 2n; ${body} }`;
-  const place = 'Write the call of no as a statement of its own or after return, so that it can be proved unreachable';
-  expect(await check(text('const n: bigint = no(s); return n;'))).toEqual({ verified: [], messages: [place] });
+  // The right side of an operator that can skip it.
+  const place =
+    'Write the call of no as a statement of its own, after return or as a branch of a conditional, so that it can be proved unreachable';
+  expect(
+    await check(`${helper}export function f(k: 'a' | 'b'): boolean { return k === 'a' || k === 'b' || no(k); }`),
+  ).toEqual({ verified: [], messages: [place] });
   expect(await check('/** @ensures result === 1 */\nexport function f(x: never): number { return 1; }')).toEqual({
     verified: [],
     messages: ['A function with a parameter of type never cannot have a contract, because no value has that type'],
