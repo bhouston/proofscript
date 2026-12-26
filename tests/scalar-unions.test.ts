@@ -326,7 +326,6 @@ test.each([
   ['x: string | number', 'number', 'return Number(x);', test1('Number(x)')],
   ['x: string | int', 'number', 'return 0;', 'Use a numeric annotation directly, without aliases or unions'],
   ['p: { a: uint8 | string }', 'number', "return p.a === '' ? 0 : 1;", 'Use a numeric annotation directly'],
-  ['x: string | Date', 'number', 'return 0;', 'Date is unsupported'],
   ['x: string | symbol', 'number', 'return 0;', 'Expected bigint, number, boolean or string'],
   ['x: number | `a${string}`', 'number', 'return 0;', here],
   ['x: number | { readonly a: number }', 'number', 'return 0;', 'Expected bigint, number, boolean or string'],
@@ -633,6 +632,35 @@ test.each([
 
 const element =
   'A field with different scalar types, such as string | number, or with only null or undefined is unsupported in an array of objects';
+test('a returned or compared element has no value for a field with different types', async () => {
+  const functions = `${classes}
+/** @ensures result === undefined || result.size > 1 */
+export function big(items: readonly Item[]): Item | undefined { return items.find((it) => it.size > 1); }
+/** @ensures result.length <= items.length */
+export function rest(items: readonly Item[]): readonly Item[] { return items.slice(1); }
+/** @ensures !result || Object.is(items[0].size, items[1].size) */
+export function same(items: readonly Item[]): boolean { return items.length > 1 && items[0] === items[1]; }
+`;
+  const verified = ['gapOf', 'valueOf', 'big', 'rest', 'same'];
+  expect(await check(functions)).toEqual({ verified, messages: [] });
+  for (const [ensures, body] of [
+    ['true', 'const hit = big(items); return hit !== undefined && hit.gap === 1;'],
+    ['true', 'const hit = big(items); if (!hit) return false; const { gap } = hit; return gap === 1;'],
+    ['true', 'const all = rest(items); return all.some((it) => it.gap === 1);'],
+    ['!result || items[0].gap === items[1].gap', 'return items.length > 1 && items[0] === items[1];'],
+  ])
+    expect(
+      await check(
+        `${functions}/** @ensures ${ensures} */\nexport function f(items: readonly Item[]): boolean { ${body} }`,
+      ),
+      body,
+    ).toEqual({ verified, messages: [element] });
+  const only = 'type Gap = { readonly gap: number | string };\n';
+  expect(await check(`${only}export function f(): Gap | undefined { return undefined; }`)).toEqual({
+    verified: [],
+    messages: [element],
+  });
+});
 test.each([
   [`return ${find}?.gap === 1;`, element],
   ['return items.some((it) => it.gap === 1);', element],
@@ -646,4 +674,109 @@ test.each([
   );
   expect(verified).toEqual(['gapOf', 'valueOf']);
   expect(messages).toEqual([expect.stringContaining(message)]);
+});
+
+// A field with only null or undefined, or with one of several types, in the other forms of a record.
+const nested = `type P = { x: null; y?: undefined; u: string | number; n: number };
+type Keys = { [key: string]: null };
+type Item = { id: number; size: number };
+/** @ensures p === null || result */
+function isNull(p: { x: null } | null): boolean { return p === null || p.x === null; }
+/** @ensures result === p.v.length */
+function long(p: { v: string }): number { return p.v.length; }
+/** @ensures result === undefined || result.size > 1 */
+function big(items: readonly Item[]): Item | undefined { return items.find((it) => it.size > 1); }
+`;
+test.each([
+  // A record that can be missing.
+  ['p: P | null', 'boolean', 'return p === null || p.x === null;', 'result'],
+  ['p?: P', 'null | number | undefined', 'return p?.x;', 'p === undefined ? result === undefined : result === null'],
+  ['p?: P', 'boolean', 'return p?.y === undefined;', 'result'],
+  ['p: P | null', 'string | number', "return p?.u ?? 'none';", "p !== null || result === 'none'"],
+  ['p: P | null', 'number | undefined', 'const n = p?.n; return n;', 'p !== null || result === undefined'],
+  ['p: P', 'boolean', 'return isNull(p) && isNull({ x: null });', 'result'],
+  // The key of an index signature.
+  ['m: Keys', 'boolean', 'return m.a === null;', 'm.a === null ? result : m.a === undefined && !result'],
+  ['m: { [key: string]: null; x: null }', 'boolean', 'return isNull(m);', 'result'],
+  [
+    'm: Record<string, string | number>',
+    'string | number',
+    "return m.a ?? 'none';",
+    "m.a !== undefined || result === 'none'",
+  ],
+  [
+    'm: Record<string, string | number>',
+    'number',
+    "return typeof m.a === 'string' ? long({ v: m.a }) : -1;",
+    "typeof m.a === 'string' ? result >= 0 : result === -1",
+  ],
+  // An element that a function returns.
+  [
+    'items: readonly Item[]',
+    'number',
+    'const hit = big(items); const size = hit?.size; return size === undefined ? 0 : size;',
+    'result === 0 || result > 1',
+  ],
+  // An argument with a member of a union.
+  [
+    "t: { k: 'a'; v: string } | { k: 'b'; v: number } | { k: 'c'; v?: undefined }",
+    'number',
+    "return t.k === 'a' ? long(t) : 0;",
+    "t.k !== 'a' || result === t.v.length",
+  ],
+])('in records that can be missing and other forms: f(%s): %s { %s }', async (params, result, body, ensures) => {
+  const text = (given: string) =>
+    `${nested}/** @ensures ${given} */\nexport function f(${params}): ${result} { ${body} }`;
+  const verified = ['isNull', 'long', 'big'];
+  expect(await check(text(ensures))).toEqual({ verified: [...verified, 'f'], messages: [] });
+  expect(await check(text(`!(${ensures})`))).toEqual({ verified, messages: ['Postcondition failed'] });
+});
+
+test.each([
+  ['p: P | null', 'return p!.x === null;', 'p can be null'],
+  ['p?: P', 'const n = p?.n; return n! > 0;', 'n can be undefined'],
+  // A key that is missing is not proved to be there.
+  ['m: Keys', 'return isNull({ x: m.x });', 'm.x can be something other than null'],
+  ['m: Record<string, string>', 'return long({ v: m.v }) > 0;', 'm.v can be undefined'],
+  [
+    'm: Record<string, string | number>',
+    'return long({ v: m.v as string }) > 0;',
+    'm.v can be something other than string',
+  ],
+  ['m: Record<string, any>', 'return long({ v: m.v }) > 0;', 'Expected string, got a value that can have another type'],
+  ['m: { [key: string]: any; v: any }', 'return long(m) > 0;', 'The type of the argument needs a field v'],
+  ['p: { x: null; d: Date }', 'return +p.d > 0;', 'Date is supported only in parameters of top-level functions'],
+  [
+    't: { ok: true; err: null } | { ok: false; err: string } | null',
+    'return t === null;',
+    'A union of object types is supported only as the whole type',
+  ],
+])('refuses f(%s) { %s } in these forms', async (params, body, message) => {
+  const { verified, messages } = await check(`${nested}export function f(${params}): boolean { ${body} }`);
+  expect(verified).not.toContain('f');
+  expect(messages).toEqual([expect.stringContaining(message)]);
+});
+
+test('checked exports test these forms', async () => {
+  const { outputs, diagnostics } = await compile(
+    [
+      fixture(`export function p(p: { x: null; y?: undefined } | null): boolean { return p === null || p.x === null; }
+export function k(m: { [key: string]: null }): boolean { return m.a === null; }`),
+    ],
+    { checkedExports: true },
+  );
+  expect(diagnostics).toEqual([]);
+  const { p, k } = await load(outputs[0]!.javascript);
+  expect([p!(null), p!({ x: null }), k!({ a: null }), k!({})]).toEqual([true, true, true, false]);
+  for (const x of [undefined, {}, { x: 1 }, { x: null, y: null }]) expect(() => p!(x)).toThrow();
+  for (const m of [{ a: 1 }, null]) expect(() => k!(m)).toThrow();
+});
+
+test('compares the length and the characters of a string in a record', async () => {
+  const text = (length: number) => `/** @ensures !result || p.name.length === ${length} */
+export function f(p: { readonly name: string }): boolean { return p.name.length === 3 && p.name[0] === 'a'; }
+/** @ensures !result || items[0].name.length !== 0 */
+export function g(items: readonly { readonly name: string }[]): boolean { return items.length > 0 && items[0].name.length !== 0; }`;
+  expect(await check(text(3))).toEqual({ verified: ['f', 'g'], messages: [] });
+  expect(await check(text(4))).toEqual({ verified: ['g'], messages: ['Postcondition failed'] });
 });

@@ -282,6 +282,69 @@ describe('postconditions', () => {
       }),
     ).toThrow('after invalid argument p.min.v');
   });
+  test('a result can be an element of an array of objects, or an array of them', async () => {
+    const { messages, load } = await build({
+      'main.ts': `
+        import { touch } from 'acme';
+        interface Item { readonly v: bigint }
+        /** @ensures found: result === undefined || result.v > 0n */
+        export function hit(items: readonly Item[]): Item | undefined {
+          const p = items.find((x) => x.v > 0n);
+          const n = items.length > 0 ? touch(items[0].v) : 0n;
+          return p;
+        }
+        /** @ensures all: result.every((r) => r.v > 0n) && result.length <= items.length */
+        export function kept(items: readonly Item[]): Item[] {
+          const n = items.length > 0 ? touch(items[0].v) : 0n;
+          return items.filter((x) => x.v > 0n);
+        }`,
+      'node_modules/acme/package.json': '{"name":"acme","version":"1.0.0","type":"module","types":"./index.d.ts"}',
+      // It changes the objects behind the back of the proof.
+      'node_modules/acme/index.js': 'export const touch = (v) => (globalThis.touched?.(), v);',
+      'node_modules/acme/index.d.ts': '/** @ensures true */\nexport declare function touch(v: bigint): bigint;',
+    });
+    expect(messages).toEqual([]);
+    const { hit, kept } = await load();
+    const [low, high] = [{ v: 0n }, { v: 5n }];
+    expect(hit([])).toBe(undefined);
+    expect(hit([low, high])).toBe(high);
+    expect(kept([low, high, high])).toEqual([high, high]);
+    const during = (run: () => void, call: () => unknown) => {
+      Object.assign(globalThis, { touched: run });
+      try {
+        return call();
+      } finally {
+        Object.assign(globalThis, { touched: undefined });
+      }
+    };
+    const item = (): { v: unknown } => ({ v: 5n });
+    const one = item();
+    expect(() =>
+      during(
+        () => (one.v = -5n),
+        () => hit([one]),
+      ),
+    ).toThrow('hit postcondition failed [found]');
+    const two = item();
+    expect(() =>
+      during(
+        () => (two.v = 5),
+        () => hit([two]),
+      ),
+    ).toThrow('hit invalid result.v');
+    const three = item();
+    const hidden = {
+      get v() {
+        return 5n;
+      },
+    };
+    expect(() =>
+      during(
+        () => Object.defineProperty(three, 'v', Object.getOwnPropertyDescriptor(hidden, 'v')!),
+        () => kept([three]),
+      ),
+    ).toThrow('kept invalid result');
+  });
   test('an implementation that the verifier rejects is not compiled', async () => {
     const { messages, outputs } = await build(files('x', 'result >= 0n'));
     expect(messages).toEqual(['Postcondition failed']);

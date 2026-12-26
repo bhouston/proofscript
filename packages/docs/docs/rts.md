@@ -155,13 +155,78 @@ export function level(state: { root: ReturnType<typeof reducer> }): int {
 
 It is rejected if the result can be `null` or `undefined`, is a utility type or has type arguments, and if its type comes from an object literal. If the result is a numeric type such as `int`, write that type directly.
 
-The type can have other fields too, such as methods, arrays, optional nested records and an index signature. Reading one of them is an error where the function does it. At least one field must be readable. Interfaces with `extends` or type parameters and `Record<string, T>` are rejected. So are built-in objects such as `Date`, whose properties can be getters, except those that a [contract pack](contracts.md#contract-packs) describes. In TypeScript and JavaScript, the type can also be [a class](classes.md#read-an-instance-in-a-function).
+The type can have other fields too, such as methods, arrays and optional nested records. Reading one of them is an error where the function does it. At least one field must be readable. Interfaces with `extends` or type parameters are rejected. So are built-in objects such as `Date`, whose properties can be getters, except those that a [contract pack](contracts.md#contract-packs) describes. In TypeScript and JavaScript, the type can also be [a class](classes.md#read-an-instance-in-a-function).
 
-Read fields by name, as in `box.min.x`, in code and contracts. Pass a record parameter, a nested record such as `box.min`, or a fresh object literal with the declared fields to another verified function or a specification. A literal can give a field that the function cannot read another object, an array literal, an arrow function, a parameter or a field of one, as in `total({ total: 1n, tags: order.tags })`. The type of an argument must declare each field that the parameter declares, also one that is optional or cannot be read. Otherwise reading it could run a getter, which TypeScript accepts there. A fresh literal can leave out optional fields. A local pattern such as `const { x, y } = box.min` names fields, with renames and nesting but without defaults and rest elements. The record itself cannot be stored in a local, returned or read with a computed key.
+Read fields by name, as in `box.min.x`, in code and contracts. Pass a record parameter, a nested record such as `box.min`, or a fresh object literal with the declared fields to another verified function or a specification. A literal can give a field that the function cannot read another object, an array literal, an arrow function, a parameter or a field of one, as in `total({ total: 1n, tags: order.tags })`. The type of an argument must declare each field that the parameter declares, also one that is optional or cannot be read. Otherwise reading it could run a getter, which TypeScript accepts there. A fresh literal can leave out optional fields. A local pattern such as `const { x, y } = box.min` names fields, with renames and nesting but without defaults and rest elements. The record itself cannot be stored in a local, returned or read with a computed key. A literal key works, as in `box['min']`.
 
 The fields do not have to be `readonly`. Without it, a checked function still only reads them: assigning to a field, `delete` and passing the record to a function that is not checked are errors. A package function with a contract needs `readonly` fields, because nothing else shows that it leaves them alone. Every field of its type must also be one that a checked function can read.
 
 The proof assumes every field is an own data property whose value does not change during the call, so it ignores getters, proxies and inherited fields. The same object can be passed twice, as in `dot(p, p)`, because no checked function writes to it. With `--checked-exports`, an exported function first checks that each record argument is a non-null object and that each field that a checked function can read is an own data property of the declared type, using `Object.getOwnPropertyDescriptor`. An optional field can be absent. Accessors, inherited fields and nested values that are not objects throw a `TypeError`. A proxy can still report one value to the guard and another to the function.
+
+### Pass a record that can be missing
+
+A record parameter can be `null` or `undefined`, as in `View | null`, `View | undefined` and `view?: View`. In JavaScript, `{?View}`, `{View | null}` and `[view]` in a `@param` tag work too. Test the object before a read of a field:
+
+```ts
+interface View {
+  width: bigint;
+  margin: { left: bigint };
+}
+
+/** @ensures view === null ? result === 0n : result === view.width - view.margin.left */
+export function inner(view: View | null): bigint {
+  return view === null ? 0n : view.width - view.margin.left;
+}
+
+/** @ensures view === undefined || result === view.width */
+export function width(view?: View): bigint | undefined {
+  return view?.width;
+}
+
+/** @ensures result === 0n */
+export function none(): bigint {
+  return inner(null);
+}
+```
+
+- Every read is proved to happen only where there is an object. `view!.width` without a test reports `view can be null`, and so does a contract that reads a field without a test.
+- `view?.width` and `view?.margin.left` give `undefined` for a missing object, also for one that is `null`.
+- Compare the object with `null` or `undefined`, or use it as a condition, as in `if (view)`. As a condition, its type needs a required field that strings and numbers do not have, because TypeScript accepts `''` for a type such as `{ length: number }` or `{ width?: bigint }`. Compare such an object with `null` instead.
+- The object has no other value. Comparing it with another object, `typeof view`, `view ?? other` and storing it in a local are rejected.
+- A call can pass `null`, `undefined`, a record, a fresh literal or another parameter that can be missing. A parameter without `null` needs a proof that the object is there. The only default is `null`, as in `view: View | null = null`.
+- A counterexample shows `view = null`, or `view = {…}` with the fields.
+- A nested record, an element of an array, a tagged union and a parameter of a package function cannot be missing in this way.
+
+### Read a key of an index signature
+
+`Record<string, T>`, an index signature such as `{ [key: string]: T }` and `Object<string, T>` in JSDoc can be the type of a parameter or of a field. A function can read a key by its name:
+
+```ts
+interface Link {
+  text: string;
+  attributes: Record<string, string>;
+}
+
+/** @ensures link.attributes.title !== undefined || result === link.text */
+export function title(link: Link): string {
+  return link.attributes.title ?? link.text;
+}
+
+/** @ensures result === 'Home' */
+export function home(): string {
+  return title({ text: 'Home', attributes: { rel: 'next' } });
+}
+```
+
+- A missing key gives `undefined`, although TypeScript says `T`. So `return link.attributes.rel` reports `link.attributes.rel can be undefined`. Test the value or use `??`. The keys of `Record<'a' | 'b', T>` are always there.
+- `r.a`, `r['a']`, `const { a } = r` and a pattern such as `{ a = 'x' }: Record<string, string>` read the same key. Only a plain name works as the key: `r['data-id']` and a calculated key such as `r[k]` are rejected. For a table that never changes, use a [lookup table](supported.md#lookup-tables).
+- Every object has members such as `toString` and `constructor`, which a read gives if the key is missing. Reading one of these names is an error. Declare it as a field if you need it.
+- `T` is a scalar or a [union of scalar types](supported.md#unions-of-scalar-types), also with `null` or `undefined`. If `T` is `unknown` or `any`, the value of a key is an [unknown value](supported.md#values-of-any-type), so test its type first. If `T` is a record type, only `Record<'a' | 'b', T>` works, because a nested record cannot be missing.
+- Fields that the type declares beside the index signature are read as in any record.
+- A key that is missing and one that holds `undefined` are the same in a proof. `'a' in r`, `Object.hasOwn(r, 'a')`, `Object.keys(r)` and `for...in`, which tell them apart, are rejected.
+- A call can pass a fresh literal, where a key that is left out is missing, or an object whose type also has the key. The type `{ text: string }` does not say whether there is a key `rel`, so such an object is rejected for a function that reads it.
+- Arrays of such objects, tagged unions with an index signature and the parameters of package functions are rejected.
+- With `--checked-exports`, an exported function checks the keys that a checked function reads. Each has to be an own data property of type `T`, or be absent.
 
 ### Pass a tagged union
 
@@ -240,14 +305,25 @@ export function priceOf(items: readonly Item[], tag: string, limit: int): int {
 }
 ```
 
+The contract of a function that returns an element can read its fields too:
+
+```ts
+/** @ensures result === undefined ? items.every((item) => item.tag !== tag) : result.tag === tag */
+export function byTag(items: readonly Item[], tag: string): Item | undefined {
+  return items.find((item) => item.tag === tag);
+}
+```
+
 - Read a field with `items[i].price` or `items[i].min.x`. The index must be valid, as for every array.
 - An element can have a name in `const item = items[i]`, in `for (const item of items)`, in `for (const [i, item] of items.entries())` and as the parameter of a callback. A pattern works in the same places, as in `for (const { price, tag: name } of items)`, without defaults and rest elements.
 - `every`, `some`, `find`, `findIndex` and `reduce` take callbacks over records. `map` does too if the callback returns a number or a bigint.
-- `const cheap = items.filter((item) => item.price < 10)` and `const rest = items.slice(1)` make a new array of the same records, with all of these uses. The result needs a `const` of its own.
+- `const cheap = items.filter((item) => item.price < 10)` and `const rest = items.slice(1)` make a new array of the same records, with all of these uses. The result needs a `const` of its own, except in `items.filter(...).length` and `items.slice(...).length`.
 - The result of `find` can be `undefined`. Test it as in `if (hit)` or `hit === undefined`, or read a scalar field with `hit?.price`. `items[i] === undefined` says whether the index is outside the array.
 - Pass the array, or an element such as `items[i]`, to another checked function. For the array, both functions must declare each field with the same type.
-- An element is only a way to its fields. Comparing two elements, storing one with `let`, and returning an element or the array are rejected. So are `includes`, `indexOf`, spread and changes to the result of `filter` or `slice`. To return a match, return its index.
-- An element cannot be a condition if TypeScript accepts `''` or `0` for its type, as for `{ length: number }`. Compare it with `undefined`.
+- A function can return an element, as in `Item` or `Item | undefined`, or an array of elements, as in `readonly Item[]` or `Item[]`. The value is an element, `undefined`, the array, a `filter` or `slice` of it, or a call of another such function, also in `test ? items[0] : undefined`. Bind the call to a `const`, or return it. Each field needs the same type in the result as in the array. A new object needs an [inline result type](#verify-a-record-result).
+- `===` between two elements, such as `items[0] === items[1]` or `items.some((item) => item === result)`, asks whether they are the same object, as in JavaScript. Equal fields do not prove that, and one object can be in an array twice or in two arrays. The same object has the same fields.
+- An element is only a way to its fields. Storing one with `let` is rejected, and so is comparing it with a [record parameter](#pass-a-record) or an object inside an element. So are `includes`, `indexOf`, spread and changes to the result of `filter` or `slice`.
+- An element cannot be a condition if TypeScript accepts `''` or `0` for its type, as for `{ length: number }` or a type without a required field. Compare it with `undefined`.
 - Elements that can be `null`, reading an array in a field of an element, generic functions, functions of a package and class methods are rejected too.
 
 ## Check array callbacks
@@ -272,7 +348,7 @@ Remove the second precondition and the addition can overflow for some element. T
 - A callback is an arrow with one or two simple parameters and either an expression body or a block with scalar `const` locals, `if` statements and returns on every path. Its parameters and locals can shadow outer names. It can read captured bindings, other arrays and call specification functions inside contracts. It cannot call executable functions or library methods.
 - Callback obligations are checked for every index. This is stricter than JavaScript, which stops `some`, `find` and `findIndex` at the first match.
 - Bind a `map` result or an array-returning call directly to a `const`, or return it. Contracts and callers can use `result.length`, `result[i]`, quantifiers and callbacks on the result. A literal such as `[a, b]` is also an array value. The emitted JavaScript keeps the original call.
-- `filter` returns the matching elements in their original order. Contracts can use that every kept element matches, that the result is no longer than the source, that it has the same length exactly when every element matches, and the order of kept elements. Other counting facts, such as the exact number of matches, need a loop or a fold invariant. Some false claims about filtered elements end as an inconclusive solver result instead of a counterexample.
+- `filter` returns the matching elements in their original order. Contracts can use that every kept element matches, that the result is no longer than the source, that it has the same length exactly when every element matches, and the order of kept elements. `xs.filter((x) => x > 0).length` counts the matches without a name for the result, and equals the same count in a contract. Other counting facts, such as the exact number of matches, need a loop or a fold invariant. Some false claims about filtered elements end as an inconclusive solver result instead of a counterexample.
 - The result of `find` can be `undefined`. [Compare it or use `??`](supported.md#values-that-can-be-null-or-undefined) before you use the value. `xs.find((x) => x > 0) ?? 1` returns a match that is `0`, as in JavaScript. Class methods cannot use `find`.
 - `find`, `findIndex`, `indexOf`, `map` and `filter` cannot stand inside another callback or a quantifier. Array methods that this guide does not list, function references, a `thisArg` and the trailing `array` callback parameter are also rejected.
 

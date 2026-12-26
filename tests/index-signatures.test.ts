@@ -1,0 +1,403 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, describe, expect, test } from 'vitest';
+import { compile, verify } from '../packages/core/src/verify.js';
+
+const root = mkdtempSync(join(tmpdir(), 'rattlescript-index-signatures-'));
+afterAll(() => rmSync(root, { recursive: true, force: true }));
+let count = 0;
+function save(source: string, extension = '.ts') {
+  const file = join(root, `m${count++}${extension}`);
+  writeFileSync(file, source);
+  return file;
+}
+async function check(source: string, extension?: string) {
+  const { verified, diagnostics } = await verify([save(source, extension)]);
+  return { verified, messages: diagnostics.map((d) => d.message) };
+}
+
+const types = `import { forall } from '@rattlescript/core';
+type Text = Record<string, string>;
+interface Link { rel: string; [key: string]: unknown }
+interface Page { title: string; attrs: { [key: string]: string } }
+`;
+const one = (param: string, body: string, post = 'true', result = 'string') =>
+  check(`${types}/** @ensures ${post} */\nexport function f(${param}): ${result} { ${body} }`);
+
+describe('reads of a literal key', () => {
+  test.each([
+    ['r: Text', "return r.a ?? '';", "r.a === undefined ? result === '' : result === r['a']"],
+    ['r: Text', "return r['a'] === undefined ? '' : r.a;", "r.a === undefined ? result === '' : result === r.a"],
+    ['r: { [key: string]: string }', "if (r.a) return r.a; return 'x';", "result !== ''"],
+    ['r: Text', "const a = r.a; if (a === undefined) return 'x'; return a;", 'r.a === undefined || result === r.a'],
+    ['r: Text', "const { a } = r; return a ?? 'x';", "r.a !== undefined || result === 'x'"],
+    ["{ a = 'x' }: Text", 'return a;', 'result === a'],
+    ['r: Readonly<Text>', "return r.a ?? '';", 'r.a === undefined || result === r.a'],
+    ["r: Record<'a' | 'b', string>", 'return r.a;', 'result === r.a'],
+    ['l: Link', 'return l.rel;', 'result === l.rel'],
+    ['l: Link', "return typeof l.b === 'string' ? l.b : '';", "typeof l.b === 'string' || result === ''"],
+    ['p: Page', 'return p.attrs.id ?? p.title;', 'p.attrs.id !== undefined || result === p.title'],
+    ['{ attrs: { id }, title }: Page', 'return id ?? title;', 'id !== undefined || result === title'],
+    ['{ attrs }: Page', "return attrs.id ?? 'x';", "attrs.id !== undefined || result === 'x'"],
+    ['r: Text | null', "return r?.a ?? '';", "r !== null || result === ''"],
+  ])('%s with %s', async (param, body, post) => {
+    expect(await one(param, body, post)).toEqual({ verified: ['f'], messages: [] });
+    expect(await one(param, body, `!(${post})`)).toEqual({ verified: [], messages: ['Postcondition failed'] });
+  });
+
+  test.each([
+    ['r: Text', 'return r.a;', 'r.a can be undefined'],
+    ['r: Text', 'return r.a!;', 'r.a can be undefined'],
+    ['r: Text', "return r.a === undefined ? '' : r.b;", 'r.b can be undefined'],
+    ['r: Text', 'const { a } = r; return a;', 'a can be undefined'],
+    ['{ a }: Text', 'return a;', 'a can be undefined'],
+    ['p: Page', 'return p.attrs.id;', 'p.attrs.id can be undefined'],
+    ["r: Partial<Record<'a', string>>", 'return r.a!;', 'r.a can be undefined'],
+    ['l: Link', 'return l.b as string;', 'l.b can be something other than string'],
+    ['r: Record<string, any>', 'return r.a;', 'Expected string, got a value that can have another type'],
+  ])('%s needs a test before %s', async (param, body, message) => {
+    const { verified, messages } = await one(param, body);
+    expect(verified).toEqual([]);
+    expect(messages).toEqual([expect.stringContaining(message)]);
+  });
+
+  test('a type with null or undefined of its own', async () => {
+    const f = (type: string, post: string) =>
+      one(`r: Record<string, ${type}>`, 'return r.a === undefined;', post, 'boolean');
+    for (const type of ['string', 'string | null', 'string | undefined', 'string | null | undefined']) {
+      expect(await f(type, 'result === (r.a === undefined)')).toEqual({ verified: ['f'], messages: [] });
+      expect((await f(type, '!result')).messages).toEqual(['Postcondition failed']);
+    }
+    expect((await f('string | null', 'result === (r.a == null)')).messages).toEqual(['Postcondition failed']);
+    expect((await one('r: Record<string, string | null>', "return r.a === null ? '' : r.a;")).messages).toEqual([
+      'r.a can be undefined',
+    ]);
+  });
+
+  const inherited = (key: string) => `Every object has a member ${key}, which a read gives where the key is missing`;
+  test.each([
+    ['r: Text', "return r.toString === undefined ? '' : 'x';", inherited('toString')],
+    ['r: Text', "return r['constructor'] === undefined ? '' : 'x';", inherited('constructor')],
+    ['r: Text', "const { valueOf: q } = r; return '';", inherited('valueOf')],
+    ['{ valueOf: q }: Text', "return '';", inherited('valueOf')],
+    ['r: Text', "return r.__proto__ ?? '';", 'The key "__proto__" is unsupported'],
+    ['r: Text', "return r['a-b'] ?? '';", 'The key "a-b" is unsupported'],
+    ['r: Text, k: string', "return r[k] ?? '';", 'Read record fields by name'],
+    // A missing key and one that holds undefined differ.
+    ['r: Text', "return 'a' in r ? '' : 'x';", 'The operator in is supported only for a lookup table'],
+    ['r: Text', "return Object.hasOwn(r, 'a') ? '' : 'x';", 'Unsupported library method ObjectConstructor.hasOwn'],
+    ['r: Text', "return Object.keys(r).length ? '' : 'x';", 'Unsupported'],
+    ['r: Text', "r.a = 'x'; return '';", 'Object parameter r.a is changed here'],
+    ['r: Text', "delete r.a; return '';", 'Object parameter r.a is changed here'],
+    ['r: Text', "const q = r; return q.a ?? '';", 'Pass a record directly'],
+    ['r: Text | null', "return r ? '' : 'x';", "TypeScript accepts values such as '' and 0"],
+    ['r: { [key: number]: string }', "return (r as any).a ?? '';", 'Unsupported'],
+    ['r: Record<string, { b: string }>', 'return r.a!.b;', 'A nested record cannot be optional'],
+    ['r: Record<string, string[]>', 'return r.a![0]!;', 'Record fields must be'],
+    ['l: { get a(): string; [key: string]: unknown }', 'return l.a;', 'Expected a data field'],
+    ['l: { a(): string; [key: string]: unknown }', 'return l.a();', 'is a function of an object parameter'],
+    ['r: Text[]', "return r[0]!.a ?? '';", 'Index signatures are unsupported here'],
+  ])('rejects %s in %s', async (param, body, message) => {
+    const { verified, messages } = await one(param, body);
+    expect(verified).toEqual([]);
+    expect(messages.join('\n')).toContain(message);
+  });
+
+  test('an unread key does not stop the function', async () => {
+    const { verified, messages } = await check(`${types}export function f(r: Text): bigint { return 1n; }
+export function g(r: Text): bigint { return f(r); }
+export function h(p: Page): string { return p.title; }
+export function i(): bigint { return f({ a: 'x' }) + f({}); }`);
+    expect({ verified, messages }).toEqual({ verified: ['f', 'g', 'h', 'i'], messages: [] });
+  });
+});
+
+describe('keys that are read elsewhere', () => {
+  test.each([
+    ['a contract', '@requires r.a !== undefined && r.a > 0n', 'return 1n;'],
+    [
+      'a callback',
+      '@requires r.a !== undefined && r.a > 0n && xs.every((x) => r.b === undefined || x > r.b)',
+      'return 1n;',
+    ],
+    [
+      'a quantifier',
+      '@requires r.a !== undefined && r.a > 0n && forall(0, xs.length, (i) => xs[i] > r.a!)',
+      'return 1n;',
+    ],
+  ])('%s', async (_, clause, body) => {
+    const { verified, messages } = await check(`${types}/** ${clause} */
+export function f(r: Record<string, bigint>, xs: readonly bigint[]): bigint { ${body} }
+export function good(xs: readonly bigint[]): bigint { return xs.length === 0 ? f({ a: 1n }, xs) : 0n; }
+export function absent(xs: readonly bigint[]): bigint { return xs.length === 0 ? f({}, xs) : 0n; }
+export function wrong(xs: readonly bigint[]): bigint { return xs.length === 0 ? f({ a: 0n }, xs) : 0n; }`);
+    expect(verified).toEqual(['f', 'good']);
+    expect(messages).toEqual(['Precondition failed calling f', 'Precondition failed calling f']);
+  });
+  test('a callback in the body', async () => {
+    const f = (post: string) =>
+      one(
+        'r: Record<string, bigint>, xs: readonly bigint[]',
+        'return xs.every((x) => x > (r.a ?? 0n));',
+        post,
+        'boolean',
+      );
+    expect((await f('xs.length > 0 || result')).verified).toEqual(['f']);
+    expect((await f('result')).messages).toEqual(['Postcondition failed']);
+  });
+
+  // `f` reads a, and only the functions that it calls read the others.
+  const cycle = (post: string) =>
+    `/** @requires n >= 0n
+ * @decreases n
+ * @ensures ${post} */
+export function f(r: Record<string, bigint>, n: bigint): bigint { return n === 0n ? (r.a ?? 1n) : g(r, n - 1n); }
+/** @requires n >= 0n
+ * @decreases n
+ * @ensures r.a !== undefined || r.b !== undefined || result === 1n */
+export function g(r: Record<string, bigint>, n: bigint): bigint { return n === 0n ? (r.b ?? 1n) : f(r, n - 1n); }`;
+  test('functions that call each other', async () => {
+    const good = cycle('r.a !== undefined || r.b !== undefined || result === 1n');
+    expect(await check(good)).toEqual({ verified: ['f', 'g'], messages: [] });
+    expect((await check(cycle('r.a !== undefined || result === 1n'))).messages).toContain('Postcondition failed');
+  });
+  test('a cycle that swaps two objects', async () => {
+    const source = `interface Two { p: Record<string, bigint>; q: Record<string, bigint> }
+/** @requires n >= 0n
+ * @decreases n
+ * @ensures t.p.x !== undefined || t.q.x !== undefined || result === 1n */
+export function f(t: Two, n: bigint): bigint { return n === 0n ? (t.p.x ?? 1n) : f({ p: t.q, q: t.p }, n - 1n); }`;
+    expect(await check(source)).toEqual({ verified: ['f'], messages: [] });
+    expect((await check(source.replace(' || t.q.x !== undefined', ''))).messages).toEqual(['Postcondition failed']);
+  });
+  test('a recursive type', async () => {
+    const { messages } = await check(`type T = { [key: string]: T };
+export function f(t: T): bigint { return t.a === undefined ? 1n : f(t.a) + f(t.b!); }`);
+    expect(messages).toEqual(['Recursive record types are unsupported']);
+  });
+});
+
+const callee = `${types}/** @ensures r.a === undefined ? result === '' : result === r.a */
+export function g(r: Text): string { return r.a ?? ''; }
+/** @ensures p.attrs.a === undefined || result === p.attrs.a */
+export function deep(p: Page): string { return g(p.attrs); }
+/** @ensures typeof r.a === 'string' || result === '' */
+export function open(r: Record<string, unknown>): string { return typeof r.a === 'string' ? r.a : ''; }
+`;
+const call = async (param: string, body: string, post = 'true') => {
+  const { verified, messages } = await check(
+    `${callee}/** @ensures ${post} */\nexport function f(${param}): string { ${body} }`,
+  );
+  return { ok: verified.includes('f'), messages };
+};
+describe('calls', () => {
+  test.each([
+    ['', "return g({ a: 'q', b: 'z' });", "result === 'q'"],
+    ['', "return g({ b: 'z' });", "result === ''"],
+    ['r: Text', 'return g(r);', 'r.a === undefined || result === r.a'],
+    ['r: { a: string }', 'return g({ a: r.a });', 'result === r.a'],
+    ['p: Page', 'return deep({ title: p.title, attrs: p.attrs });', 'p.attrs.a === undefined || result === p.attrs.a'],
+    [
+      'p: Page',
+      "const { attrs } = p; return deep({ attrs, title: '' });",
+      'p.attrs.a === undefined || result === p.attrs.a',
+    ],
+    ['r: Text', 'return open(r);', "r.a !== undefined || result === ''"],
+    ['', 'return open({ a: 1n });', "result === ''"],
+    [
+      'r: Record<string, any>',
+      "if (typeof r.a !== 'string') return ''; return g(r);",
+      "typeof r.a === 'string' || result === ''",
+    ],
+  ])('%s with %s', async (param, body, post) => {
+    expect(await call(param, body, post)).toEqual({ ok: true, messages: [] });
+    expect(await call(param, body, `!(${post})`)).toEqual({ ok: false, messages: ['Postcondition failed'] });
+  });
+
+  const lacks = 'The type of the argument needs a field a of a supported type';
+  test.each([
+    // The object can have the key, although its type does not say so.
+    ['r: { b: string }', 'return g(r);', lacks],
+    ['r: { b: string; get a(): string }', 'return g(r);', lacks],
+    ['r: { b: string; a(): string }', 'return open(r);', lacks],
+    ['r: Record<string, any>', 'return g(r);', 'r.a can be something other than string or undefined'],
+    ['r: Text', 'return g({ ...r });', 'Expected a named data field'],
+    ['k: string', "return g({ [k]: 'x' });", 'Expected a named data field'],
+    ['', "return g({ get a() { return 'x'; } });", 'Expected a named data field'],
+    ['r: Text', 'return g({ __proto__: r } as unknown as Text);', 'Expected a record parameter'],
+  ])('%s cannot pass with %s', async (param, body, message) => {
+    const { ok, messages } = await call(param, body);
+    expect(ok).toBe(false);
+    expect(messages.join('\n')).toContain(message);
+  });
+});
+
+// Without a key that the called function reads, no input stands for the object.
+describe('an object that can be missing where the called function reads no key', () => {
+  const source = (param: string, body: string) => `type Row = { a: string; at: { b: string } };
+/** @ensures result === (r !== undefined) */
+export function there(r: Record<string, string> | undefined): boolean { return r !== undefined; }
+export function any(r: Record<string, string>): boolean { return true; }
+/** @ensures result === (r !== undefined) */
+export function row(r: { a: string } | undefined): boolean { return r !== undefined; }
+/** @ensures result */
+export function f(${param}): boolean { ${body} }`;
+  const outside = 'Array index out of bounds';
+  test.each([
+    ['xs: readonly { a: string }[]', 'return there(xs[5]);', outside],
+    ['xs: readonly { a: string }[]', 'return any(xs[5]!) && there({});', outside],
+    ['xs: readonly { a: string }[]', 'return row(xs[5]);', outside],
+    ['xs: readonly { a: string }[]', "return there(xs.find((x) => x.a === 'q'));", outside],
+    ['xs: readonly Row[]', 'return there(xs[5]!.at);', outside],
+    ['r: Row | null', 'return there(r!.at);', 'r can be null'],
+    ['r: Record<string, string> | undefined', 'return any(r!) && there({});', 'r can be undefined'],
+    ['r: Record<string, string> | undefined', 'return there(r);', 'Postcondition failed'],
+  ])('%s fails with %s', async (param, body, message) => {
+    expect(await check(source(param, body))).toEqual({ verified: ['there', 'any', 'row'], messages: [message] });
+  });
+  test.each([
+    ['xs: readonly { a: string }[]', 'return xs.length > 5 ? there(xs[5]) && any(xs[5]!) : true;'],
+    ['r: Row | null', 'return r === null || there(r.at);'],
+    ['r: Record<string, string> | undefined', 'return r === undefined || (there(r) && any(r));'],
+  ])('%s passes with %s', async (param, body) => {
+    expect(await check(source(param, body))).toEqual({ verified: ['there', 'any', 'row', 'f'], messages: [] });
+  });
+});
+
+test('JSDoc types', async () => {
+  const source = (post: string) => `/** @param {Record<string, bigint>} r
+ * @returns {bigint}
+ * @ensures ${post} */
+export function a(r) { return r.k ?? 0n; }
+/** @param {Object<string, bigint>} r
+ * @returns {bigint}
+ * @ensures ${post} */
+export function b(r) { return a(r); }
+/** @param {{ [key: string]: bigint }} r
+ * @returns {bigint}
+ * @ensures ${post} */
+export function c({ k = 0n }) { return k; }`;
+  const good = source('r.k === undefined || result === r.k').replace(
+    '* @ensures r.k === undefined || result === r.k */\nexport function c',
+    '*/\nexport function c',
+  );
+  expect(await check(good, '.js')).toEqual({ verified: ['a', 'b', 'c'], messages: [] });
+  const isolated = await verify([save(good.slice(0, good.indexOf('/** @param {{')), '.js')], { isolated: true });
+  expect(isolated.verified).toEqual(['a', 'b']);
+  expect((await check(good.replaceAll('r.k === undefined || ', ''), '.js')).messages).toHaveLength(2);
+});
+
+test('checked exports accept a missing key and run no getter', async () => {
+  const { outputs, diagnostics } = await compile(
+    [
+      save(`${types.replace(/^import.*\n/, '')}/** @ensures r.a === undefined ? result === '' : result === r.a */
+export function f(r: Text): string { return r.a ?? ''; }
+export function open(l: Link): string { return typeof l.b === 'string' ? l.b : l.rel; }
+export function deep(p: Page): string { return p.attrs.id ?? p.title; }
+export function none(r: Text): bigint { return 1n; }`),
+    ],
+    { checkedExports: true },
+  );
+  expect(diagnostics).toEqual([]);
+  const m = await import('data:text/javascript,' + encodeURIComponent(outputs[0]!.javascript));
+  expect([m.f({}), m.f(Object.create(null)), m.f({ a: 'q', b: 3 }), m.f({ a: undefined })]).toEqual(['', '', 'q', '']);
+  expect([m.open({ rel: 'r' }), m.open({ rel: 'r', b: 1 }), m.open({ rel: 'r', b: 'b' })]).toEqual(['r', 'r', 'b']);
+  expect([m.deep({ title: 't', attrs: {} }), m.deep({ title: 't', attrs: { id: 'i' } })]).toEqual(['t', 'i']);
+  let ran = 0;
+  const getter = (name: string, rest = {}) =>
+    Object.defineProperty(rest, name, { get: () => (ran++, 'x'), enumerable: true });
+  // Nothing reads the other keys.
+  expect([m.f(getter('b')), m.none(getter('a'))]).toEqual(['', 1n]);
+  expect(() => m.f(getter('a'))).toThrow('invalid argument r.a');
+  expect(() => m.f(Object.create({ a: 'z' }))).toThrow('invalid argument r.a');
+  expect(() => m.f({ a: 1 })).toThrow('invalid argument r.a');
+  expect(() => m.open(getter('b', { rel: 'r' }))).toThrow('invalid argument l.b');
+  expect(() => m.deep({ title: 't', attrs: getter('id') })).toThrow('invalid argument p.attrs.id');
+  expect(() => m.none(null)).toThrow('invalid argument r');
+  expect(ran).toBe(0);
+});
+
+describe('values with several scalar types', () => {
+  const calls = `type Values = Record<string, string | number>;
+type Maybe = { [key: string]: string | number | null };
+/** @ensures r.a !== undefined || result === 'none' */
+function keyOf(r: Values): string | number { return r.a ?? 'none'; }
+function first(x: string | number): number { return typeof x === 'string' ? 1 : 0; }
+`;
+  const f = async (param: string, result: string, body: string, post = 'true') => {
+    const { verified, messages } = await check(
+      `${calls}/** @ensures ${post} */\nexport function f(${param}): ${result} { ${body} }`,
+    );
+    return { verified: verified.includes('f'), messages };
+  };
+  test.each([
+    [
+      'r: Values',
+      'string | number',
+      "return r.a ?? 'x';",
+      "r.a === undefined ? result === 'x' : Object.is(result, r.a)",
+    ],
+    ['r?: Values', 'string | number', "return r?.a ?? 'x';", "r !== undefined || result === 'x'"],
+    [
+      'r: Maybe',
+      'number',
+      'const a = r.a; if (a === null) return 7; if (a === undefined) return 8; return first(a);',
+      'r.a === null ? result === 7 : r.a !== undefined || result === 8',
+    ],
+    // The text and the truth of the value.
+    ['r: Values', 'boolean', 'return r.a ? true : false;', 'r.a !== undefined || !result'],
+    [
+      'r: Record<string, string | boolean>',
+      'string',
+      "return `${r.a ?? 'x'}`;",
+      "r.a === undefined ? result === 'x' : r.a !== true || result === 'true'",
+    ],
+    // Calls.
+    ['', 'string | number', 'return keyOf({ b: 1 });', "result === 'none'"],
+    ['r: Values', 'string | number', 'return keyOf(r);', "r.a !== undefined || result === 'none'"],
+  ])('f(%s): %s { %s }', async (param, result, body, post) => {
+    expect(await f(param, result, body, post)).toEqual({ verified: true, messages: [] });
+    expect(await f(param, result, body, `!(${post})`)).toEqual({ verified: false, messages: ['Postcondition failed'] });
+  });
+  const kinds = 'Conversion to string requires a string, number, bigint, boolean, null or undefined';
+  test.each([
+    // A missing key.
+    ['r: Values', 'string | number', 'return r.a;', 'Return type invariant failed: number|string'],
+    ['r: Values', 'string | number', 'return r.a!;', 'r.a can be null or undefined'],
+    ['r: Values', 'number', 'return first(r.a);', 'Precondition failed calling first'],
+    ['r: Values', 'number', "return typeof r.a === 'string' ? 1 : r.a;", 'r.a can be something other than number'],
+    [
+      'r: Values',
+      'number',
+      "const { a } = r; return typeof a === 'string' ? 1 : a;",
+      'can be something other than number',
+    ],
+    ['{ a }: Values', 'string | number', 'return a;', 'Return type invariant failed: number|string'],
+    [
+      'r: Values',
+      'string',
+      "return typeof r.a === 'number' ? 'n' : `${r.a}`;",
+      'r.a can be something other than string',
+    ],
+    // A value of null.
+    ['r: Maybe', 'string | number', 'return r.a!;', 'r.a can be null or undefined'],
+    ['r: Maybe', 'string | number', 'return r.a === null ? 0 : r.a;', 'Return type invariant failed: number|string'],
+    // The wrong type.
+    ['u: any', 'string | number', 'return keyOf({ a: u });', 'Precondition failed calling keyOf'],
+    ['r: Record<string, unknown>', 'string', "return typeof r.a === 'number' ? 'n' : `${r.a}`;", kinds],
+  ])('refuses f(%s): %s { %s }', async (param, result, body, message) => {
+    const { verified, messages } = await f(param, result, body);
+    expect(verified).toBe(false);
+    expect(messages).toEqual([expect.stringContaining(message)]);
+  });
+  test.each([
+    ['boolean', "typeof r.a === 'string' || typeof r.a === 'number'", 'result'],
+    ['boolean', '!r.a', "!result || r.a === '' || r.a === 0"],
+  ])('a missing key counts in a %s such as %s', async (result, value, post) => {
+    expect(await f('r: Values', result, `return ${value};`, post)).toEqual({
+      verified: false,
+      messages: ['Postcondition failed'],
+    });
+  });
+});

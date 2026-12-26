@@ -531,7 +531,13 @@ class Values {
     throw new Skip('parameter type ' + type.getText());
   }
   private array(element: ts.TypeNode, source: ts.SourceFile) {
-    return Array.from({ length: this.size() }, () => this.make(element, source));
+    const made: unknown[] = [];
+    for (let left = this.size(); left > 0; left--) {
+      // One object can be in an array twice.
+      const again = typeof made[0] === 'object' && made[0] && this.next() < 0.3;
+      made.push(again ? this.pick(made) : this.make(element, source));
+    }
+    return made;
   }
   private size() {
     const sizes = this.mined.numbers.filter((n) => Number.isInteger(n) && n >= 0 && n <= 20);
@@ -570,6 +576,7 @@ class Values {
     }
     if (name in ranges || ['float32', 'float64', 'NormalizedFloat', 'FiniteNumber'].includes(name))
       return this.number(name);
+    if (name === 'Date') return new Date(this.pick([this.number('number'), this.next() * 4e12]));
     const [first, second] = args;
     if (first && /^(Readonly)?Array$/.test(name)) return this.array(first, source);
     if (first && name === 'Readonly') return this.make(first, source);
