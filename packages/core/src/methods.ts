@@ -1980,9 +1980,14 @@ export function misfitOf(node: ts.Node, misfits: readonly Misfit[]) {
   visit(whole);
   // The solver knows the contract, as in `@requires value !== null`.
   const proven = hasContract(node);
+  // `const te = this.elements; te[0] = n11` is how math code stores its parameters. If a parameter has several types or is
+  // optional, it is trusted that the caller gives one that fits. A store in the field itself is not.
+  const alias = ts.isIdentifier(node);
   return misfits.find(
-    ({ start, end, provable }) =>
-      !(proven && provable) && ranges.some((range) => range.getStart() <= start && end <= range.end),
+    ({ start, end, provable, parameter }) =>
+      !(proven && provable) &&
+      !(alias && parameter) &&
+      ranges.some((range) => range.getStart() <= start && end <= range.end),
   );
 }
 

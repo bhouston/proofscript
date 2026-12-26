@@ -323,6 +323,34 @@ test('compares the result of a function from another file', async () => {
   expect((await check(code, file('1'))).verified).toEqual(['Lamp.read']);
 });
 
+test.each([
+  ["const xs = this.f; xs[0] = 'a'", false],
+  ["const xs = this.f; xs.push('a')", false],
+  ["const { f } = this; f[0] = 'a'", false],
+  ["const { f: xs } = this; xs[0] = 'a'", false],
+  ["const xs = this.f; const ys = xs; ys[0] = 'a'", false],
+  ['const xs = this.f; xs[0] = undefined', false],
+  ['const xs = this.f; xs[0] = 2; xs.push(v)', true],
+  ["const xs = this.f.slice(); xs[0] = 'a'", true],
+  ["let xs = this.f; xs = 'a'", true],
+  ["const xs = this.f; xs[0] = v ? 1 : 'a'", false],
+  ['const xs = this.f; xs[0] = s', false],
+  ['const xs = this.f; const m = n; xs[0] = m', false],
+  ['this.f[0] = n', false],
+  // The caller is trusted to give a value that fits.
+  ['const xs = this.f; xs[0] = n', true],
+  ['const xs = this.f; xs[0] = u', true],
+])('finds a store in an array field through another name: %s', async (body, valid) => {
+  const { verified, messages } = await check(
+    lamp(
+      'Array<number>',
+      `/** @param {number} v\n   * @param {string} s\n   * @param {number | Date} u\n   * @param {number} [n] */\n  store(v, s, u, n) { ${body}; }`,
+    ),
+  );
+  expect(verified).toEqual(valid ? ['Lamp.read'] : []);
+  expect(messages).toEqual(valid ? [] : [expect.stringMatching(wrong)]);
+});
+
 /** The verified methods of an ordinary run, and what it says about fields. */
 async function run(files: Record<string, string>) {
   const folder = join(dir, String(++index));
