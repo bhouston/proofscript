@@ -219,6 +219,22 @@ export declare function more(xs: (number[])): number;`,
   ]);
 });
 
+test.each([
+  'type A = A;',
+  'type A = Readonly<A>;',
+  'type A = (B); type B = A;',
+  'type A = B | null; type B = A | { k: 1 };',
+])('%s in a package has no end', async (declaration) => {
+  // TypeScript does not report errors in the declarations of a package.
+  const { verified, messages } = await check({
+    'a.ts': "import type { A } from 'dep';\nexport function f(xs: A): number { return 1; }",
+    'node_modules/dep/package.json': '{"name":"dep","version":"1.0.0","types":"index.d.ts"}',
+    'node_modules/dep/index.d.ts': declaration + '\nexport type { A };',
+  });
+  expect(verified).toEqual([]);
+  expect(messages).toEqual([expect.not.stringContaining('Maximum call stack')]);
+});
+
 test('native modules can declare, import and build an alias', async () => {
   const source = (post: string) => ({
     'a.rts': `import type { Row } from './b.rts';
