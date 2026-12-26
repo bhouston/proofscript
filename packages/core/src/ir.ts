@@ -88,9 +88,11 @@ export function elementSort(sort: ArraySort): Exclude<Sort, 'object' | 'unknown'
  * named by the path of the field, such as `xs[].price`.
  */
 export const arrayName = (name: string) => name.split('[]')[0]!;
+/** The array that has a number for each object in an array of records. No field has this name. */
+export const identities = (name: string) => name + '[]#id';
 /** How the source reads an element: `xs[i]`, or `xs[i].price` in an array of records. */
 export const elementName = (name: string, index: string) =>
-  name.includes('[]') ? name.replace('[]', () => `[${index}]`) : `${name}[${index}]`;
+  name.includes('[]') ? name.replace(/\[\](#id$)?/, () => `[${index}]`) : `${name}[${index}]`;
 
 // A JS Map or Set with scalar keys compared by SameValueZero. A value is a scalar or null or undefined. Parameters are
 // readonly; locals are created empty and never escape.
@@ -250,6 +252,8 @@ export type Expr = { loc: Location } & (
   | { kind: 'join'; arrays: Expr[]; sort: ArraySort }
   // `name.slice(from, to)`. The positions are safe integers and can be negative.
   | { kind: 'slice'; name: string; from?: Expr; to?: Expr }
+  // The length of a `slice` or a `filter` that has no name.
+  | { kind: 'count'; array: Expr }
   // The elements of `name` at the positions in the array `at`, which are all inside.
   | { kind: 'pick'; name: string; at: string }
   // An unaliased local array that the function may mutate. `fresh` creates it
@@ -306,6 +310,8 @@ export function mapChildren(e: Expr, f: (child: Expr) => Expr): Expr {
       return { ...e, values: e.values.map((x) => f(x)) };
     case 'join':
       return { ...e, arrays: e.arrays.map((x) => f(x)) };
+    case 'count':
+      return { ...e, array: f(e.array) };
     case 'slice':
       return { ...e, ...(e.from && { from: f(e.from) }), ...(e.to && { to: f(e.to) }) };
     case 'convert':
@@ -515,6 +521,10 @@ export interface Fn {
   callbackContext?: string;
   // The result is a fresh readonly array. `sort` is then 'number' and stands for its length.
   arrayResult?: ArraySort;
+  // The result is an element of an array of records, which can be missing if it is `optional`, or an array of them. Each
+  // leaf field is an array of its own. `sort` is then 'number' and stands for their length, which is at most 1 for an
+  // element.
+  recordResult?: { sort: Shape; array?: true; optional?: boolean };
   // A concrete callback owes this proof even if it has no declared postcondition.
   growthObligation?: Location;
   spec?: boolean;

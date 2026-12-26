@@ -61,6 +61,7 @@ import {
   type Nils,
 } from './arrays.js';
 import { emptied, freshCollection, has, inserted, keyOf, removed, valueAt, type Coll } from './collections.js';
+import { resultArrays } from './records.js';
 import type { Settings } from './settings.js';
 import { decode } from './bytes.js';
 import type { ProofTape } from './certificates.js';
@@ -353,7 +354,7 @@ interface Leave {
 interface Exit extends Leave {
   result: AnyTerm;
   fields?: AnyTerm[];
-  array?: ArrayValue;
+  arrays?: ArrayValue[];
 }
 
 class Unsupported extends Error {
@@ -521,6 +522,7 @@ class Execution {
   // Array parameters and the concrete-index reads of them, for counterexamples.
   private inputs = new Map<ArrayValue, string>();
   private prefixes = new Map<ArrayValue, Map<string, ArrayValue>>();
+  private kept: ({ n: Arith; key: Bool } & ReturnType<typeof filtered>)[] = [];
   private reads: { array: ArrayValue; index: Arith; path: Bool }[] = [];
   // One immutable sequence per receiver. Range projection stays inside
   // quantifiers and keeps two reads at equal offsets consistent.
@@ -1082,10 +1084,18 @@ class Execution {
   private filter(e: Extract<Expr, { kind: 'iterate' }>, env: Env, path: Bool): ArrayValue {
     const { body, ...visit } = this.callback(e, env, path);
     const test = predicate(body, e.body.loc);
-    const id = this.fresh++;
-    const { kept, facts } = filtered(this.ctx, visit, test, id, 'bound' + this.fresh++);
+    const { array, index } = visit;
+    // The positions that it keeps follow from the length and the test alone.
+    const key = this.ctx.substitute(test, [index, this.ctx.Int.const('position')]) as Bool;
+    let same = this.kept.find((other) => other.n.eqIdentity(array.length) && other.key.eqIdentity(key));
+    if (!same) {
+      const id = this.fresh++;
+      same = { n: array.length, key, ...filtered(this.ctx, visit, test, id, 'bound' + this.fresh++) };
+      this.kept.push(same);
+    }
+    const { length, at, facts } = same;
     this.queries.push({ assume: facts });
-    return kept;
+    return { length, sort: array.sort, read: (i) => array.read(at(i)) };
   }
 
   // Prove the invariants by induction over the visited prefix: the initial
@@ -1336,12 +1346,16 @@ class Execution {
         return { result: this.anyExpr(statement.expr, scope, path) };
       }
       if (this.quantifierDepth) throw new Unsupported(loc, 'Expected a specification function');
-      const { result, output, array } = this.run(fn, args, path, e, env);
+      const { result, output, arrays: made } = this.run(fn, args, path, e, env);
       if (fn.fields) {
         if (!e.bind) throw new Unsupported(loc, 'Expected record binding');
         fn.fields.forEach((field, i) => env.set(e.bind + '.' + field.name, output[i]));
       }
-      return { result, array };
+      if (fn.recordResult) {
+        if (!e.bind) throw new Unsupported(loc, 'Expected record binding');
+        resultArrays(fn).forEach(({ name }, i) => caller.set(e.bind + name, made[i]!));
+      }
+      return { result, array: fn.arrayResult && made[0] };
     } finally {
       this.callDepth--;
       this.arrays = caller;
@@ -2416,6 +2430,8 @@ class Execution {
       }
       case 'reduce':
         return e.upper ? this.prefix(e, e.upper, env, path) : this.reduce(e, env, path);
+      case 'count':
+        return { sort: 'number', z: this.arrayValue(e.array, env, path).length };
       case 'array':
       case 'elements':
       case 'join':
@@ -2730,7 +2746,7 @@ class Execution {
         exits.push({
           path,
           result: { sort: 'number', z: array.length },
-          array,
+          arrays: [array],
           env,
           loc: stmt.loc,
           apart: this.heap?.known,
@@ -2750,10 +2766,12 @@ class Execution {
       path = this.step.returned ?? path;
       if (stmt.kind === 'lemma') continue;
       if (stmt.kind === 'return') {
+        const records = stmt.fields?.every((x) => this.isArrayExpr(x));
         exits.push({
           path,
           result: value,
-          fields: stmt.fields && this.inOrder(stmt.fields, (x) => this.anyExpr(x, env, path)),
+          arrays: records ? stmt.fields!.map((x) => this.arrayValue(x, env, path)) : undefined,
+          fields: records ? undefined : stmt.fields && this.inOrder(stmt.fields, (x) => this.anyExpr(x, env, path)),
           env,
           loc: stmt.loc,
           apart: this.heap?.known,
@@ -2886,15 +2904,16 @@ class Execution {
     path: Bool,
     call?: Location,
     caller?: Env,
-  ): { result: AnyTerm; output: AnyTerm[]; array?: ArrayValue; path: Bool } {
+  ): { result: AnyTerm; output: AnyTerm[]; arrays: ArrayValue[]; path: Bool } {
     const output: AnyTerm[] = [];
-    let array: ArrayValue | undefined;
+    let arrays: ArrayValue[] = [];
+    const parts = resultArrays(fn);
     const loc = call ?? fn.loc;
     const entry = path;
     const { fresh } = this;
     const postScope = (name: string, value: AnyTerm) => {
       const scope = new Map(env).set(name, value);
-      if (array) this.arrays.set(name, array);
+      arrays.forEach((array, i) => this.arrays.set(name + parts[i]!.name, array));
       fn.fields?.forEach((field, i) => scope.set(name + '.' + field.name, output[i]));
       return scope;
     };
@@ -2984,9 +3003,11 @@ class Execution {
         result = term;
         this.queries.push({ source: { kind: 'callee', name: fn.name }, assume: path.implies(domain) });
       } else result = this.symbol(this.termSort(fn.sort), symbol);
-      if (fn.arrayResult && result.sort === 'number') {
-        array = freshArray(this.ctx, fn.arrayResult, symbol, result.z);
-        this.queries.push({ assume: result.z.ge(0).and(result.z.le(0xffffffff)) });
+      if (parts.length && result.sort === 'number') {
+        const { z } = result;
+        arrays = parts.map(({ name, sort }) => freshArray(this.ctx, sort, symbol + name, z));
+        const one = fn.recordResult && !fn.recordResult.array;
+        this.queries.push({ assume: z.ge(one && !fn.recordResult!.optional ? 1 : 0).and(z.le(one ? 1 : 0xffffffff)) });
       }
       if (fn.sort === 'float32' && result.sort === 'float64')
         this.queries.push({
@@ -3015,7 +3036,7 @@ class Execution {
         });
       for (const test of facts)
         this.queries.push({ source: { kind: 'callee', name: fn.name }, assume: path.implies(test) });
-      return { result, output, array, path };
+      return { result, output, arrays, path };
     }
     const exits: Exit[] = [];
     // The fields that a throw leaves matter to the callers of the method.
@@ -3049,21 +3070,19 @@ class Execution {
       for (const exit of exits.slice(1)) term = select(this.ctx, exit.path, exit.fields![i], term, loc);
       output.push(term);
     });
-    array = exits[0].array;
+    arrays = exits[0].arrays ?? [];
     for (const exit of exits) {
       if (!this.fits(exit.result, fn.sort)) throw new Unsupported(loc, 'Incorrect return type');
-      if (!!exit.array !== !!fn.arrayResult) throw new Unsupported(loc, 'Incorrect return type');
+      if ((exit.arrays?.length ?? 0) !== parts.length) throw new Unsupported(loc, 'Incorrect return type');
       if (exit === exits[0]) continue;
       result = select(this.ctx, exit.path, exit.result, result, loc);
-      const [yes, no] = [exit.array, array];
-      if (yes && no) {
+      const { z: length } = result as IntegerTerm;
+      arrays = arrays.map((no, i) => {
+        const yes = exit.arrays![i]!;
         if (yes.sort !== no.sort) throw new Unsupported(loc, 'Incorrect return type');
-        array = {
-          length: (result as IntegerTerm).z,
-          sort: yes.sort,
-          read: (index) => select(this.ctx, exit.path, yes.read(index), no.read(index), loc),
-        };
-      }
+        const read: ArrayValue['read'] = (index) => select(this.ctx, exit.path, yes.read(index), no.read(index), loc);
+        return { length, sort: yes.sort, read };
+      });
     }
     // A caller goes on with the fields that the taken return left.
     if (caller)
@@ -3119,7 +3138,7 @@ class Execution {
             (post.refinement ? 'Return type invariant failed: ' + post.refinement : failed.postcondition),
           formula: exit.path.and((this.heap ? given(exit.path, test) : test).not()),
           clause: { test, equalities: this.equalities.slice(known) },
-          result: fn.fields || fn.void ? undefined : exit.result,
+          result: fn.fields || fn.recordResult || fn.void ? undefined : exit.result,
           fields: fn.fields && output,
         });
       }
@@ -3170,7 +3189,7 @@ class Execution {
     // The paths of a caller repeat the comparisons of this body.
     if (call && this.heap) this.hasExpensiveMath = true;
     this.measures.delete(group);
-    return { result, output, array, path };
+    return { result, output, arrays, path };
   }
 
   // A literal mask or shift alone is integer arithmetic.

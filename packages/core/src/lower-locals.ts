@@ -3,10 +3,11 @@ import { arraySort, declared, primitive, refuseAny, scalarSort } from './declare
 import { elementSort, isArray, isCollection, isNullable, sortParts } from './ir.js';
 import type { ArraySort, Expr, Stmt } from './ir.js';
 import type { Scope } from './loop-inference.js';
-import { aliasing, arrayValue, mutableLocal, pickedLocal } from './lower-arrays.js';
+import { aliasing, arrayValue, mutableLocal } from './lower-arrays.js';
 import { newCollection } from './lower-collections.js';
 import { fieldPath, guardOf, input, objectPath, presence } from './lower-objects.js';
 import { bindRecord, changedRecord, ofRecord, recordLocal } from './lower-records.js';
+import { createdLocal } from './record-results.js';
 import { splitLocal } from './lower-strings.js';
 import { storedTypeof, typeofLocal } from './lower-unknown.js';
 import { contract, convert, executable, numericDeclaration, type Lowering } from './lowering.js';
@@ -20,7 +21,7 @@ export function variables(lowering: Lowering, list: ts.VariableDeclarationList, 
   // A var here behaves like let. See `checkVars`.
   if (flags > ts.NodeFlags.Const) fail(list, 'Only let and const declarations are supported');
   return list.declarations.flatMap((d) => {
-    const record = !ghost && d.initializer && (pickedLocal(lowering, d, scope) ?? recordLocal(lowering, d, scope));
+    const record = !ghost && d.initializer && (createdLocal(lowering, d, scope) ?? recordLocal(lowering, d, scope));
     if (record) return record;
     const kept = !ghost && typeofLocal(lowering, d, scope);
     if (kept) return kept;

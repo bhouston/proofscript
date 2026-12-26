@@ -257,7 +257,7 @@ test('rejects unsupported folds', async () => {
     ),
   ).toEqual(["Unknown or unsupported variable 'x'"]);
   expect(
-    await messages(`export function f(xs: readonly bigint[]): number { return xs.filter(x => x > 0n).length; }`, 'ts'),
+    await messages(`export function f(xs: readonly bigint[]): number { return xs.map(x => x > 0n).length; }`, 'ts'),
   ).toEqual(['Unsupported expression: PropertyAccessExpression']);
 }, 60_000);
 

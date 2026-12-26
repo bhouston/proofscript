@@ -2,6 +2,7 @@ import ts from 'typescript';
 import { isAny, scalarUnion } from './declared-sorts.js';
 import {
   arrayOf,
+  elementSort,
   nullable,
   sortParts,
   type Expr,
@@ -23,7 +24,7 @@ import {
   type RecordPath,
   once,
 } from './lowering.js';
-import { leaves, missingField, mixedElement, padding, propertyKey } from './records.js';
+import { fieldArrays, leaves, missingField, mixedElement, padding, propertyKey } from './records.js';
 import { checked, present, tagValues } from './tagged-unions.js';
 import { platformFile } from './library.js';
 import { numericRefinement } from './numeric-refinement.js';
@@ -47,16 +48,34 @@ const missing = (node: ts.Node, field: ts.Symbol | undefined, checker: ts.TypeCh
   missingField(node, field?.declarations?.[0], checker, !!field && !!(field.flags & ts.SymbolFlags.Optional), other);
 
 export const unsupportedCall = (method: string) =>
-  `Array method ${method} is unsupported on an array of objects. Use every, some, find, findIndex, map, reduce or a loop, which can read the fields. The result of filter or slice needs a name, as in const ys = xs.filter(...)`;
+  `Array method ${method} is unsupported on an array of objects. Use every, some, find, findIndex, map, reduce or a loop, which can read the fields. The result of filter or slice needs a name, as in const ys = xs.filter(...), if you read more than its length`;
+
+export const unbound = 'Bind a call that returns objects of an array directly to a const, or return it';
 
 const optionalScalar = 'Only a scalar field can be read with ?., as in item?.price. Test the object first';
+
+/** The call in `xs.filter(...).length` or `xs.slice(...).length`, where the new array has no name. */
+export function counted(node: ts.Expression) {
+  if (!ts.isPropertyAccessExpression(node) || node.name.text !== 'length' || ts.isOptionalChain(node)) return;
+  let call: ts.Expression = node.expression;
+  while (ts.isParenthesizedExpression(call)) call = call.expression;
+  if (!ts.isCallExpression(call) || !ts.isPropertyAccessExpression(call.expression)) return;
+  return ['filter', 'slice'].includes(call.expression.name.text)
+    ? (call as ts.CallExpression & { expression: ts.PropertyAccessExpression })
+    : undefined;
+}
 
 export function recordPath(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode): RecordPath | undefined {
   const path = optionalPath(lowering, node, scope, mode);
   return path?.optional ? fail(node, optionalScalar) : path;
 }
 
-function optionalPath(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode): RecordPath | undefined {
+export function optionalPath(
+  lowering: Lowering,
+  node: ts.Expression,
+  scope: Scope,
+  mode: Mode,
+): RecordPath | undefined {
   const { checker, recordParams } = lowering;
   // Neither changes the value. A read of a field still has to prove that the index is inside.
   if (ts.isParenthesizedExpression(node)) return recordPath(lowering, node.expression, scope, mode);
@@ -76,8 +95,13 @@ function optionalPath(lowering: Lowering, node: ts.Expression, scope: Scope, mod
     return { name: records.name + '[]', sort: records.sort, index: expr };
   }
   if (!ts.isPropertyAccessExpression(node) && !ts.isElementAccessExpression(node)) return;
+  if (counted(node)) return;
   const parent = optionalPath(lowering, node.expression, scope, mode);
-  if (!parent) return;
+  if (!parent) {
+    const object = ts.isNonNullExpression(node.expression) ? node.expression.expression : node.expression;
+    if (ts.isCallExpression(object) && lowering.signatureOf(object.expression)?.fn.recordResult) fail(object, unbound);
+    return;
+  }
   const { name, array } = parent;
   if (array) {
     // The length is a number, which recordValue reads.
@@ -107,7 +131,7 @@ const fieldOf = ({ name, index, optional }: RecordPath, field: Shape[number]): R
   ...(field.when && { when: { ...field.when, tag: name + '.' + field.when.tag } }),
 });
 
-const read = (name: string, index: Expr | undefined, loc: Location): Expr =>
+export const read = (name: string, index: Expr | undefined, loc: Location): Expr =>
   index ? { kind: 'index', name, index, loc } : { kind: 'var', name, loc };
 
 const onlyIf = (name: string, when: When) => `${name} exists only if ${when.tag} is ${tagValues(when)}`;
@@ -157,20 +181,20 @@ export function recordValue(lowering: Lowering, node: ts.Expression, scope: Scop
   return fail(
     node,
     index || path.array
-      ? 'Objects in an array are compared by identity, so they have no value here. Read a field by name, as in xs[i].id, or pass the object or the array directly to a checked function'
+      ? 'Objects in an array are compared by identity, so they have no value here. Compare an element only with another element, read a field by name, as in xs[i].id, or pass the object or the array directly to a checked function'
       : 'Pass a record directly to a verified function or read its fields by name',
   );
 }
 
 /** Whether a path is an element itself, not an object that the element holds. */
-const isElement = ({ name }: RecordPath) => name.endsWith('[]');
+export const isElement = ({ name }: RecordPath) => name.endsWith('[]');
 
 /** Use the index of an element several times, but evaluate it once. */
-const withIndex = (lowering: Lowering, { index }: RecordPath, body: (index: Expr) => Typed) =>
+export const withIndex = (lowering: Lowering, { index }: RecordPath, body: (index: Expr) => Typed) =>
   once(lowering, { sort: 'number', expr: index! }, ({ expr }) => body(expr));
 
 /** Whether an array has an element at the index of a path. */
-function inside({ name, sort, index }: RecordPath, loc: Location): Expr {
+export function inside({ name, sort, index }: RecordPath, loc: Location): Expr {
   const array = firstField({ name: name.slice(0, -2), sort }).name;
   const zero: Expr = { kind: 'literal', value: 0, loc };
   return {
@@ -198,7 +222,7 @@ export function hasElement(lowering: Lowering, node: ts.Expression, scope: Scope
 }
 
 /** A read that obliges the element around an object to exist. */
-const existing = ({ name, sort, index }: RecordPath, loc: Location) =>
+export const existing = ({ name, sort, index }: RecordPath, loc: Location) =>
   read(leaves(name, sort as Shape)[0]!.name, index, loc);
 
 /**
@@ -223,7 +247,11 @@ export function bindPath(lowering: Lowering, name: ts.BindingName, path: RecordP
       fail(element, 'Name each field in this pattern, without rest elements, defaults or computed keys');
     const field = path.sort.find((f) => f.name === propertyKey(element));
     // The pattern reads the field, whether the function uses the name or not.
-    if (!field) return missing(element, checker.getTypeAtLocation(name).getProperty(propertyKey(element)), checker);
+    if (!field) {
+      const symbol = checker.getTypeAtLocation(name).getProperty(propertyKey(element));
+      if (path.index && symbol && scalarUnion(checker.getTypeOfSymbol(symbol))) return fail(element, mixedElement);
+      return missing(element, symbol, checker);
+    }
     bindPath(lowering, element.name, fieldOf(path, field), scope);
   }
 }
@@ -522,13 +550,13 @@ export function recordArgument(
 export function elementsArgument(lowering: Lowering, arg: ts.Expression, shape: Shape, scope: Scope, mode: Mode) {
   const source = recordPath(lowering, arg, scope, mode);
   if (!source?.array) return fail(arg, 'Expected the name of a parameter that is an array of objects');
-  const given = leaves(source.name + '[]', source.sort as Shape);
-  return leaves('', shape).map(({ name, sort }): Expr => {
-    const field = given.find((f) => f.name === source.name + '[]' + name);
+  const given = fieldArrays(source.name, source.sort as Shape);
+  return fieldArrays('', shape).map(({ name, sort }): Expr => {
+    const field = given.find((f) => f.name === source.name + name);
     if (field?.sort !== sort)
       return fail(
         arg,
-        `The elements of the argument need a field ${name.slice(1)} of type ${sort}. Declare it with the same type in both functions`,
+        `The elements of the argument need a field ${name.slice(3)} of type ${elementSort(sort)}. Declare it with the same type in both functions`,
       );
     return { kind: 'var', name: field.name, loc: location(arg) };
   });

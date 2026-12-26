@@ -14,8 +14,8 @@ import {
   scalarUnion,
   type Policy,
 } from './declared-sorts.js';
-import { isNullable, nullable, sortParts } from './ir.js';
-import type { Expr, Field, Location, Nullable, Param, Shape, Sort, When } from './ir.js';
+import { arrayOf, identities, isNullable, nullable, sortParts } from './ir.js';
+import type { ArraySort, Expr, Field, Fn, Location, Nullable, Param, Shape, Sort, When } from './ir.js';
 import { numericAnnotationName } from './jsdoc-numeric.js';
 import { platformFile } from './library.js';
 import { dateHint, fail as unsupported, location, Unsupported } from './unsupported.js';
@@ -636,6 +636,18 @@ export function patternInputs(
 
 export const mixedElement =
   'A field with different scalar types, such as string | number, is unsupported in an array of objects';
+/** The fields of an element. An array has no input for a field with different scalar types. See `recordPath`. */
+export function elementFields(shape: Shape, element: ts.Node): Shape {
+  const known = (fields: Shape): Shape =>
+    fields.flatMap((field) => {
+      if (typeof field.sort === 'string') return field.sort === 'unknown' ? [] : [field];
+      const sort = known(field.sort);
+      return sort.length ? [{ ...field, sort }] : [];
+    });
+  const left = known(shape);
+  return left.length ? left : unsupported(element, mixedElement);
+}
+
 /** The object type of the elements of an array parameter. The function only reads them, like a record. */
 export function elementShape(
   type: ts.TypeNode | undefined,
@@ -646,17 +658,7 @@ export function elementShape(
   while (element && ts.isParenthesizedTypeNode(element)) element = element.type;
   const shape = recordShape(element, checker, policy);
   if (!element) return;
-  if (shape) {
-    // An array has no input for the elements of such a field. See `recordPath`.
-    const known = (fields: Shape): Shape =>
-      fields.flatMap((field) => {
-        if (typeof field.sort === 'string') return field.sort === 'unknown' ? [] : [field];
-        const sort = known(field.sort);
-        return sort.length ? [{ ...field, sort }] : [];
-      });
-    const left = known(shape);
-    return left.length ? left : unsupported(element, mixedElement);
-  }
+  if (shape) return elementFields(shape, element);
   const given = checker.getTypeFromTypeNode(element);
   const isObject = (t: ts.Type): boolean =>
     t.isUnionOrIntersection()
@@ -690,3 +692,19 @@ export function leaves(prefix: string, shape: Shape): (Param & { sort: Sort })[]
       : leaves(prefix + '.' + name, sort),
   );
 }
+
+/**
+ * The arrays of an array of records: one for each leaf field, and one with a number for each object, which says where
+ * two elements are the same object. Nothing is known about the numbers of the objects in a parameter.
+ */
+export const fieldArrays = (name: string, shape: Shape): { name: string; sort: ArraySort; refinement?: string }[] => [
+  ...leaves(name + '[]', shape).map((field) => ({
+    ...field,
+    sort: arrayOf(field.sort as Exclude<Sort, 'object' | 'unknown'>),
+  })),
+  { name: identities(name), sort: 'bigint[]' },
+];
+
+/** The arrays that a result consists of, with what follows the name of the result in the name of each. */
+export const resultArrays = ({ arrayResult, recordResult }: Fn): { name: string; sort: ArraySort }[] =>
+  recordResult ? fieldArrays('', recordResult.sort) : arrayResult ? [{ name: '', sort: arrayResult }] : [];

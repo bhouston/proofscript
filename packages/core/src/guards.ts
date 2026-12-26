@@ -78,6 +78,10 @@ function predicate(e: Expr): string | undefined {
       return written(e.name);
     case 'length':
       return written(arrayName(e.name)) + '.length';
+    case 'count': {
+      const array = predicate(e.array);
+      return array && array + '.length';
+    }
     case 'index': {
       const i = predicate(e.index);
       return i && elementName(written(e.name), i);
@@ -316,7 +320,7 @@ export function guardExports(
       return '';
     };
     const argument = (path: string) => failure(fn.loc, 'invalid argument ' + path);
-    const values = [...(fn.records ?? []), ...fn.params.filter((p) => !p.name.includes('.'))];
+    const values = [...(fn.records ?? []), ...fn.params.filter((p) => !/[.[]/.test(p.name))];
     const checks = [
       ...values.flatMap((p) => sortChecks(p.name, p.sort, argument, 'array' in p)),
       ...new Set(fn.copied?.flatMap((steps) => copyChecks(steps, argument))),
@@ -343,16 +347,26 @@ export function guardExports(
     // An arrow function keeps `this` and `arguments`, and a body that throws has no result to check.
     const fail = (path: string) => failure(fn.loc, 'invalid result' + path.slice(returned.length));
     const payload = fn.fields?.filter((f) => f.payload) ?? [];
-    if (fn.arrayResult) scans.push(name + '.result');
+    const { recordResult: records } = fn;
+    if (fn.arrayResult ?? records?.array) scans.push(name + '.result');
+    // The clauses read an element as the only one of an array.
+    const read = records && !records.array ? `(${returned} === undefined ? [] : [${returned}])` : returned;
     const guarantees = [
-      ...(fn.void ? [] : sortChecks(returned, fn.fields?.filter((f) => !f.payload) ?? fn.arrayResult ?? fn.sort, fail)),
+      ...(records?.optional ? [`if (${returned} !== undefined) {`] : []),
+      ...(records ? sortChecks(returned, records.sort, fail, records.array) : []),
+      ...(records?.optional ? ['}'] : []),
+      ...(fn.void || records
+        ? []
+        : sortChecks(returned, fn.fields?.filter((f) => !f.payload) ?? fn.arrayResult ?? fn.sort, fail)),
       // Only the success arm of a tagged result has the other fields.
       ...(payload.length ? [`if (${returned}.ok) {`, ...sortChecks(returned, payload, fail), '}'] : []),
       ...fn.ensures.map(({ expr, refinement, result }) =>
         clause(expr, 'postcondition', (text) =>
           refinement
-            ? (payload.length ? `!${returned}.ok || ` : '') + text
-            : `((${sourceNames(result)}) => ${text})(${returned})`,
+            ? read === returned
+              ? (payload.length ? `!${returned}.ok || ` : '') + text
+              : `((${returned}) => ${text})(${read})`
+            : `((${sourceNames(result)}) => ${text})(${read})`,
         ),
       ),
       `return ${returned};`,
