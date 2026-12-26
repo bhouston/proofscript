@@ -616,8 +616,7 @@ export class C {
   }
 }`,
     },
-    message:
-      'Cannot resolve Inner, so count may be an accessor. In a TypeScript file, a method can only use a class of the same file',
+    message: 'Getter Inner.count is not a single return of an expression over fields, so it cannot be expanded',
   },
   {
     name: 'ts interface alias',
@@ -2768,7 +2767,8 @@ export class C {
   }
 }`,
     verified: ['d'],
-    message: 'Cannot resolve I, so c may be an accessor',
+    message:
+      'Cannot resolve I, so c may be an accessor. In TypeScript, a method can only use a class without extends or implements, decorators, computed names, initialized static fields, parameter properties and optional members',
   },
   {
     name: 'ts default and namespace',
@@ -2788,8 +2788,7 @@ export class C {
   }
 }`,
     },
-    message:
-      'Cannot resolve D, so c may be an accessor. In a TypeScript file, a method can only use a class of the same file',
+    message: 'Getter D.c is not a single return of an expression over fields, so it cannot be expanded',
   },
   {
     name: 'ts method interface',

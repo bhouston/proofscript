@@ -136,9 +136,14 @@ function context(
       // The value of an enum shows that its name is a number.
       if (number && ts.isEnumDeclaration(declaration)) unresolved.add(id.text);
       else text += '/** @typedef {' + (number ? 'number' : 'number|unknown') + '} ' + id.text + ' */\n';
-    } else if (declaration && ts.isClassDeclaration(declaration) && !declaration.getSourceFile().isDeclarationFile) {
+    } else if (
+      declaration &&
       // An interface of the same name can add members that the class does not show.
-      const imported = !rest.length && declaration.getSourceFile() !== program && importClass(declaration);
+      !rest.length &&
+      ts.isClassDeclaration(declaration) &&
+      !declaration.getSourceFile().isDeclarationFile
+    ) {
+      const imported = declaration.getSourceFile() !== program && importClass(declaration);
       if (!imported) others.add(id.text);
       else {
         classes.set(id.text, declaration);
