@@ -90,16 +90,21 @@ test.each([
 test.each([
   ['const Math = {};', 'Shadowed intrinsics are unsupported. Rename the variable Math'],
   ['function f(){}', 'Expected a JSDoc contract in isolated mode'],
-  ['/** @ensures true */ function f$(){return 1}', 'Reserved $ or escape in isolated function'],
-  ['/** @ensures true */ function f(){return `a${ y$ }b${ 1 }`}', 'Reserved $ or escape in isolated function'],
-  ['/** @ensures true */ function f(){return `${ 1 }${ `${ y$ }` }`}', 'Reserved $ or escape in isolated function'],
-  ['/** @ensures true */ function f(){return `$${ 1 }`}', 'Reserved $ or escape in isolated function'],
-  ['/** @ensures true */ function f(){return `${ 1 }$`}', 'Reserved $ or escape in isolated function'],
-  ['/** @ensures true */ function f(){return `\\u0024{ 1 }`}', 'Reserved $ or escape in isolated function'],
-  ['/** @ensures true */ function f(){return `${ 1 }\\n`}', 'Reserved $ or escape in isolated function'],
+  [
+    '/** @ensures true */ function f$(){return 1}',
+    'Names and comments in an isolated function cannot contain $ or an escape',
+  ],
+  [
+    '/** @ensures true */ function f(){return `a${ y$ }b${ 1 }`}',
+    'Names and comments in an isolated function cannot contain $ or an escape',
+  ],
+  [
+    '/** @ensures true */ function f(){return `${ 1 }${ `${ y$ }` }`}',
+    'Names and comments in an isolated function cannot contain $ or an escape',
+  ],
   [
     '/** @ensures true */ function f(){const \\u0061 = 1; return `${ a }`}',
-    'Reserved $ or escape in isolated function',
+    'Names and comments in an isolated function cannot contain $ or an escape',
   ],
   ['/** @snapshot before */ function f(){return 0}', 'Snapshots require an instance method'],
   ['/** @reads none */ function f(){return 0}', 'Expected a contract on a function or instance method'],

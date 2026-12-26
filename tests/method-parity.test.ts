@@ -418,11 +418,10 @@ return r;`,
   },
   {
     name: 'template string',
-    gap: 'Expected a unique synchronous instance method C.f',
     params: { s: 'string' },
     returns: 'string',
-    ensures: 'result.length === s.length + 1',
-    wrong: 'result.length === s.length',
+    ensures: "result === '#' + s",
+    wrong: 'result === s',
     body: 'return `#${s}`;',
   },
   {

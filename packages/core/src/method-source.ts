@@ -1,6 +1,6 @@
 import { resolve } from 'node:path';
 import ts from 'typescript';
-import { methodFile } from './extensions.js';
+import { javascriptFile, methodFile, relativePath } from './extensions.js';
 import { methodContracts } from './jsdoc.js';
 import { withNumericTypes } from './jsdoc-numeric.js';
 import { libraryTypes, type Libraries } from './library.js';
@@ -14,7 +14,10 @@ interface MethodSource {
    * import has the type `any`, and nobody reports the type errors, so no proof may rely on a type.
    */
   checker: ts.TypeChecker;
-  /** What does not fit where the code stores it, in the order of the file. */
+  /**
+   * What does not fit where the code stores it, in the order of the file. Unlike `checker`, this knows the types of
+   * the files that relative imports reach.
+   */
   misfits: () => readonly Misfit[];
 }
 
@@ -27,7 +30,7 @@ export interface Misfit {
   provable: boolean;
 }
 
-// Errors about an unknown name or module do not count, because the program has only one file.
+// Errors about an unknown name or module do not count, because the program does not have every file.
 const misfitCodes = new Set([2322, 2345, 2356, 2362, 2363, 2365, 2405, 2447, 2559, 2739, 2740, 2741, 2769, 2790, 2820]);
 
 /** Whether the solver can prove that the value of an assignment to the node at a place fits. */
@@ -49,6 +52,17 @@ function provable(source: ts.SourceFile, start: number, end: number, checker: ts
   return visit(source);
 }
 
+// TypeScript reads `Array<number, string>` as an array of numbers, and does not check a store in a `@readonly` field.
+const forTypeScript = (text: string) =>
+  text.replace(/\/\*\*[^]*?\*\//g, (comment) =>
+    comment
+      .replace(/\bArray<[^<>{}]*,[^<>{}]*>/g, (type) => '*'.padEnd(type.length))
+      .replace(/@readonly\b/g, '@readOnly'),
+  );
+
+const parseScript = (path: string, text: string) =>
+  withNumericTypes(ts.createSourceFile(path, forTypeScript(text), ts.ScriptTarget.ES2022, true, ts.ScriptKind.JS));
+
 /** The files of the classes, read before the program of the run exists. */
 export class MethodSources {
   private readonly files = new WeakMap<ts.SourceFile, MethodSource>();
@@ -61,7 +75,7 @@ export class MethodSources {
     private readonly options: ts.CompilerOptions,
     /** Resolves `@rattlescript/core`. */
     private readonly host: ts.CompilerHost,
-    /** Reads a declaration file. */
+    /** Reads a file as it was written. */
     private readonly declarations: (path: string) => ts.SourceFile | undefined,
     readonly libs: () => Libraries,
   ) {}
@@ -73,20 +87,21 @@ export class MethodSources {
     if (own) for (const type of libraryTypes(node, own.checker)) this.unmodeled.add(type);
   }
 
+  private load(path: string) {
+    const { shared } = this;
+    if (!shared.has(path)) {
+      const file = this.declarations(path);
+      shared.set(path, file && javascriptFile.test(path) ? parseScript(path, file.text) : file);
+    }
+    return shared.get(path);
+  }
+
   read(file: ts.SourceFile): MethodSource {
     const known = this.files.get(file);
     if (known) return known;
-    const { host, options, shared } = this;
+    const { host, options } = this;
     const { text: contracts, origin } = methodContracts(file);
-    // TypeScript reads `Array<number, string>` as an array of numbers, and does not check a store in a `@readonly` field.
-    const text = contracts.replace(/\/\*\*[^]*?\*\//g, (comment) =>
-      comment
-        .replace(/\bArray<[^<>{}]*,[^<>{}]*>/g, (type) => '*'.padEnd(type.length))
-        .replace(/@readonly\b/g, '@readOnly'),
-    );
-    const source = withNumericTypes(
-      ts.createSourceFile(file.fileName, text, ts.ScriptTarget.ES2022, true, ts.ScriptKind.JS),
-    );
+    const source = parseScript(file.fileName, contracts);
     // A comment such as `@ts-ignore` must not hide an error from `misfits`.
     Object.assign(source, { commentDirectives: undefined, checkJsDirective: undefined });
     const { parseDiagnostics } = source as ts.SourceFile & { parseDiagnostics: readonly ts.Diagnostic[] };
@@ -96,37 +111,37 @@ export class MethodSources {
       return { file: methodFile(file.fileName), line: line + 1, column: character + 1 };
     });
     const own = resolve(file.fileName);
-    const program = ts.createProgram([file.fileName], options, {
-      ...host,
-      getSourceFile: (givenPath) => {
-        let path = givenPath;
-        path = resolve(path);
-        if (path === own) return source;
-        if (!shared.has(path)) shared.set(path, this.declarations(path));
-        return shared.get(path);
-      },
-      resolveModuleNameLiterals: (literals, ...from) =>
-        literals.map((literal) =>
-          literal.text === '@rattlescript/core'
-            ? host.resolveModuleNameLiterals!([literal], ...from)[0]!
-            : { resolvedModule: undefined },
-        ),
-      resolveTypeReferenceDirectiveReferences: (references) =>
-        references.map(() => ({ resolvedTypeReferenceDirective: undefined })),
-    });
+    const programOf = (linked: boolean) =>
+      ts.createProgram([file.fileName], options, {
+        ...host,
+        getSourceFile: (givenPath) => {
+          const path = resolve(givenPath);
+          return path === own ? source : this.load(path);
+        },
+        resolveModuleNameLiterals: (literals, ...from) =>
+          literals.map((literal) =>
+            literal.text === '@rattlescript/core' || (linked && relativePath(literal.text))
+              ? host.resolveModuleNameLiterals!([literal], ...from)[0]!
+              : { resolvedModule: undefined },
+          ),
+        resolveTypeReferenceDirectiveReferences: (references) =>
+          references.map(() => ({ resolvedTypeReferenceDirective: undefined })),
+      });
+    const program = programOf(false);
     const checker = program.getTypeChecker();
-    let misfits: Misfit[] | undefined;
-    const found = {
-      source,
-      checker,
-      misfits: () =>
-        (misfits ??= program.getSemanticDiagnostics(source).flatMap(({ code, start, length, messageText }) => {
-          if (!misfitCodes.has(code) || start === undefined) return [];
-          const end = start + length!;
-          const message = typeof messageText === 'string' ? messageText : messageText.messageText;
-          return { start: origin(start), end: origin(end), message, provable: provable(source, start, end, checker) };
-        })),
+    const findMisfits = () => {
+      const { imports: modules } = source as ts.SourceFile & { imports: readonly ts.StringLiteralLike[] };
+      const linked = modules.some(({ text }) => relativePath(text)) ? programOf(true) : program;
+      const types = linked.getTypeChecker();
+      return linked.getSemanticDiagnostics(source).flatMap(({ code, start, length, messageText }) => {
+        if (!misfitCodes.has(code) || start === undefined) return [];
+        const end = start + length!;
+        const message = typeof messageText === 'string' ? messageText : messageText.messageText;
+        return { start: origin(start), end: origin(end), message, provable: provable(source, start, end, types) };
+      });
     };
+    let misfits: Misfit[] | undefined;
+    const found = { source, checker, misfits: () => (misfits ??= findMisfits()) };
     this.files.set(file, found);
     this.copies.set(source, found);
     return found;
