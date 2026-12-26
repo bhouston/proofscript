@@ -287,8 +287,8 @@ function project(
   const lowered: LoweredMethod[] = [];
   const direct = new Methods([source], methodSources);
   const problems: Diagnostic[] = [];
-  // A position in the source, not in the projection.
-  const inSource = (d: Diagnostic) => ({ ...d, file: d.file === source.fileName ? methodFile(d.file) : d.file });
+  // A position in the source, not in the projection. A called method of another file can have the problem.
+  const inSource = (d: Diagnostic) => ({ ...d, file: methodFile(d.file) });
   /**
    * The declarations that are left out, by their place. This file is read again if another module leads back to it, so
    * a node is no key. `callee` names the code with the problem, which can be another declaration.
