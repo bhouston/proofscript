@@ -282,7 +282,7 @@ test.each([
 test.each([
   ['!result', "typeof value === 'bigint' && value > 5n", '6n'],
   ['result', 'value === value', 'NaN'],
-  ['!result', 'value instanceof Date', /^(object|function) \d+$/],
+  ['!result', 'value instanceof Date', /^(function \d+|new Date\(\S+\))$/],
   ['!result', 'Array.isArray(value)', /^object \d+$/],
   ['!result', "typeof value === 'symbol'", /^symbol \d+$/],
   ['!result', "typeof value === 'function'", /^function \d+$/],
@@ -357,7 +357,6 @@ test.each([
   ],
   ['x: ReadonlyMap<string, unknown>', 'x.size > 0', 'Map and Set keys and values of type unknown are unsupported'],
   ['x: unknown = 1', 'x === 1', 'A parameter of type unknown or any cannot have a default. Write x ?? value'],
-  ['x: Date', 'x instanceof Date', 'Whole library objects cannot be used as values'],
   ['x: object', 'x === null', 'Expected bigint, number, boolean or string'],
 ])('rejects a parameter %s', async (parameter, body, message) => {
   const { verified, messages } = await check(`export function f(${parameter}): boolean { return ${body}; }`);

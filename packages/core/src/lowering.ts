@@ -478,7 +478,7 @@ export class Lowering {
     const parameter = this.declaration.parameters.find((p) => (p.type ?? ts.getJSDocType(p)) === type);
     const omitted = !!parameter && !parameter.initializer && this.checker.isOptionalParameter(parameter);
     const nil = nilOf(known);
-    const kinds = scalarUnion(known, { ...nil, undefined: nil.undefined || omitted });
+    const kinds = scalarUnion(known, { ...nil, undefined: nil.undefined || omitted }, true);
     return kinds ?? literalValues(this.checker.getNonNullableType(known));
   }
 

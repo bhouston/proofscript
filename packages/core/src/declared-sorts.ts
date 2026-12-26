@@ -4,6 +4,7 @@ import { arrayOf, isNullable, nullable, sortParts } from './ir.js';
 import type { ArraySort, CollectionSort, Kind, Nullable, Param, Scalar, Sort } from './ir.js';
 import { generatedType, knownNumericType, numericAnnotationName } from './jsdoc-numeric.js';
 import { resolveSymbol, type CheckedFunction } from './module-scope.js';
+import { packFile, platformFile } from './library.js';
 import { numericRefinement, numericSort } from './numeric-refinement.js';
 import { refinement } from './syntax.js';
 import { dateHint, fail, location } from './unsupported.js';
@@ -139,18 +140,32 @@ export function refuseObjects(type: ts.Type, node: ts.Node) {
     );
 }
 
+/** Whether a type is the Date of the platform, and not a subclass or a type of the same name. */
+export function isDate(type: ts.Type) {
+  const symbol = type.getSymbol();
+  return (
+    symbol?.name === 'Date' &&
+    !!symbol.declarations?.every((d) => platformFile(d.getSourceFile()) || packFile(d.getSourceFile()))
+  );
+}
+
+/** Whether a type is a Date or a union with one. */
+export const hasDate = (type: ts.Type) => (type.isUnion() ? type.types : [type]).some(isDate);
+
 const scalarKinds = ['number', 'string', 'bigint', 'boolean'];
 /**
  * The kinds and values of a union of different scalar types as a refinement, as in `number|"auto"|null`. A value of it
- * has the sort 'unknown'. There is none for a type with one kind of scalar or with anything else than scalars.
+ * has the sort 'unknown'. There is none for a type with one kind of scalar or with anything else than scalars. Where
+ * `dates` are allowed, `Date` is a kind, also alone.
  */
-export function scalarUnion(type: ts.Type, nil = nilOf(type)): string | undefined {
+export function scalarUnion(type: ts.Type, nil = nilOf(type), dates = false): string | undefined {
   const { Null, Undefined, Void, BigIntLike, NumberLike, BooleanLike, StringLike } = ts.TypeFlags;
   const { Number, String, BigInt } = ts.TypeFlags;
   const found = new Set<string>();
   const kinds = new Set<number>();
+  const dated = dates && hasDate(type);
   for (const t of type.isUnion() ? type.types : [type]) {
-    if (t.flags & (Null | Undefined | Void)) continue;
+    if (t.flags & (Null | Undefined | Void) || (dated && isDate(t))) continue;
     const kind = [NumberLike, StringLike, BigIntLike, BooleanLike].find((flags) => t.flags & flags);
     const whole = [Number, String, BigInt].findIndex((flag) => t.flags & flag);
     const text = whole < 0 ? literalText(t) : scalarKinds[whole];
@@ -158,13 +173,14 @@ export function scalarUnion(type: ts.Type, nil = nilOf(type)): string | undefine
     kinds.add(kind);
     found.add(text);
   }
-  if (kinds.size < 2) return;
+  if (kinds.size < 2 && !dated) return;
   if (found.has('true') && found.has('false')) for (const value of ['true', 'false']) found.delete(value);
   // TypeScript has no type for all booleans, only the union of both values.
   if (kinds.has(BooleanLike) && !found.has('true') && !found.has('false')) found.add('boolean');
   const values = [...found].filter((text) => !scalarKinds.includes(text)).toSorted();
   return [
     ...scalarKinds.filter((kind) => found.has(kind)),
+    ...(dated ? ['Date'] : []),
     ...values,
     ...(nil.null ? ['null'] : []),
     ...(nil.undefined ? ['undefined'] : []),
@@ -220,7 +236,7 @@ export function scalarAlias(node: ts.Node, checker: ts.TypeChecker): boolean {
   if (!ts.isTypeAliasDeclaration(node)) return false;
   const type = checker.getTypeAtLocation(node);
   try {
-    return !!scalarUnion(type) || !!primitive(checker.getNonNullableType(type), node);
+    return !!scalarUnion(type, undefined, true) || !!primitive(checker.getNonNullableType(type), node);
   } catch {
     return false;
   }
@@ -525,11 +541,12 @@ export function scalarSort(
   annotation: ts.TypeNode | undefined,
   checker: ts.TypeChecker,
   policy: Policy,
+  dates = false,
 ): Sort {
   if (anything(type)) return 'unknown';
   const parameterized = parameterizedSort(type, node, annotation, checker, policy);
   if (parameterized) return parameterized;
-  if (scalarUnion(type)) {
+  if (scalarUnion(type, undefined, dates)) {
     refuseRestricted(annotation, checker, policy);
     return 'unknown';
   }
@@ -766,7 +783,7 @@ export function parameterSort(
   }
   const array = arraySort(annotation, checker, policy, 'parameter');
   if (nil && !array) {
-    const sort = scalarSort(checker.getTypeAtLocation(param), param, annotation, checker, policy);
+    const sort = scalarSort(checker.getTypeAtLocation(param), param, annotation, checker, policy, true);
     if (!param.initializer) return sort;
     // The default replaces undefined.
     const parts = sortParts(sort);

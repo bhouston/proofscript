@@ -102,6 +102,12 @@ function predicate(e: Expr): string | undefined {
       if (e.test === 'typeof') return `(typeof ${value} === ${JSON.stringify(e.of)})`;
       return e.test === 'isArray' ? `globalThis.Array.isArray(${value})` : `(${value} instanceof globalThis.${e.of})`;
     }
+    case 'date': {
+      const value = predicate(e.operand);
+      return (
+        value && `globalThis.Date.prototype.getTime.call(${e.of === 'new' ? `new globalThis.Date(${value})` : value})`
+      );
+    }
     case 'unary': {
       const value = predicate(e.operand);
       return value && `(${e.op}(${value}))`;

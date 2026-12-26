@@ -207,7 +207,7 @@ export function toCount(value: any): number {
 - Every other use needs a test first. Arithmetic, `==` with other values, properties and calls report `... is unsupported on a value of type unknown or any`. This includes `+x`. Passing the value as a `number` reports `Expected float64, got a value that can have another type`.
 - TypeScript accepts a value of type `any` for every other type, such as the parameter `x: 0 | 1` of a package function. RattleScript does not, also where it knows that the value is a number, as with an `any` result of a callback. A cast to a type such as `0 | 1` or `'up' | 'down'` needs a value that TypeScript already knows to be one of them. Declare the value as `unknown` and test it, as in `if (x === 0 || x === 1)`.
 - A wrong type predicate can make TypeScript conclude that a value is impossible and give it the type `never`. Such a value is accepted in calculations, conditions and the message of a `throw`, and where only a type such as `number`, `string` or `boolean` is wanted. Elsewhere it is an error. After a test of every case, end with a `throw`.
-- Fields of an object with an unknown type, and objects of a type such as `Date` as a result, are unsupported. So are `unknown` and `any` in records, arrays, `Map`, `Set` and class members, as an argument for a type parameter, in functions of packages, and with a default value. Use a scalar type there, such as `number | null`.
+- Fields of an object with an unknown type, and objects as a result, are unsupported. A [`Date`](#dates) has a time value. So are `unknown` and `any` in records, arrays, `Map`, `Set` and class members, as an argument for a type parameter, in functions of packages, and with a default value. Use a scalar type there, such as `number | null`.
 - The claim of a predicate about an object, such as `x is Date`, is not checked, and no proof uses it.
 
 The proof assumes that no code changes prototypes or `Symbol.hasInstance` of the platform classes, and it leaves out two rare values: `document.all`, whose `typeof` is `'undefined'`, and a revoked `Proxy`, for which `Array.isArray` and `instanceof` throw.
@@ -245,8 +245,39 @@ export function css(value: string | bigint): string {
 - `result === x` is false for `NaN`. Write `Object.is(result, x)` to say that a function returns the same value.
 - A default value works if the union has no `undefined`, as in `gap: string | number = 4`. The parameters of package functions cannot be `undefined` either.
 - A `spec` function is defined for every value, so test each type that it uses, as in `typeof x === 'number' && x > 0`.
-- Unsupported members are objects, `Date`, `symbol`, enums, template literal types, type parameters, [refinements](rts.md#give-a-scalar-type-an-invariant) and names such as `int` and `uint8`. The elements of arrays, the keys and values of a `Map` or `Set` and the fields of a record result cannot have such a union. A function can read a class field with one, but the methods of the class cannot. A field with one cannot be read in an array of records.
+- [`Date`](#dates) can be part of the union in a parameter of a top-level function. Unsupported members are other objects, `symbol`, enums, template literal types, type parameters, [refinements](rts.md#give-a-scalar-type-an-invariant) and names such as `int` and `uint8`. The elements of arrays, the keys and values of a `Map` or `Set` and the fields of a record result cannot have such a union. A function can read a class field with one, but the methods of the class cannot. A field with one cannot be read in an array of records.
 - With [`--checked-exports`](jsdoc.md#check-calls-at-run-time), an exported function tests the type of the value.
+
+### Dates
+
+A parameter of a top-level function can be a `Date`, alone or in a union with scalar types, `null` and `undefined`:
+
+```ts
+/** @ensures implies(date === other && typeof date !== 'string', !result) */
+export function isBefore(date: Date | number | string, other: Date | number | string): boolean {
+  return +new Date(date) < +new Date(other);
+}
+
+/** @ensures Number.isNaN(result) || (result >= 1 && result <= 4) */
+export function quarter(date: Date): number {
+  return Math.trunc(date.getMonth() / 3) + 1;
+}
+
+/** @ensures date !== null || result === 0 */
+export function timeOf(date: Date | null): number {
+  return date === null ? 0 : date.getTime();
+}
+```
+
+- **Time value.** `date.getTime()`, `date.valueOf()`, `+date` and `<`, `<=`, `>`, `>=` between two dates read it, in code and in contracts. It is `NaN` or a whole number of at most 8.64e15 in size, and two reads of one `Date` agree. `===` compares the objects, as in JavaScript.
+- **`new Date(x)`** takes one number, string or `Date`. A number is cut to a whole number, and one that is out of range gives `NaN`. Use the time value at once, as in `+new Date(x)` or `new Date(x).getTime()`. A `new Date(x)` in a local, as an argument or as a result is unsupported.
+- **Strings.** The result of parsing a string is `NaN` or any time value. Two parses of the same string are unrelated, so no proof can use that they agree. Parse the string once and keep the number, or take a number or a `Date` as the parameter. `new Date(x)` for a string is unsupported in an array callback and in a `spec` function.
+- **Getters** such as `getMonth()`, `getUTCDay()` and `getTimezoneOffset()` are supported in executable code. Each result is in [its range](https://github.com/bhouston/rattlescript/blob/main/packages/core/contracts/es/README.md#dates), and is `NaN` exactly if the time value is. Two calls are unrelated, so keep the result in a local. The local getters do not follow from the time value: a subclass such as `TZDate` of date-fns uses a time zone of its own, so it can give another day than a `Date` with the same time.
+- **Tests.** `date instanceof Date`, `typeof date === 'number'` and `date === null` tell the types apart.
+- **Unsupported.** Setters are rejected, because a checked function cannot change a `Date`. So are `new Date()`, `Date.now()`, `Date.parse`, `Date.UTC`, `new Date(year, month)`, methods that give text, and a `Date` as a result, in a record or an array, in a class method, for a type parameter or for a function of a package. Pass the time as a number there.
+- With [`--checked-exports`](jsdoc.md#check-calls-at-run-time), an exported function tests that the value is a `Date`.
+
+A proof [assumes](verification.md#what-you-still-have-to-trust) that a subclass does not override `getTime` or `valueOf`.
 
 ### Type parameters
 
@@ -391,7 +422,7 @@ export function escapeChar(char: string): string {
 | `Math`                              | Partial     | `min`, `max`, `abs`, `sign`, `floor`, `ceil`, `trunc` and `round`. Also others, such as `sqrt`, `sin`, `pow` and `random`.            |
 | A constant for a `Math` function    | Partial     | `const nativeMax = Math.max` can be called as `nativeMax(a, b)`, except in contracts and `--isolated` functions. Also for `Number`.   |
 | Functions of a package              | Partial     | Those with [contracts in their type declarations](contracts.md#contracts-of-packages).                                                |
-| Other library calls                 | Unsupported | `Date.now`, `parseInt`, `JSON.parse`, `console.log` and so on.                                                                        |
+| Other library calls                 | Unsupported | [`Date.now`](#dates), `parseInt`, `JSON.parse`, `console.log` and so on.                                                              |
 | `**`                                | Partial     | On [integer constants](#powers-of-constants), as in `10 ** 8`.                                                                        |
 | `%` on fractions                    | Partial     | Only [`x % 1`](numbers.md#integer-division), as in `x % 1 === 0`. `%` works on `int` and `bigint`.                                    |
 | Bitwise operators                   | Partial     | [On numbers](numbers.md#32-bit-operators). On `bigint`, only [`<<` and `>>` by a literal](numbers.md#bigint-shifts-and-conversions).  |

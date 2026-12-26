@@ -576,6 +576,7 @@ class Values {
     }
     if (name in ranges || ['float32', 'float64', 'NormalizedFloat', 'FiniteNumber'].includes(name))
       return this.number(name);
+    if (name === 'Date') return new Date(this.pick([this.number('number'), this.next() * 4e12]));
     const [first, second] = args;
     if (first && /^(Readonly)?Array$/.test(name)) return this.array(first, source);
     if (first && name === 'Readonly') return this.make(first, source);

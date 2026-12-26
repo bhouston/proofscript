@@ -142,7 +142,7 @@ test.each<[string, string, Files]>([
 });
 
 test.each([
-  ['a union with a Date', 'export type T = string | Date;', 'Date is unsupported'],
+  ['a union with a RegExp', 'export type T = string | RegExp;', 'Expected bigint, number, boolean or string'],
   ['an array', 'export type T = readonly number[];', 'Expected bigint, number, boolean or string'],
   [
     'a class with an unknown base class',
