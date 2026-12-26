@@ -340,9 +340,28 @@ export function advance(a: readonly bigint[], i: int): int
 }
 ```
 
-Pass the caller to `check` or `build`. RattleScript follows relative `.rts` imports, checks each dependency once and emits only the requested modules. The imports, proof declarations and lemma calls disappear from JavaScript and declaration files. A verification session rechecks dependent callers after a proof changes.
+Pass the caller to `check` or `build`. RattleScript follows relative `.rts` imports, checks each dependency once and emits only the requested modules and those whose [types they import](#share-types-between-native-modules). The imports, proof declarations and lemma calls disappear from JavaScript and declaration files. A verification session rechecks dependent callers after a proof changes.
 
 Files can [repeat function names](tsconfig.md), and an import can rename a function. Cycles, default and namespace imports, re-exports and importing executable functions are unsupported.
+
+### Share types between native modules
+
+A module can import a record type, an interface or an alias from another `.rts` file.
+
+```ts
+import type { Point } from './point.rts';
+
+export function next(p: Point): int
+  requires p.x < 9;
+  ensures result === p.x + 1;
+{
+  return p.x + 1;
+}
+```
+
+`import { type Point }` and `import type { Point as P }` work too. The import disappears from the JavaScript and stays in the `.d.ts` file, where it reads `import type { Point } from './point.js'`. `rts build` therefore also writes `point.js` and `point.d.ts`, even if you name only the module that uses the type. All outputs go to the same folder, so two modules in one build need different names. The JSDoc comments contain the definition of the type, with names such as `int`.
+
+A type cannot come from a `.ts` file. To give an imported type to the users of a module, declare an alias, as in `export type Position = Point`. A type that contains itself cannot be built.
 
 ### Prove mutually recursive calls
 

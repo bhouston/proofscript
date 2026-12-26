@@ -382,7 +382,8 @@ export interface CompileOptions extends Options {
 /** Result of compiling all requested modules together. */
 export interface CompileReport extends Report {
   /**
-   * One output per requested module, and one per .ts or .js module that it imports. An empty array on failure.
+   * One output per requested module, one per .rts module whose types it imports, and one per .ts or .js module that it
+   * imports. An empty array on failure.
    */
   outputs: Output[];
 }
