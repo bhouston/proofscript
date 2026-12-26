@@ -58,7 +58,7 @@ const accessKey = (node: ts.PropertyAccessExpression | ts.ElementAccessExpressio
       ? node.argumentExpression.text
       : undefined;
 
-const changers = new Set(['push', 'unshift', 'splice', 'fill']);
+export const changers = new Set(['push', 'unshift', 'splice', 'fill']);
 
 /** Whether the code changes a variable or a field where it names it, or an element of the array in it. */
 export function changed(node: ts.Expression): boolean {

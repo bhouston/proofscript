@@ -41,8 +41,17 @@ export const defaultTimeoutMs = 60_000;
 /** Backstop for the whole search for easier numbers. It can change the values shown, never the verdict. */
 export const simplerTimeoutMs = 2000;
 
+let latest = defaultTimeoutMs;
+
+/**
+ * How long to wait for Z3 before stopping its threads. Some of its steps look at neither limit, and such a step may
+ * still end soon after the time limit.
+ */
+export const patienceMs = () => latest + Math.max(latest / 2, 5000);
+
 /** Limit each later check of this solver. Z3 starts both limits afresh for every check. */
 export function limitSolver(solver: Solver, resources: number, timeoutMs = defaultTimeoutMs) {
+  latest = timeoutMs;
   solver.set('rlimit', resources);
   solver.set('timeout', timeoutMs);
 }
