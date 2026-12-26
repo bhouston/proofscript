@@ -451,7 +451,7 @@ while (i < items.length && items[i] === 0n) {
 }
 ```
 
-For an integer guard starting with `i < limit`, RattleScript tries `0 <= i && i <= limit` as the invariant and `limit - i` as the decreasing measure. The limit can be an integer variable, literal or array length. A leading comparison in a conjunction works because the loop body runs only when that comparison holds. A disjunction needs explicit annotations.
+For an integer guard `i < limit`, RattleScript tries `0 <= i && i <= limit` as the invariant and `limit - i` as the decreasing measure. The limit can be an integer variable, literal or array length. The comparison can be any operand of a conjunction, as in `xs && i < xs.length`, because the loop body runs only when each operand holds. If several operands compare integers, the first one with a counter or a limit that the body changes gives the bounds. A disjunction needs explicit annotations.
 
 The scan can start anywhere. Unless a declaration such as `let i = 0` directly shows a start of zero, the invariant also admits a start outside the bounds, and `start` in the evidence stands for the value of `i` before the loop. The invariant is then `(0 <= i || start < 0) && (i <= limit || i === start)`, which allows a loop that starts past the limit and runs no iteration. A scan from zero to a variable, which can be negative, gets `0 <= i && (i <= limit || i === 0)`. RattleScript also guesses `start <= i`, which proves that a search from a parameter returns nothing before it:
 
