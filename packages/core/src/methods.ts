@@ -819,6 +819,63 @@ export class Methods {
     return found;
   }
 
+  /**
+   * The class of a default such as `v = new Vector3()`. To the method, the new object is like any other of its class if
+   * making it has no effect, cannot throw and gives every field a value of the kind that its constructor declares.
+   */
+  freshDefault({ initializer: value, parent }: ts.ParameterDeclaration): ClassRef | undefined {
+    if (!value || !ts.isNewExpression(value) || !ts.isIdentifier(value.expression)) return;
+    const { text } = value.expression;
+    const type = { file: value.getSourceFile(), name: text };
+    // A parameter can hide the class.
+    if (value.arguments?.length || parent.parameters.some(({ name }) => name.getText() === text)) return;
+    return this.known(() => (this.invariants(type).length || !this.storesOnly(type) ? undefined : type));
+  }
+
+  /** Whether `new C()` does nothing but give its fields literals and the defaults of its parameters. */
+  private storesOnly(type: ClassRef) {
+    const creator = this.creator(type, false) as ts.ConstructorDeclaration;
+    // Without a type, a parameter has that of its default.
+    const plain = (p: ts.ParameterDeclaration) =>
+      scalarDefault(p) || (!ts.getJSDocType(p) && !!p.initializer && ts.isNumericLiteral(p.initializer));
+    if (hasContractTag(creator) || !creator.parameters.every(plain)) return false;
+    const params = new Set(creator.parameters.map(({ name }) => name.getText()));
+    const simple = (node: ts.Expression): boolean =>
+      ts.isLiteralExpression(node) ||
+      [syntax.TrueKeyword, syntax.FalseKeyword, syntax.NullKeyword].includes(node.kind) ||
+      (ts.isIdentifier(node) && params.has(node.text)) ||
+      (ts.isPrefixUnaryExpression(node) && node.operator === syntax.MinusToken && ts.isNumericLiteral(node.operand));
+    // Nothing compares a parameter with a narrower type of the field, such as uint8.
+    const wide = (field?: ts.TypeNode) =>
+      !field || field.kind === syntax.NumberKeyword || jsdocNumericName(field) === 'float64';
+    const stores = (statement: ts.Statement) => {
+      const node = ts.isExpressionStatement(statement) ? statement.expression : undefined;
+      return (
+        !!node &&
+        ts.isBinaryExpression(node) &&
+        node.operatorToken.kind === syntax.EqualsToken &&
+        ts.isPropertyAccessExpression(node.left) &&
+        node.left.expression.kind === syntax.ThisKeyword &&
+        !this.accessor(type, node.left.name.text) &&
+        simple(node.right) &&
+        (!ts.isIdentifier(node.right) || wide(this.fieldTypeNode(type, node.left.name.text)))
+      );
+    };
+    const idle = (member: ts.ClassElement) =>
+      !ts.isPropertyDeclaration(member) || isStaticMember(member) || !member.initializer || simple(member.initializer);
+    return creator.body!.statements.every(stores) && creator.parent.members.every(idle);
+  }
+
+  /** Whether `new C()` of a `freshDefault` gives the field a value. */
+  givesField(type: ClassRef, key: string) {
+    const creator = this.creator(type, false) as ts.ConstructorDeclaration;
+    const given = (member: ts.ClassElement) =>
+      ts.isPropertyDeclaration(member) && !!member.initializer && member.name.getText() === key;
+    const stored = (statement: ts.Statement) =>
+      ((statement as ts.ExpressionStatement).expression as ts.BinaryExpression).left.getText() === 'this.' + key;
+    return creator.parent.members.some(given) || creator.body!.statements.some(stored);
+  }
+
   // The classes an instance is built from, most derived first. The whole chain
   // must be known: a base class can add accessors and replace methods.
   private *chain(givenCls: ts.ClassDeclaration) {
