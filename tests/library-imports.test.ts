@@ -1265,7 +1265,7 @@ export function optional(p: { readonly a: bigint; readonly b?: bigint }): bigint
     expect(verified).toEqual([]);
     expect(messages[0]).toContain('got bigint|undefined');
     expect(messages[1]).toContain('needs a field b of a supported type');
-    expect(messages[2]).toContain('got bigint|undefined');
+    expect(messages[2]).toBe('p.b can be undefined');
   });
 });
 
