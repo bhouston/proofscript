@@ -526,6 +526,15 @@ nodes/core/DeferredNode.js#DeferredNode.isCacheable
 nodes/core/IndexNode.js#IndexNode.isCacheable
 nodes/core/InputNode.js#InputNode.isCacheable
 nodes/core/IsolateNode.js#IsolateNode.isCacheable
+nodes/core/Node.js#Node._declaresAssignable
+nodes/core/Node.js#Node._isFunctionScope
+nodes/core/Node.js#Node.customCacheKey
+nodes/core/Node.js#Node.isCacheable
+nodes/core/Node.js#Node.isDeadCode
+nodes/core/NodeBuilder.js#NodeBuilder.isAvailable
+nodes/core/NodeBuilder.js#NodeBuilder.isFlipY
+nodes/core/NodeBuilder.js#NodeBuilder.isReservedKeyword
+nodes/core/NodeBuilder.js#NodeBuilder.needsToWorkingColorSpace
 nodes/core/OutputStructNode.js#OutputStructNode.isCacheable
 nodes/core/ParameterNode.js#ParameterNode.getHash
 nodes/core/ParameterNode.js#ParameterNode.isDeadCode
@@ -566,7 +575,9 @@ nodes/lighting/ShadowBaseNode.js#ShadowBaseNode.isCacheable
 nodes/math/ConditionalNode.js#ConditionalNode.isCacheable
 nodes/utils/ArrayElementNode.js#ArrayElementNode.isCacheable
 nodes/utils/EventNode.js#EventNode.isCacheable
+nodes/utils/FunctionOverloadingNode.js#FunctionOverloadingNode.isCacheable
 nodes/utils/LoopNode.js#LoopNode.isCacheable
+nodes/utils/MemberNode.js#MemberNode.isCacheable
 nodes/utils/RTTNode.js#RTTNode.getResolutionScale
 nodes/utils/ReflectorNode.js#ReflectorBaseNode.isCacheable
 nodes/utils/RotateNode.js#RotateNode.setOrder
@@ -601,56 +612,9 @@ utils.js#arrayMax
 utils.js#arrayMin
 utils.js#arrayNeedsUint32
 rejected: animation/AnimationAction.js#AnimationAction.startAt
-rejected: animation/PropertyMixer.js#PropertyMixer._lerp
-rejected: animation/PropertyMixer.js#PropertyMixer._lerpAdditive
-rejected: nodes/accessors/BufferAttributeNode.js#BufferAttributeNode.setInstanced
-rejected: nodes/accessors/BufferNode.js#BufferNode.clearUpdateRanges
-rejected: nodes/accessors/BuiltinNode.js#BuiltinNode.isCacheable
-rejected: nodes/accessors/ClippingNode.js#ClippingNode.isCacheable
-rejected: nodes/accessors/MaterialNode.js#MaterialNode.isCacheable
-rejected: nodes/accessors/Object3DNode.js#Object3DNode.isCacheable
-rejected: nodes/accessors/PointUVNode.js#PointUVNode.isCacheable
-rejected: nodes/accessors/ReferenceAttributeNode.js#ReferenceBufferAttributeNode.getHash
-rejected: nodes/accessors/ReferenceBaseNode.js#ReferenceBaseNode.isCacheable
-rejected: nodes/accessors/ReferenceNode.js#ReferenceNode.isCacheable
-rejected: nodes/accessors/StorageBufferNode.js#StorageBufferNode.setAccess
-rejected: nodes/accessors/StorageBufferNode.js#StorageBufferNode.setAtomic
-rejected: nodes/accessors/StorageBufferNode.js#StorageBufferNode.setPBO
-rejected: nodes/accessors/StorageBufferNode.js#StorageBufferNode.toAtomic
-rejected: nodes/accessors/StorageTextureNode.js#StorageTextureNode.setAccess
-rejected: nodes/accessors/StorageTextureNode.js#StorageTextureNode.setMipLevel
-rejected: nodes/accessors/TextureSizeNode.js#TextureSizeNode.isCacheable
-rejected: nodes/code/CodeNode.js#CodeNode.isCacheable
-rejected: nodes/code/ExpressionNode.js#ExpressionNode.isCacheable
-rejected: nodes/core/ArrayNode.js#ArrayNode.getArrayCount
-rejected: nodes/core/AssignNode.js#AssignNode.isCacheable
-rejected: nodes/core/AttributeNode.js#AttributeNode.isCacheable
-rejected: nodes/core/AttributeNode.js#AttributeNode.setAttributeName
-rejected: nodes/core/BypassNode.js#BypassNode.isCacheable
-rejected: nodes/core/ContextNode.js#ContextNode.isCacheable
-rejected: nodes/core/DeferredNode.js#DeferredNode.isCacheable
-rejected: nodes/core/IndexNode.js#IndexNode.isCacheable
-rejected: nodes/core/InputNode.js#InputNode.isCacheable
-rejected: nodes/core/IsolateNode.js#IsolateNode.isCacheable
-rejected: nodes/core/Node.js#Node._declaresAssignable
-rejected: nodes/core/Node.js#Node._isFunctionScope
-rejected: nodes/core/Node.js#Node.customCacheKey
 rejected: nodes/core/Node.js#Node.getHash
-rejected: nodes/core/Node.js#Node.isCacheable
-rejected: nodes/core/Node.js#Node.isDeadCode
-rejected: nodes/core/NodeBuilder.js#NodeBuilder.isAvailable
-rejected: nodes/core/NodeBuilder.js#NodeBuilder.isFlipY
-rejected: nodes/core/NodeBuilder.js#NodeBuilder.isReservedKeyword
-rejected: nodes/core/NodeBuilder.js#NodeBuilder.needsToWorkingColorSpace
 rejected: nodes/tsl/TSLCore.js#FnNode.isCacheable
 rejected: nodes/tsl/TSLCore.js#ShaderNodeInternal.isCacheable
-rejected: nodes/utils/FunctionOverloadingNode.js#FunctionOverloadingNode.isCacheable
-rejected: nodes/utils/MemberNode.js#MemberNode.isCacheable
-rejected: nodes/utils/RTTNode.js#RTTNode.getResolutionScale
-rejected: nodes/utils/ReflectorNode.js#ReflectorBaseNode.isCacheable
-rejected: nodes/utils/RotateNode.js#RotateNode.setOrder
-rejected: nodes/utils/SampleNode.js#SampleNode.isCacheable
-rejected: nodes/utils/SplitNode.js#SplitNode.isCacheable
 rejected: renderers/common/CanvasTarget.js#CanvasTarget.getScissor
 rejected: renderers/common/Renderer.js#Renderer.get.samples
 rejected: renderers/common/Renderer.js#Renderer.getActiveCubeFace

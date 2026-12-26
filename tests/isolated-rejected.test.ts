@@ -146,7 +146,7 @@ describe('the code of a method that is left out still counts', () => {
   test.each([
     ['replaces a method', 'V.prototype.one = () => 2;'],
     ['hides a method', 'this.one = () => 2;'],
-    ['may replace any method', "V.prototype['o' + 'ne'] = () => 2;"],
+    ['may replace any method', 'Object.assign(V.prototype, this.others);'],
   ])('if it %s', async (_name, code) => {
     const uses = member('uses() { return this.one(); }');
     const { verified, problems } = await check(cls(changes(code), one, uses));

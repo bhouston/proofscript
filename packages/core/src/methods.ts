@@ -780,7 +780,7 @@ export class Methods {
     for (const { file, ...writes } of this.writers(chain)) {
       if (writes[kind].has(key)) return `${shortName(file)} writes a property ${key}`;
       const changed = writes.classes.find((c) => changes(c, key, kind) && this.mayName(c.name, chain));
-      if (changed?.key) return `${shortName(file)} redefines ${changed.name.text}.${key}`;
+      if (changed?.key) return `${shortName(file)} writes a property ${key}`;
       if (changed) return `${shortName(file)} changes members of ${changed.name.text} without naming them`;
     }
   }
