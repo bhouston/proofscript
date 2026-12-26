@@ -7,6 +7,7 @@ import {
   literalValues,
   nilIn,
   nilOf,
+  onlyNil,
   primitive,
   refuseObjects,
   refuseRestricted,
@@ -432,7 +433,13 @@ function recordField(
   if (nested && names)
     unsupported(prop, 'A nested record cannot be optional, null or undefined. Only a field with a scalar can');
   if (nested) return { name, sort: nested };
-  const type = checker.getNonNullableType(checker.getTypeFromTypeNode(propType));
+  const given = checker.getTypeFromTypeNode(propType);
+  if (onlyNil(given) && !defaulted) {
+    const nil = nilOf(given);
+    const values = [nil.null && 'null', (nil.undefined || optional) && 'undefined'].filter(Boolean);
+    if (values.length) return { name, sort: 'unknown', refinement: values.join('|'), ...mark };
+  }
+  const type = checker.getNonNullableType(given);
   const union = scalarUnion(type, sortParts(admit('boolean')));
   if (union) {
     refuseRestricted(value, checker, policy);
@@ -635,7 +642,7 @@ export function patternInputs(
 }
 
 export const mixedElement =
-  'A field with different scalar types, such as string | number, is unsupported in an array of objects';
+  'A field with different scalar types, such as string | number, or with only null or undefined is unsupported in an array of objects';
 /** The object type of the elements of an array parameter. The function only reads them, like a record. */
 export function elementShape(
   type: ts.TypeNode | undefined,

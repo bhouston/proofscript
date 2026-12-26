@@ -287,7 +287,7 @@ function instantiation(
     if (given === 'unknown')
       fail(
         arg,
-        'A value of type unknown or any cannot be an argument for a type parameter. Test its type first, or declare the parameter of the function as unknown',
+        'A value of type unknown or any, or of a union such as string | number, cannot be an argument for a type parameter. Test its type first, or declare the parameter of the function as unknown',
       );
     // What the parameter admits beside T is not part of T.
     const parts = sortParts(given);
