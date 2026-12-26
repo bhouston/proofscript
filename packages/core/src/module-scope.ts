@@ -14,7 +14,7 @@ import { knownNumericType, lostStatementType } from './jsdoc-numeric.js';
 import type { LoweredMethod } from './method-lowering.js';
 import type { LibraryImports } from './library-imports.js';
 import { isNative, proofOnly } from './syntax.js';
-import { fail } from './unsupported.js';
+import { enumUnsupported, fail, namespaceUnsupported } from './unsupported.js';
 import { varProblem } from './var-scope.js';
 
 // Top-level constants and parameter defaults. Every operand is a literal,
@@ -74,8 +74,8 @@ export function moduleValue(
   constants: Constants,
 ) {
   const [a, value] = imported ? ['an imported', 'Import'] : ['a module', name];
-  if (declaration && ts.isEnumDeclaration(declaration))
-    return `${name} is an enum, whose values are unknown here. Declare a constant for each value, or a union of the values as a type`;
+  if (declaration && ts.isEnumDeclaration(declaration)) return enumUnsupported(name);
+  if (declaration && ts.isModuleDeclaration(declaration)) return namespaceUnsupported(name);
   if (!declaration || (!ts.isVariableDeclaration(declaration) && !ts.isBindingElement(declaration)))
     return `${value} must ${imported ? 'resolve to' : 'be'} a supplied function declaration or constant`;
   const statement = ts.findAncestor(declaration, ts.isVariableStatement);

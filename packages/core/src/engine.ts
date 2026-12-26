@@ -3186,12 +3186,20 @@ class Execution {
         fields.map(([field, value]) => [field, this.expr(value, new Map(), path)]),
       );
     this.invariants = fn.invariants ?? [];
+    // Z3 can take millions of steps to find a value that is equal to its own binary32 rounding. There always is
+    // one, so nothing says so about a float32 input that the function does not read. Look for reads here and not in
+    // the terms: any more work in this context changes how Z3 searches, and can end a proof at its limit.
+    const read = new Set<string>();
+    dependencies(fn, (e) => {
+      if (e.kind === 'var') read.add(e.name);
+      if (e.kind === 'external') for (const field of e.spec.fields) read.add(e.receiver + '.' + field);
+    });
     const lengths = new Map<string, Arith>();
     const args = fn.params.map(({ name, sort, range, class: type }, i): AnyTerm | Coll => {
       const symbol = 'p' + i;
       if (isMixed(sort)) {
         const { term, domain } = this.arbitrary(sort, symbol);
-        narrow(domain);
+        if (read.has(name) || sortParts(sort).base !== 'float32') narrow(domain);
         return term;
       }
       if (sort === 'object' && this.heap) return fn.constructs && !i ? this.heap.make() : this.heap.object(name, type);
@@ -3202,7 +3210,7 @@ class Execution {
       }
       if (sort === 'float64' || sort === 'float32') {
         const z = this.ctx.Float.const(symbol, this.ctx.Float.sort64());
-        if (sort === 'float32') narrow(z.eq(fp.fround(z)));
+        if (sort === 'float32' && read.has(name)) narrow(z.eq(fp.fround(z)));
         return { ...fp.floating(z), binary32: sort === 'float32' };
       }
       if (sort === 'boolean') return bool(this.ctx.Bool.const(symbol));

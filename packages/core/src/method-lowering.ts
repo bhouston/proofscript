@@ -25,6 +25,7 @@ import { standardCalls } from './isolated.js';
 import { invariantMethod } from './jsdoc.js';
 import { jsdocNumericName, rejectLostType } from './jsdoc-numeric.js';
 import type { Scope } from './loop-inference.js';
+import { refuseFeatures } from './refused-features.js';
 import {
   lengthField,
   sequenceClause,
@@ -1573,6 +1574,7 @@ function lowerWith(
     };
     const constants = moduleConstants(declaration.getSourceFile(), checker);
     if (some(declaration, (node) => !!constantTable(node, checker, constants))) readsTable ??= method;
+    refuseFeatures(declaration, checker);
     lowerBody(
       { declaration, policy, returnsVoid, preconditions: 0, methods: forms, fn, objects: new Map() },
       {
