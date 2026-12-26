@@ -132,7 +132,15 @@ export function selectGap(state: State): number {
 }
 ```
 
-RattleScript reports the class, and verifies `selectGap`, because the body of `update` cannot change the type `View`. As for every parameter, callers must pass an object of the declared type. The function is rejected if it calls a method of `View`, reads a member of it or creates one. It is also rejected if the comment affects a line outside such a body, or a body from which TypeScript infers a type. Declare the result of each method and function, and the type of each field and constant, to avoid that. A class with contracts is rejected if any type that it names leads to a hidden error.
+RattleScript reports the class, and verifies `selectGap`, because the body of `update` cannot change the type `View`. As for every parameter, callers must pass an object of the declared type. The function is rejected if it calls a method of `View`, reads a member of it or creates one. So is a function with a type that names a member, such as `View['size']` or `ReturnType<View['update']>`.
+
+The function is also rejected if the comment affects a line outside such a body, or code from which TypeScript infers a type. To avoid that, declare the result of each method and function, and the type of each field and constant. This is not enough in these places:
+
+- In a JavaScript file, TypeScript can find the type of a class in any body.
+- For a constant with a declared union, `typeof` can give the one member that its value has. `boolean`, an enum and `T | undefined` are unions too.
+- A call such as `assertNumber(limit)` or a test such as `if (!isNumber(limit)) throw error` can give `limit` a narrower type in the code after it. That code then depends on every statement of its file that runs when the module loads.
+
+A class is rejected if a class that derives from it, directly or through others, contains a hidden error. A class with contracts is rejected if any type that it names leads to one.
 
 The comment stops more than that in these places:
 

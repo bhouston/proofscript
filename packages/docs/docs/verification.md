@@ -38,7 +38,7 @@ RattleScript searches the code that it does not check for changes to built-in ob
 - **Computed names,** as in `list['__pro' + 'to__']` and `global['Ma' + 'th'].abs = f`.
 - **A package that changes a built-in,** as in `mixin(Array, mine)` with a `mixin` from a package, or a built-in constructor that comes out of an object of a package. RattleScript does not read the code of packages.
 - **A prototype that comes out of a lookup,** as in `const p = SIZES[key]` followed by `p.x = 1`, where `key` is `'__proto__'` at run time.
-- **Code in a string,** such as one passed to `vm.runInThisContext` or `new x.constructor(text)`, and files loaded by a dynamic `import()` or `require`. A use of `eval` or `Function` is rejected.
+- **Code in a string,** such as one passed to `vm.runInThisContext` or `new x.constructor(text)`, and files loaded by a dynamic `import()` or `require`. A use of [`eval` or `Function`](unsupported.md#eval-and-function) is found.
 - **An object passed to a helper that replaces its methods,** as in `extend(new Counter(), { get: () => -7 })`.
 - **A subclass in a file that is not loaded.** If it overrides a method, as in `class Loud extends Counter { get() { return -7; } }`, a method that takes a `Counter` can receive a `Loud`. RattleScript loads the files that you name, and those that they import. Check the file of the subclass together with that of the class.
 - **A subclass of an array that overrides a method,** passed as a `readonly number[]`.

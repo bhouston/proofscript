@@ -382,7 +382,7 @@ RattleScript rejects a file when a name may not mean what its declaration says. 
 - A function or class that is assigned or declared a second time.
 - A declaration that has the name of a JavaScript built-in, such as `String` or `Map`, including a type in a comment such as `@typedef {Q} Array`. A parameter or variable of a function without a contract can have such a name, unless a method calls that function or a type comment next to it uses the name.
 - An assignment to a built-in or one of its members, also through `this`, `window` or any other object that may be the global object. A file that stores the global object under another name, and also writes a property whose name is known only at run time, is rejected as a whole.
-- A `with` statement.
+- A [`with`](unsupported.md#with) statement.
 
 These checks read the module and the classes it names, including writes that the module makes to an imported class. With `--isolated` they do not see writes made by other modules. A default check [looks for those too](supported.md#code-that-is-not-checked). Neither sees proxies.
 
