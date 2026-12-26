@@ -1,7 +1,6 @@
 import { jsdocNumericName, lostSignature, rejectLostType } from './jsdoc-numeric.js';
 import {
   intrinsics,
-  mayWrite,
   memberKey,
   moduleWrites,
   instanceClass,
@@ -166,13 +165,11 @@ function duplicate(cls: ts.ClassDeclaration, member: ts.MethodDeclaration | ts.A
   );
 }
 
-function describeWrite(source: ts.SourceFile, names: ReadonlySet<string>, key: string) {
-  const file = source.fileName
+const shortName = ({ fileName }: ts.SourceFile) =>
+  fileName
     .split('/')
     .at(-1)!
     .replace(/(\.(?:[cm]?ts|tsx))\.js$/, '$1');
-  return file + ' writes ' + (names.has(key) ? 'a property ' + key : 'a property whose name is known only at run time');
-}
 
 // Whether an expression is the member `key` of the receiver, however it is spelled.
 function isOwnField(givenNode: ts.Expression, key: string) {
@@ -356,7 +353,7 @@ function returnsInstance(cls: ts.ClassDeclaration, constructor: ts.ConstructorDe
       !target.modifiers?.length &&
       !target.asteriskToken &&
       !!target.body &&
-      !mayWrite(moduleWrites(cls.getSourceFile()).properties, name.text) &&
+      !moduleWrites(cls.getSourceFile()).properties.has(name.text) &&
       returnsOnly(target.body, isThis)
     );
   });
@@ -737,7 +734,7 @@ export class Methods {
       inherited &&
       (this.derived(cls, () => true) ||
         cls.members.some((m) => m.name && couldBe(m.name, key)) ||
-        [...this.writers(this.chain(cls))].some(({ properties }) => mayWrite(properties, key)))
+        [...this.writers(this.chain(cls))].some(({ properties }) => properties.has(key)))
     )
       throw new Error('Cannot tell which class ' + type.name + '.' + key + ' is');
     return found;
@@ -774,8 +771,25 @@ export class Methods {
     const own = new Set([...chain].map((c) => c.getSourceFile()));
     for (const file of own) yield { file, ...moduleWrites(file) };
     for (const file of this.roots)
-      if (!own.has(file))
-        yield { file, accessors: moduleWrites(file).accessors, properties: moduleWrites(file).foreign };
+      if (!own.has(file)) yield { file, ...moduleWrites(file), properties: moduleWrites(file).foreign };
+  }
+
+  // What replaces the member `key` of a class, which is given with its base classes.
+  private replacement(chain: ts.ClassDeclaration[], key: string, kind: 'properties' | 'accessors') {
+    for (const { file, ...writes } of this.writers(chain)) {
+      if (writes[kind].has(key)) return `${shortName(file)} writes a property ${key}`;
+      // The class may be imported under another name.
+      const imported = (name: string) => {
+        try {
+          return this.consult(() => this.declaration({ file, name }, ts.isClassDeclaration));
+        } catch {}
+      };
+      const changed = writes.classes.find(
+        ({ name: { text }, accessors }) =>
+          (kind === 'properties' || accessors) && chain.some((c) => c.name?.text === text || c === imported(text)),
+      );
+      if (changed) return `${shortName(file)} changes members of ${changed.name.text} without naming them`;
+    }
   }
 
   // Whether a class in the same file or a checked file derives from `cls` and
@@ -815,11 +829,9 @@ export class Methods {
     const label = (cls.name?.text ?? 'class') + '.' + key;
     const accessor = !ts.isMethodDeclaration(member);
     if (duplicate(cls, member)) throw new Error('Duplicate or potentially shadowed method in isolated class');
-    for (const { file, ...writes } of this.writers(this.chain(receiver))) {
-      // Assigning to an accessor calls its setter and does not replace it.
-      const names = accessor ? writes.accessors : writes.properties;
-      if (mayWrite(names, key)) throw new Error(label + ' may be replaced: ' + describeWrite(file, names, key));
-    }
+    // Assigning to an accessor calls its setter and does not replace it.
+    const replaced = this.replacement([...this.chain(receiver)], key, accessor ? 'accessors' : 'properties');
+    if (replaced) throw new Error(label + ' may be replaced: ' + replaced);
     let inherited = receiver !== cls;
     for (const c of this.chain(receiver)) {
       if (c === cls) inherited = false;
@@ -859,9 +871,8 @@ export class Methods {
     const label = type.name + '.' + key;
     let field = false;
     const accessors: ts.AccessorDeclaration[] = [];
-    for (const { file, ...writes } of this.writers(this.chain(cls)))
-      if (mayWrite(writes.accessors, key))
-        throw new Error(label + ' may be redefined as an accessor: ' + describeWrite(file, writes.accessors, key));
+    const redefined = this.replacement([...this.chain(cls)], key, 'accessors');
+    if (redefined) throw new Error(label + ' may be redefined as an accessor: ' + redefined);
     for (const c of this.chain(cls)) {
       for (const m of c.members) {
         if (!m.name || isStaticMember(m) || !couldBe(m.name, key)) continue;

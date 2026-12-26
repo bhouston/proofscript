@@ -17,20 +17,8 @@ import { genericStep } from './callback-context.js';
 // oxlint-disable-next-line import/no-cycle -- the verifier stages call each other; breaking the cycle needs a redesign
 import { commonJs, commonJsUnsupported, standardCalls } from './isolated.js';
 import { contractClass, inert } from './methods.js';
-import { moduleWrites, usesEval } from './module-writes.js';
-import {
-  assignments,
-  builtinUse,
-  changesBuiltins,
-  inheritedUse,
-  mayReplace,
-  reached,
-  refersTo,
-  usedClasses,
-  derivedClasses,
-  mayDerive,
-  overrides,
-} from './patches.js';
+import { moduleWrites, usesEval, type ModuleWrites } from './module-writes.js';
+import { assignments, builtinUse, mayReplace, usedClasses, derivedClasses, mayDerive, overrides } from './patches.js';
 import { common, opaque, parameterName as typeParameterName, scalar, numeric, untested, type Typed } from './scalar.js';
 import type { Scope } from './loop-inference.js';
 import {
@@ -81,7 +69,6 @@ import {
   closed,
   constantPower,
   constant,
-  constantTable,
   declarations,
   functionBinding,
   functionNames,
@@ -591,9 +578,6 @@ function returnsNothing({ fn }: Lowering, loc: Location): Stmt {
   return { kind: 'return', loc, expr: convert(nothing(undefined, loc), fn.sort, undefined!) };
 }
 
-const moreFields = (table: string) =>
-  `Code that is not checked may give every object more fields, also the lookup table ${table}`;
-
 const errors = ['Error', 'EvalError', 'RangeError', 'ReferenceError', 'SyntaxError', 'TypeError', 'URIError'];
 
 function thrown(lowering: Lowering, node: ts.ThrowStatement, scope: Scope): Stmt {
@@ -989,8 +973,6 @@ export function lower(
   skipped: number;
   /** Files with classes whose methods other code may replace. */
   patchedClasses: string[];
-  /** Why objects may inherit more than the language says. */
-  inherited: string | undefined;
 } {
   const signatures = new Map<string, Signature>();
   const diagnostics: Diagnostic[] = [];
@@ -1532,14 +1514,10 @@ export function lower(
       ...[...found].map(([cls, use]) => ({ cls, user, use, members: [] })),
     ];
   });
-  const contractClasses = new Set<ts.Node>(needed.map(({ cls }) => cls));
   const replaced = new Set<string>();
   let unknown: Unsupported | undefined;
   const assigned = new Map<string, ts.Node>();
-  const written = new Map<ts.SourceFile, Unsupported | ReadonlySet<string>>();
-  // Classes that the code passes on, and the first built-in object or prototype that it can change under another name.
-  const passed = new Map<ts.Node, ts.Node>();
-  let hidden: ts.Node | undefined;
+  const written = new Map<ts.SourceFile, Unsupported | ModuleWrites>();
   // The names of the functions are only looked at if a file was rejected, so any of them can have such code.
   for (const file of projected ? [] : new Set([...(statementsOnly ? sources : unread), ...loaded]))
     try {
@@ -1550,32 +1528,20 @@ export function lower(
         const name = declaration && names.get(declaration);
         if (name) assigned.set(name, id);
       });
-      reached(file, checker, contractClasses, ({ cls, node }) => {
-        if (!cls) hidden ??= node;
-        else if (!passed.has(cls)) passed.set(cls, node);
-      });
       const found = file.text.includes('eval') && usesEval(file);
       // It can also replace the functions of the module.
       if (found) attempt(() => fail(found, 'eval may replace any declaration of the module'));
-      const { properties, foreign } = moduleWrites(file);
-      for (const name of properties) replaced.add(name);
-      written.set(file, foreign);
+      const writes = moduleWrites(file);
+      for (const name of writes.properties) replaced.add(name);
+      written.set(file, writes);
     } catch (e) {
       if (!(e instanceof Unsupported)) throw e;
       unknown ??= e;
       written.set(file, e);
     }
-  // One file can hold the object and another write to it.
-  const foreignNames = new Set<string>();
-  for (const [file, writes] of written)
-    if (!(writes instanceof Unsupported)) {
-      for (const name of writes) foreignNames.add(name);
-      if (hidden && changesBuiltins(file, writes))
-        unknown ??= new Unsupported(
-          hidden,
-          `${hidden.getText()} can lead to it, and other code writes to it. Name the object where it is changed`,
-        );
-    }
+  const foreignNames = new Set(
+    [...written.values()].flatMap((writes) => (writes instanceof Unsupported ? [] : [...writes.foreign])),
+  );
   // The check of a class reads its own file, so look for the writes of the others here.
   const patchedClasses: string[] = [];
   const subclasses = needed.length ? [...all].flatMap(derivedClasses) : [];
@@ -1603,20 +1569,13 @@ export function lower(
       }
       for (const [file, writes] of written) {
         if (file === own || file === cls.getSourceFile() || writes instanceof Unsupported) continue;
-        // `counts[key] = 1` is ordinary code in a file that does not use the class.
-        const any = writes.has('*') && refersTo(file, cls, checker);
+        const any = writes.classes.some(({ name }) => resolveSymbol(name, checker)?.valueDeclaration === cls);
         const member = cls.members.find(
-          (m) => m.name && !ts.isPropertyDeclaration(m) && (any || writes.has(m.name.getText())),
+          (m) => m.name && !ts.isPropertyDeclaration(m) && (any || writes.foreign.has(m.name.getText())),
         );
         if (member)
           reject(member, `The method ${member.name!.getText()} may be replaced by code in ${basename(file.fileName)}`);
       }
-      const place = passed.get(cls);
-      if (place)
-        reject(
-          cls,
-          `The methods of ${cls.name?.text ?? 'the class'} ${mayReplace(new Unsupported(place, 'The code passes the class on, so other code can change it'))}`,
-        );
       // Its own check reports what is wrong with its file.
       if (!use && unknown && unknown !== written.get(own))
         reject(cls, `A built-in object that the methods use ${mayReplace(unknown)}`);
@@ -1633,21 +1592,12 @@ export function lower(
         );
       const use = unknown && builtinUse(declaration, checker, constants);
       if (use) fail(use, `${use.getText().split('\n')[0]} ${mayReplace(unknown!)}`);
-      const field = hidden && inheritedUse(declaration, checker, foreignNames, constants);
-      if (field)
-        fail(
-          field,
-          constantTable(field, checker, constants)
-            ? moreFields(field.getText())
-            : `Code that is not checked may give every object the field ${field.getText()}`,
-        );
       try {
         standardCalls(declaration, replaced, names);
       } catch (e) {
         fail(declaration, (e as Error).message);
       }
-      // `limits.max = 5` cannot change `Math.max`, unless a value leads to its object.
-      const member = builtinUse(declaration, checker, constants, foreignNames, !!hidden);
+      const member = builtinUse(declaration, checker, constants, foreignNames);
       if (member) fail(member, `${member.getText()} may be replaced: code that is not checked writes to this name`);
     });
   }
@@ -1664,10 +1614,5 @@ export function lower(
     fatal,
     skipped: components.length + skipped,
     patchedClasses,
-    // The classes are checked later, together with the helpers and lookup tables that they use.
-    inherited:
-      hidden && foreignNames.size
-        ? `Code that is not checked may change what every object inherits, at ${basename(location(hidden).file)}:${location(hidden).line}`
-        : undefined,
   };
 }

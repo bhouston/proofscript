@@ -2,7 +2,6 @@
 // `this`, fields, references and method calls. The design is in docs/design/object-ir.md. A method with
 // anything unsupported here is reported and not checked.
 import ts from 'typescript';
-import { inheritedProblem } from './constant-tables.js';
 import { returnType } from './accessors.js';
 import { componentSwitch } from './component-switch.js';
 import {
@@ -48,8 +47,8 @@ import {
   scalarDefault,
   stable,
 } from './methods.js';
-import { constant, constantTable, type Constants } from './module-scope.js';
-import { mayWrite, moduleWrites } from './module-writes.js';
+import { constant, type Constants } from './module-scope.js';
+import { moduleWrites } from './module-writes.js';
 import { notNumber, nullableDomain, type NullableDomain } from './null-guard.js';
 import { isNotification, notification } from './notifications.js';
 import { numericRefinement, numericSort } from './numeric-refinement.js';
@@ -256,7 +255,6 @@ function lowerWith(
   let storesCell: ts.Node | undefined;
   let resizes: ts.Node | undefined;
   let notified: ts.Node | undefined;
-  let readsTable: ts.Node | undefined;
 
   /** The type of a JSDoc annotation, or undefined if it is neither a scalar nor an object of a known class. */
   function declaredType(node: ts.TypeNode | undefined): Declared | undefined {
@@ -786,7 +784,7 @@ function lowerWith(
     ): Stmt[] | undefined {
       const target = lowering.expression(array, scope, {});
       if (!target.object?.sequence) return;
-      if (name !== 'length' && mayWrite(moduleWrites(file).properties, name))
+      if (name !== 'length' && moduleWrites(file).properties.has(name))
         fail(array, 'The array method ' + name + ' may be replaced in this file');
       resizes = array;
       accesses.push({ root: target.object.path, key: 'length', kind: 'write' });
@@ -1572,7 +1570,6 @@ function lowerWith(
       ...(constructs && { initializers }),
     };
     const constants = moduleConstants(declaration.getSourceFile(), checker);
-    if (some(declaration, (node) => !!constantTable(node, checker, constants))) readsTable ??= method;
     lowerBody(
       { declaration, policy, returnsVoid, preconditions: 0, methods: forms, fn, objects: new Map() },
       {
@@ -1633,11 +1630,6 @@ function lowerWith(
   // The replacement can throw after it has changed the field.
   if (notified && lowered.some(({ copy }) => some(copy.body!, ts.isTryStatement)))
     fail(notified, 'A notification that the application can replace is unsupported with try');
-  if (readsTable) {
-    const files = new Set([source, ...methods.sources(), ...lowered.map(({ file }) => file)]);
-    const problem = sources.inherited ?? [...files].map(inheritedProblem).find(Boolean);
-    if (problem) fail(readsTable, `This reads a lookup table. ${problem}`);
-  }
   const written = new Set(lowered.flatMap(({ file }) => [...moduleWrites(file).properties]));
   for (const { copy } of lowered) standardCalls(copy, written, own);
   const bodies = lowered.filter(({ copy }) => copy.name?.getText() !== invariantMethod);
