@@ -239,6 +239,8 @@ export class Lowering {
   readonly nullable: boolean;
   /** How many loops enclose the statement. */
   loops = 0;
+  /** How many `switch` statements enclose the statement. */
+  switches = 0;
   /** The value of each `++` or `--` in a loop test, whose update is lowered as a statement before the test. */
   readonly updates = new Map<ts.Expression, Typed>();
   /** Constants whose initializer divides two safe integers, with the divisor. */

@@ -2604,6 +2604,17 @@ class Execution {
         path = this.attempt(stmt, env, path, exits);
         continue;
       }
+      if (stmt.kind === 'switch') {
+        const left: Leave[] = [];
+        this.jumps.push({ break: left, continue: this.jumps.at(-1)?.continue ?? [] });
+        try {
+          path = this.block(stmt.body, env, path, exits);
+        } finally {
+          this.jumps.pop();
+        }
+        path = this.meet(env, [{ path, env, loc: stmt.loc }, ...left]);
+        continue;
+      }
       path = this.begin(stmt, env, path);
       if (stmt.kind === 'if') {
         const value = this.expr(stmt.test, env, path);
@@ -3244,7 +3255,7 @@ const calledIn = (body: Stmt[]) => dependencies({ requires: [], ensures: [], bod
 function escaping(body: Stmt[]): Stmt[] {
   return body.flatMap((s): Stmt[] => {
     if (s.kind === 'try') return escaping([...(s.catch ?? s.body), ...(s.finally ?? [])]);
-    if (s.kind === 'while') return [{ ...s, body: escaping(s.body) }];
+    if (s.kind === 'while' || s.kind === 'switch') return [{ ...s, body: escaping(s.body) }];
     return s.kind === 'if' ? [{ ...s, yes: escaping(s.yes), else: escaping(s.else) }] : [s];
   });
 }

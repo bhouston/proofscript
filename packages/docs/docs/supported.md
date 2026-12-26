@@ -335,7 +335,7 @@ export function escapeChar(char: string): string {
 | `++` and `--` as values             | Partial     | Only [at the start of a `while` condition](rts.md#update-the-counter-in-the-condition), as in `while (++i < n)` or `while (n--)`.     |
 | `break`, `continue`                 | Supported   | Labels are rejected.                                                                                                                  |
 | `for...in`                          | Unsupported | Use `for...of` over a readonly array, or a counted loop.                                                                              |
-| `switch`                            | Partial     | Only [some forms in class methods](classes.md#check-class-methods-in-isolation). Use `if` in functions.                               |
+| `switch`                            | Supported   | [Cases need constants](#switch). Class methods accept only [some forms](classes.md#check-class-methods-in-isolation).                 |
 | Recursion                           | Supported   | Needs `@decreases` with a value that shrinks on every call.                                                                           |
 | Calls between checked functions     | Supported   | The caller knows only what the callee's contract promises. A call can be a [statement of its own](#calls-as-statements).              |
 | `throw`                             | Supported   | `throw new RangeError(message)`, with any [standard error class](#functions-that-throw).                                              |
@@ -422,6 +422,31 @@ export function firstNegative(array) {
 - Methods follow the same rules, but cannot use a top-level `var` of a file that imports anything except `@rattlescript/core` and `node:` modules. Functions checked with `--isolated` cannot use a top-level `var`.
 
 Every other `var` is an error that says which rule it breaks. Use `let` or `const` there.
+
+### `switch`
+
+A `switch` works over a string, number, bigint or boolean, a value that can be `null` or `undefined`, a value of type `unknown`, and `typeof x`:
+
+```ts
+/** @ensures result === (d === 'up' ? 1 : d === 'down' ? -1 : 0) */
+export function delta(d: 'up' | 'down' | 'left' | 'right'): number {
+  switch (d) {
+    case 'up':
+      return 1;
+    case 'down':
+      return -1;
+    case 'left':
+    case 'right':
+      return 0;
+  }
+}
+```
+
+- Cases compare like `===`, so `NaN` matches no case and `-0` matches `case 0`. A clause without `break` goes on with the next one, and `default` can be anywhere.
+- Each case needs a constant: a literal, a calculation with literals or a top-level `const`. Use `if` and `else` for `switch (true)` and for cases that depend on variables.
+- A `switch` without `default` needs no `return` after it if its cases cover every possible value. That is proved from the [listed values of the parameter](#literal-types) and other known facts, not from the TypeScript type. For example, the values of a `Map<string, 0 | 1>` need a `default`.
+- A `break` leaves the `switch`, and a `continue` goes on with the loop around it.
+- A variable declared in one clause cannot be used in another. Declare it before the `switch`.
 
 ### Functions that throw
 

@@ -536,7 +536,7 @@ The checker models a collection as the set of keys present, a value for each key
 
 ### Leave or skip an iteration with break and continue
 
-An unlabeled `break` or `continue` applies to the innermost `while`, counted `for` or `for...of` loop.
+An unlabeled `break` or `continue` applies to the innermost `while`, counted `for` or `for...of` loop. A `break` in a [`switch`](supported.md#switch) leaves only the `switch`.
 
 ```text
 let found = -1;
@@ -554,7 +554,7 @@ A `break` leaves the loop with the state at the `break`. The invariants need not
 
 A `continue` starts the next iteration, so like the end of the body it must preserve every invariant, including inferred bounds, and strictly decrease the measure. In a counted `for` loop the update runs first, and in `for...of` the hidden index advances first. A `continue` in a `while` loop that skips the increment fails the progress check. Failures on that path point at the `continue`.
 
-Labeled statements, `break` inside `switch` and jumps out of callbacks are rejected.
+Labeled statements and jumps out of callbacks are rejected.
 
 ### Give a scalar type an invariant
 

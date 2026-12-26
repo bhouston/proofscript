@@ -70,6 +70,7 @@ import { forLoop, forOf, measure, whileLoop } from './lower-loops.js';
 import { functionCall, rangedParameters } from './lower-calls.js';
 import { tableRead, wholeTable } from './lower-tables.js';
 import { conversion, mathCall, numberConstant } from './lower-math.js';
+import { switchStatement } from './lower-switch.js';
 import { known, typeTest } from './lower-unknown.js';
 import { fail, findJsx, jsxUnsupported, location, Unsupported } from './unsupported.js';
 import { tableOf } from './constant-tables.js';
@@ -634,7 +635,7 @@ function statement(lowering: Lowering, node: ts.Statement, scope: Scope): Stmt[]
   if (ts.isLabeledStatement(node)) fail(node, 'Labeled statements, break and continue are unsupported');
   if (ts.isBreakStatement(node) || ts.isContinueStatement(node)) {
     const jump = ts.isBreakStatement(node) ? 'break' : 'continue';
-    if (!lowering.loops) fail(node, `Unsupported ${jump} outside a loop`);
+    if (!lowering.loops && !(jump === 'break' && lowering.switches)) fail(node, `Unsupported ${jump} outside a loop`);
     return [{ loc, kind: jump }];
   }
   if (ts.isForInStatement(node))
@@ -647,6 +648,7 @@ function statement(lowering: Lowering, node: ts.Statement, scope: Scope): Stmt[]
   }
   if (ts.isThrowStatement(node)) return [thrown(lowering, node, scope)];
   if (ts.isTryStatement(node)) return [attempt(lowering, node, scope)];
+  if (ts.isSwitchStatement(node) && !methods) return switchStatement(lowering, node, scope);
   // A plain block runs once. Its own scope keeps shadowing locals apart.
   if (ts.isBlock(node))
     return [
