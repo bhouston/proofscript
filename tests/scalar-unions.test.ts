@@ -357,6 +357,14 @@ export function g(x: { readonly p: Positive | string }): number { return 0; }`,
   );
 });
 
+test('an alias that refers to itself', async () => {
+  const text = (ensures: string) => `type Tree = string | number | readonly Tree[];
+/** @ensures ${ensures} */
+export function f(leaf: Exclude<Tree, readonly unknown[]>): boolean { return typeof leaf === 'string'; }`;
+  expect(await check(text("result === (typeof leaf === 'string')"))).toEqual({ verified: ['f'], messages: [] });
+  expect(await check(text('result'))).toEqual({ verified: [], messages: ['Postcondition failed'] });
+});
+
 test('JSDoc types', async () => {
   const source = (value: number) => `/** @param {string|number} [x]
  * @returns {string|number}

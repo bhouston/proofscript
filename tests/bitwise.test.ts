@@ -99,7 +99,7 @@ test.each([
   ['this.bits |=', 'this.bits +=', 'Postcondition failed'],
   ['this.bits |= 1 << index;', 'if (index > 0) this.bits |= 1 << index;', 'Postcondition failed'],
   ['1 << index;', '4294967296 | index;', 'Postcondition failed'],
-  ['1 << index;', '((index | 0) === 0) | 1;', 'Bitwise operators require number operands'],
+  ['1 << index;', '((index | 0) === 0) | 1;', 'Field bits is given a value of another type in line'],
   ['!== 0', '!==', 'Expected one contract argument'],
   ['!== 0', '|| 0', 'Expected boolean, got float64'],
   ['!== 0', '!== 0; true', 'Expected one contract argument'],

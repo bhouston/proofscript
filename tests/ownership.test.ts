@@ -22,7 +22,7 @@ export class Vector {
 export class Sphere {
   constructor(){
     /** @type {Vector} */
-    this.center = null;
+    this.center = new Vector();
   }
   /** @writes this.radius
    * @ensures this.radius === 2
@@ -35,9 +35,9 @@ import {Vector,Sphere} from './shapes.js';
 class Box {
   constructor(){
     /** @type {Vector} */
-    this.min = null;
+    this.min = new Vector();
     /** @type {Vector} */
-    this.max = null;
+    this.max = new Vector();
   }
   /** @param {Sphere} target
    * @requires target.center !== this.min

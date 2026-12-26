@@ -99,7 +99,7 @@ export function lowerMethod(
   source: ts.SourceFile,
   name: string,
   sources: MethodSources,
-  methods = new Methods([source]),
+  methods = new Methods([source], sources),
   usage?: MethodFields,
   /** Read a plain number as a safe integer. */
   integers = false,
