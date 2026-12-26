@@ -165,7 +165,7 @@ import type { Diagnostic, Expr, Fn, Location, Nullable, Param, Shape, Sort, Stmt
 import { libraryTypes, platformFile, type Libraries } from './library.js';
 // oxlint-disable-next-line import/no-cycle -- the verifier stages call each other; breaking the cycle needs a redesign
 import { importProblem, type LibraryImport, type LibraryImports, type LibraryUse } from './library-imports.js';
-import { literalDeclaration, topLevel, type Untrusted } from './untrusted.js';
+import { inTypeQuery, literalDeclaration, topLevel, type Untrusted } from './untrusted.js';
 import { checkVars, isModule } from './var-scope.js';
 import { basename } from 'node:path';
 import { classChain } from './class-fields.js';
@@ -1294,7 +1294,8 @@ export function lower(
     }
     const name = declaration && names.get(declaration);
     if (!name)
-      return declaration && constants.has(declaration)
+      // `typeof limit` as a type only reads the type.
+      return declaration && (constants.has(declaration) || inTypeQuery(node))
         ? undefined
         : fail(use.node, moduleValue(use.node.getText(), declaration, true, checker, constants));
     if (use.node !== node) names.set(use.node as ts.PropertyAccessExpression, name);

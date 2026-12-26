@@ -796,3 +796,28 @@ export function i({ a }: { a: number; b: uint8 }): number { return b; }`;
   expect(messages(report)).toEqual(['Postcondition failed']);
   expect((await verify([save(source)])).verified).toEqual([]);
 });
+
+test('a type can name an imported constant whose value is unknown', async () => {
+  const lib = save(`import type { uint8 } from '@rattlescript/core';
+const slices = [(state: { gap: number; name: 'a' | 'b' }) => state];
+export const reducer = slices[0]!;
+export const byte = Number('5') as uint8;`);
+  const name = `./${lib.split('/').at(-1)!.slice(0, -3)}`;
+  const file = save(`import { reducer, byte } from '${name}';
+type State = { props: ReturnType<typeof reducer> };
+/** @ensures Object.is(result, state.props.gap) */
+export function selectGap(state: State): number { return state.props.gap; }
+/** @ensures result === 'a' */
+export function selectName(state: State): string { return state.props.name; }
+/** @ensures result <= 255 */
+export function range(p: { x: typeof byte; y: number }): number { return p.x; }
+/** @ensures true */
+export function value(): number { return byte; }`);
+  const report = await verify([file]);
+  expect(report.verified).toEqual(['selectGap']);
+  expect(messages(report)).toEqual([
+    expect.stringContaining('byte is an imported constant whose value is unknown'),
+    expect.stringContaining('without aliases'),
+    'Postcondition failed',
+  ]);
+});

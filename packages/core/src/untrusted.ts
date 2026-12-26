@@ -312,8 +312,8 @@ const runs = (node: ts.Statement) =>
   !ts.isImportDeclaration(node) &&
   !ts.isExportDeclaration(node);
 
-// `x` and `y` in the types `typeof x.y` and `typeof import('./a.js').x.y`.
-function inTypeQuery({ parent }: ts.Node): boolean {
+/** Whether a name only gives its type, as `x` and `y` in the types `typeof x.y` and `typeof import('./a.js').x.y`. */
+export function inTypeQuery({ parent }: ts.Node): boolean {
   return (
     ts.isTypeQueryNode(parent) || ts.isImportTypeNode(parent) || (ts.isQualifiedName(parent) && inTypeQuery(parent))
   );
