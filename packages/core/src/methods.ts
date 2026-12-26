@@ -1,5 +1,5 @@
 import type { MethodSources, Misfit } from './method-source.js';
-import { jsdocNumericName, lostSignature, rejectLostType } from './jsdoc-numeric.js';
+import { constantClaim, jsdocNumericName, lostSignature, rejectLostType, typedef } from './jsdoc-numeric.js';
 import {
   changes,
   classBinding,
@@ -58,6 +58,7 @@ export type ClassRef = {
 
 /** Whether a name in a type is that of a type parameter, or of a type in an inner scope, instead of one of the file. */
 function hides(type: ts.Node, name: string): boolean {
+  let inTypedef = false;
   for (let at = type.parent; at && !ts.isSourceFile(at); at = at.parent) {
     // TypeScript also reads a `@template` in a comment before the last one.
     const docs = ts.isJSDoc(at) ? [at] : at.getChildren().filter(ts.isJSDoc);
@@ -76,6 +77,9 @@ function hides(type: ts.Node, name: string): boolean {
       ...(ts.isClassExpression(at) ? [at] : []),
     ];
     if (declared.some((d) => (d as ts.NamedDeclaration).name?.getText() === name)) return true;
+    // Like TypeScript, leave out the declaration after the comment. Its type parameters are not those of a typedef.
+    if (ts.isJSDoc(at) && inTypedef) at = at.parent;
+    inTypedef = ts.isJSDocTypedefTag(at) || ts.isJSDocCallbackTag(at);
   }
   return false;
 }
@@ -497,14 +501,6 @@ export function stable<T extends ts.ClassDeclaration | ts.FunctionDeclaration>(n
 // accessor, unless the object has a field of the same name.
 const inherited = new Set(Object.getOwnPropertyNames(Object.prototype));
 
-// The JSDoc alias that a file declares under a name.
-function typedef({ file, name }: ClassRef) {
-  for (const node of [...file.statements, file.endOfFileToken])
-    for (const doc of node.getChildren(file).filter(ts.isJSDoc))
-      for (const tag of doc.tags ?? [])
-        if ((ts.isJSDocTypedefTag(tag) || ts.isJSDocCallbackTag(tag)) && tag.name?.getText() === name) return tag;
-}
-
 // The file of the class that a JSDoc alias imports under its own name.
 function typedefFile(ref: ClassRef) {
   const tag = typedef(ref);
@@ -576,6 +572,7 @@ export class Methods {
   ) {}
 
   private load(path: string) {
+    if (!this.consulting) this.checked?.used.add(resolve(path));
     const cached = this.files.get(path) ?? this.consulted.get(path);
     if (cached && !this.consulting) this.files.set(path, cached);
     if (cached) return cached;
@@ -687,9 +684,14 @@ export class Methods {
       const decl = stmt.declarationList.declarations.find((d) => ts.isIdentifier(d.name) && d.name.text === name);
       if (!decl) continue;
       if (!(stmt.declarationList.flags & ts.NodeFlags.Const)) throw new Error('Mutable numeric import ' + name);
-      if (!decl.initializer || !ts.isIdentifier(decl.initializer)) return numericExpression(decl.initializer);
-      const value = this.moduleNumber(source, decl.initializer.text, modules, aliases);
+      const value =
+        decl.initializer && ts.isIdentifier(decl.initializer)
+          ? this.moduleNumber(source, decl.initializer.text, modules, aliases)
+          : numericExpression(decl.initializer);
       if (value === undefined) throw new Error('Expected a closed numeric import');
+      // Without a use of the value, only its being a number matters.
+      const claim = this.consulting ? undefined : constantClaim(decl, value);
+      if (claim) throw new Error(claim);
       return value;
     }
     const binding = importedName(source, name);
