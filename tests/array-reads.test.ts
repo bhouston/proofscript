@@ -189,6 +189,9 @@ const aliases: [string, string][] = [
   ['const rows = [xs]; rows[0][0] = 9n;', readOnly],
   ['const ys = xs.valueOf(); ys[0] = 9n;', ''],
   ['(length > 1 ? xs : xs)[0] = 9n;', readOnly],
+  ['(xs && xs)[0] = 9n;', readOnly],
+  ['(xs || [1n])[0] = 9n;', readOnly],
+  ['const ys = length > 1 && xs; if (ys) ys[0] = 9n;', readOnly],
   ['const { [0]: x, ...rest } = xs; xs[0] = 9n;', readOnly],
 ];
 const callbacks: [string, string][] = [
