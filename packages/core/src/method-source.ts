@@ -36,9 +36,7 @@ export interface Misfit {
 }
 
 // Errors about an unknown name or module do not count, because the program does not have every file.
-const misfitCodes = new Set([
-  2322, 2339, 2345, 2352, 2356, 2362, 2363, 2365, 2405, 2447, 2551, 2559, 2739, 2740, 2741, 2769, 2790, 2820, 7053,
-]);
+const misfitCodes = new Set([2322, 2345, 2356, 2362, 2363, 2365, 2405, 2447, 2559, 2739, 2740, 2741, 2769, 2790, 2820]);
 
 /** Whether the solver can prove that the value of an assignment to the node at a place fits. */
 function provable(source: ts.SourceFile, start: number, end: number, checker: ts.TypeChecker): boolean {

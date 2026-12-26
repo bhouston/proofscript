@@ -1,5 +1,6 @@
 import { basename, resolve } from 'node:path';
 import ts from 'typescript';
+import { javascriptFile } from './extensions.js';
 import { fieldChanges, type FieldChange } from './field-types.js';
 import { misfitsOf } from './method-source.js';
 import { misfitOf } from './methods.js';
@@ -12,16 +13,20 @@ export type WrongStore = (cls: ts.ClassDeclaration, key: string) => string | und
 // For a store in a field or an array that is read-only, or a `delete` of such a field, TypeScript reports only that.
 // The last code is for a derived class that declares a field with another type.
 const otherCodes = new Set([2540, 2542, 2704, 2416]);
+// A property that does not exist gives undefined, and a cast can be wrong. In JavaScript, TypeScript often does not know
+// a property that is there.
+const typescriptCodes = new Set([2339, 2352, 2551, 7053]);
 
 /** The type errors of a file, also those that a comment such as `@ts-ignore` hides. */
 function typeErrors(source: ts.SourceFile, checker: ts.TypeChecker) {
   const file = source as ts.SourceFile & { checkJsDirective?: object };
   const { checkJsDirective } = file;
+  const codes = javascriptFile.test(source.fileName) ? otherCodes : new Set([...otherCodes, ...typescriptCodes]);
   file.checkJsDirective = undefined;
   try {
     return (checker as ts.TypeChecker & { getDiagnostics(file: ts.SourceFile): ts.Diagnostic[] })
       .getDiagnostics(file)
-      .map((error) => (otherCodes.has(error.code) ? { ...error, code: 2322 } : error));
+      .map((error) => (codes.has(error.code) ? { ...error, code: 2322 } : error));
   } finally {
     file.checkJsDirective = checkJsDirective;
   }
