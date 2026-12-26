@@ -42,14 +42,16 @@ test('folds parenthesized imported constants only inside a function', () => {
   expect(folded).toEqual([undefined, '(2 + 3)']);
 });
 
-test.each(['async function f(){return 1;}', 'function f(){return new Date();}', 'function f(){let x=0;return x;}'])(
-  'rejects impure helper %s',
-  (text) => {
-    expect(() => new Methods().helper({ file: source(text), name: 'f' })).toThrow(
-      'Expected a pure single-return helper: f',
-    );
-  },
-);
+test.each([
+  'async function f(){return 1;}',
+  'function* f(){return 1;}',
+  'const f = () => 1;',
+  'function f(){} function f(){return 1;}',
+])('rejects helper %s', (text) => {
+  expect(() => new Methods().helper({ file: source(text), name: 'f' })).toThrow(
+    'Expected a synchronous top-level function: f',
+  );
+});
 
 test('accepts only scalar defaults of the declared kind over earlier numeric parameters', () => {
   const file = source(`
