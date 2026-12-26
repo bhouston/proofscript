@@ -381,6 +381,8 @@ test.each([
   "function store(p: Point) { p['x'] = 'a'; }",
   "function store(p: Point, key: 'x') { p[key] = 'a'; }",
   "function store(p: Point) { [p.x] = ['a']; }",
+  'function store(p: Point) { const o = { a: 1 }; p.x = o.b; }',
+  "function store(p: Point) { p.x = 'a' as number; }",
   "function store(p: Point) { const v: number = 'a'; p.x = v; }",
   'function store(p: Point) { delete p.x; }',
   'function store(p: Point, v?: number) { p.x = v; }',
@@ -403,6 +405,9 @@ test.each([
   "class Name { x: string = 'a'; }\nfunction store(n: Name) { n.x = 1; }",
   "class Name { z: number = 0; }\nfunction store(n: Name, key: 'z') { n[key] = 'a'; }",
   'function store(p: Point) { const s: string = 1; p.x = 1; }',
+  // A point does not have the shape of these.
+  "function store(p: { x: number; far: number }) { p.x = 'a'; }",
+  'function store(p: { x: string }) { p.x = 1; }',
   // The class of the object is unknown, and a cast is trusted.
   'function store(p: any, v: string) { p.x = v; }',
   "function store(p: Point) { p.x = 'a' as any; }",

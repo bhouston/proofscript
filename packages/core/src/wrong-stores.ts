@@ -1,5 +1,6 @@
 import { basename, resolve } from 'node:path';
 import ts from 'typescript';
+import { javascriptFile } from './extensions.js';
 import { fieldChanges, type FieldChange } from './field-types.js';
 import { misfitsOf } from './method-source.js';
 import { misfitOf } from './methods.js';
@@ -13,6 +14,9 @@ export type WrongStore = (cls: ts.ClassDeclaration, key: string) => string | und
 // For a store in a field or an array that is read-only, or a `delete` of such a field, TypeScript reports only that.
 // The last code is for a derived class that declares a field with another type.
 const otherCodes = new Set([2540, 2542, 2704, 2416]);
+// A property that does not exist gives undefined, and a cast can be wrong. In JavaScript, TypeScript often does not know
+// a property that is there.
+const typescriptCodes = new Set([2339, 2352, 2551, 7053]);
 
 /** Whether a change can be one of a field. The type of a calculated key can list its names. */
 function changes({ key, node }: FieldChange, name: string, checker: ts.TypeChecker) {
@@ -34,8 +38,7 @@ function mayHold(object: FieldChange['object'], cls: ts.ClassDeclaration, checke
     const declarations = type.getSymbol()?.declarations ?? [];
     const other = declarations.find(ts.isClassLike);
     if (other) return related(other);
-    // Any object of its shape may stand for an interface. Few objects have the shape of an interface of the platform.
-    if (!declarations.length || declarations.some((d) => !d.getSourceFile().isDeclarationFile)) return true;
+    // Any object of its shape may stand for an interface.
     return !!cls.typeParameters || checker.isTypeAssignableTo(checker.getTypeAtLocation(cls), type);
   };
   const type = checker.getTypeAtLocation(object);
@@ -59,8 +62,9 @@ export function wrongStores(
   const find = () =>
     files.flatMap((source) => {
       const line = (offset: number) => placeOf(source, offset).line;
+      const codes = javascriptFile.test(source.fileName) ? otherCodes : new Set([...otherCodes, ...typescriptCodes]);
       const errors = typeErrors(source, checker).map((error) =>
-        otherCodes.has(error.code) ? { ...error, code: 2322 } : error,
+        codes.has(error.code) ? { ...error, code: 2322 } : error,
       );
       const misfits = misfitsOf(source, checker, errors, line);
       return misfits.length ? [{ source, misfits, stores: fieldChanges(source) }] : [];
