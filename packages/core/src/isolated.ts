@@ -9,7 +9,7 @@ import type { Permissions, MethodFields } from './field-access.js';
 import ts from 'typescript';
 import { tableOf, tableProblem } from './constant-tables.js';
 import { viewClause } from './lower-views.js';
-import { Methods, stable, isStaticMember } from './methods.js';
+import { Methods, reserved, stable, isStaticMember } from './methods.js';
 import { contractCalls, moduleWrites } from './module-writes.js';
 import { bodyClause, bodyComments, bodyTags, strayTag, hasContractTag } from './contract-expression.js';
 import type { Diagnostic, ProofDiagnostic } from './ir.js';
@@ -187,20 +187,6 @@ export function standardCalls(
   ts.forEachChild(node, (child) => standardCalls(child, written, own));
 }
 
-// Generated names contain $, so no source text may spell one, directly or
-// with an escape. The `${` that opens a template substitution is punctuation.
-function reserved(fn: ts.Statement): boolean {
-  const start = fn.getStart();
-  const chars = fn.getText().split('');
-  function visit(node: ts.Node) {
-    if (node.kind === ts.SyntaxKind.TemplateHead || node.kind === ts.SyntaxKind.TemplateMiddle)
-      chars[node.end - 2 - start] = '';
-    ts.forEachChild(node, visit);
-  }
-  visit(fn);
-  return /[$\\]/.test(chars.join(''));
-}
-
 // A shadowed numeric type is reported where a projection reads it, which
 // includes paths without a handler of their own.
 export function isolate(
@@ -337,7 +323,8 @@ function project(
     if (lost) fail(lost.node, lost.message);
     if (ts.getJSDocTags(statement).some((tag) => tag.tagName.text === 'snapshot'))
       throw new Error('Snapshots require an instance method');
-    if (reserved(statement)) throw new Error('Reserved $ or escape in isolated function');
+    if (reserved(statement))
+      throw new Error('Names and comments in an isolated function cannot contain $ or an escape');
     const origin = statement.getFullStart();
     const bindings = constants(fn, methods);
     checkNumericBindings(source.fileName, statement.getFullText(), [source, ...methods.sources()], packTypes);
