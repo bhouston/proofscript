@@ -30,6 +30,7 @@ type Mutable = number[];
 type Bytes = readonly uint8[];
 type Pair = readonly [number, number];
 type List<T> = readonly T[];
+type Named = List<number>;
 type Numbers<T = number> = readonly T[];
 type Grid = readonly (readonly number[])[];
 type Tree = readonly Tree[];
@@ -113,6 +114,7 @@ const generic =
 test.each([
   ['List<number>', `${expected}, found List, ${generic}`],
   ['Numbers', `${expected}, found Numbers, ${generic}`],
+  ['Named', `${expected}, found Named, ${generic}`],
   ['Pair', `${expected}, found Pair`],
   ['Readonly<Pair>', expected],
   ['Grid', `${expected}, found Grid, which is an array. Array parameters need elements that are scalars`],
@@ -219,19 +221,39 @@ export declare function more(xs: (number[])): number;`,
   ]);
 });
 
-test.each(['type A = (B); type B = A;', 'type A = B | null; type B = A | { k: 1 };'])(
-  '%s in a package has no end',
-  async (declaration) => {
-    // TypeScript does not report errors in the declarations of a package.
-    const { verified, messages } = await check({
-      'a.ts': "import type { A } from 'dep';\nexport function f(xs: A): number { return 1; }",
-      'node_modules/dep/package.json': '{"name":"dep","version":"1.0.0","types":"index.d.ts"}',
-      'node_modules/dep/index.d.ts': declaration + '\nexport type { A };',
+test.each([
+  'type A = A;',
+  'type A = (B); type B = A;',
+  'type A = B | null; type B = A | { k: 1 };',
+  'type A = Readonly<A>;',
+  'type A = Readonly<Readonly<A>>;',
+  'type A = Partial<A>;',
+  "type A = Pick<A, 'x'>;",
+  'type A = Readonly<B>; type B = A;',
+  'type A = B; type B = C; type C = B;',
+  'type A = readonly B[]; type B = B;',
+  'type A = ReadonlyArray<B>; type B = Readonly<B>;',
+])('%s in a package has no end', async (declaration) => {
+  // TypeScript does not report errors in the declarations of a package.
+  const { verified, messages } = await check({
+    'a.ts': "import type { A } from 'dep';\nexport function f(xs: A): number { return 1; }",
+    'node_modules/dep/package.json': '{"name":"dep","version":"1.0.0","types":"index.d.ts"}',
+    'node_modules/dep/index.d.ts': declaration + '\nexport type { A };',
+  });
+  expect(verified).toEqual([]);
+  expect(messages).toEqual([expect.not.stringContaining('Maximum call stack')]);
+});
+
+test('an alias has the numeric type of its elements in each numeric mode', async () => {
+  // Only a safe integer is always equal to itself.
+  const source = (type: string) =>
+    save({
+      'a.ts': `${types}/** @ensures n === n */\nexport function f(xs: ${type}, n: number): number { return 1; }`,
     });
-    expect(verified).toEqual([]);
-    expect(messages).toEqual([expect.not.stringContaining('Maximum call stack')]);
-  },
-);
+  const run = async (type: string) => (await verify([source(type)], { numericMode: 'safe-integer' })).verified;
+  for (const type of ['readonly number[]', 'Row']) expect(await run(type)).toEqual(['f']);
+  for (const type of ['readonly uint8[]', 'Bytes', 'Readonly<Bytes>']) expect(await run(type)).toEqual([]);
+});
 
 test('native modules can declare, import and build an alias', async () => {
   const source = (post: string) => ({

@@ -163,6 +163,8 @@ export function isDate(type: ts.Type) {
 /** Whether a type is a Date or a union with one. */
 export const hasDate = (type: ts.Type) => (type.isUnion() ? type.types : [type]).some(isDate);
 
+const arrayNames = new Set(['Array', 'ReadonlyArray', 'Readonly']);
+
 const scalarKinds = ['number', 'string', 'bigint', 'boolean'];
 /**
  * The kinds and values of a union of different scalar types as a refinement, as in `number|"auto"|null`. A value of it
@@ -196,6 +198,15 @@ export function scalarUnion(type: ts.Type, nil = nilOf(type), dates = false): st
     ...(nil.null ? ['null'] : []),
     ...(nil.undefined ? ['undefined'] : []),
   ].join('|');
+}
+
+/** Whether an alias stands for a type of the project with type arguments, such as `List<number>`. */
+function namesGeneric(alias: ts.Declaration): boolean {
+  let type = ts.isTypeAliasDeclaration(alias) ? alias.type : undefined;
+  if (ts.isJSDocTypedefTag(alias) && alias.typeExpression && ts.isJSDocTypeExpression(alias.typeExpression))
+    type = alias.typeExpression.type;
+  while (type && ts.isParenthesizedTypeNode(type)) type = type.type;
+  return !!type && ts.isTypeReferenceNode(type) && !!type.typeArguments && !arrayNames.has(type.typeName.getText());
 }
 
 /** The sort of a scalar type. `nil` names the null or undefined beside it, which the caller has removed. */
@@ -234,8 +245,9 @@ export function primitive(type: ts.Type, node: ts.Node, nil?: string): Sort {
       : ', found ' + name + '. Map and Set results are unsupported';
   const elements = /\b(?:unknown|any)\b/.exec(written(node).getText());
   if (/^(?:Readonly)?Array$/.test(type.getSymbol()?.name ?? '')) {
-    const { aliasSymbol: alias, aliasTypeArguments: given } = type;
+    const { aliasSymbol: alias, aliasTypeArguments } = type;
     const own = alias && !builtIn(alias.declarations?.[0]);
+    const given = aliasTypeArguments ?? (own && namesGeneric(alias.declarations![0]!));
     const array = own ? `${alias.name}, which is an array` : 'an array';
     found =
       own && given
@@ -586,8 +598,13 @@ export function numericDefaults(
   const mode = tags[0]?.comment;
   if (tags.length && (tags.length !== 1 || (mode !== 'int' && mode !== 'float64')))
     fail(tags[0], 'Expected @numeric int or @numeric float64');
+  const seen = new Set<ts.Node>();
   function annotated(n: ts.Node): boolean {
+    // An alias of an array is the same as the array type that it names.
+    const element = ts.isTypeReferenceNode(n) || ts.isImportTypeNode(n) ? arrayType(n, checker)?.element : undefined;
+    const inner = element && !seen.has(element) && !!seen.add(element) && annotated(element);
     return (
+      inner ||
       ((ts.isTypeReferenceNode(n) || ts.isImportTypeNode(n)) && !!annotationSort(n, checker)) ||
       (ts.isVariableDeclaration(n) && !!annotationSort(scalarAnnotation(ts.getJSDocType(n)), checker)) ||
       !!ts.forEachChild(n, annotated)
@@ -705,7 +722,7 @@ export function arrayType(
   // The project can declare a type of the same name.
   if (
     argument &&
-    ['Array', 'ReadonlyArray', 'Readonly'].includes(name) &&
+    arrayNames.has(name) &&
     builtIn(checker.getSymbolAtLocation((type as ts.TypeReferenceNode).typeName)?.declarations?.[0])
   )
     return name === 'Readonly' ? frozen(argument) : { element: argument, readonly: name === 'ReadonlyArray' };
