@@ -455,7 +455,7 @@ export type Positive = number where above;`,
     fixture(
       `import type { Positive } from './${name}';
 export function f(x: Positive | string): number { return 0; }
-export function g(x: { readonly p: Positive | string }): number { return 0; }`,
+export function g(x: { readonly p: Positive | string }): boolean { return x.p === 'a'; }`,
       'rts',
     ),
   ]);

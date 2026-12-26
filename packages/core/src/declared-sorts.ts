@@ -52,8 +52,7 @@ export function refuseEnum(type: ts.Type, node: ts.Node, before = '') {
 }
 
 /** Which of null and undefined the type of a field or an element names beside a value. A numeric enum is rejected. */
-export function nilIn(type: ts.TypeNode, checker: ts.TypeChecker) {
-  const given = checker.getTypeFromTypeNode(type);
+export function nilIn(type: ts.TypeNode, checker: ts.TypeChecker, given = checker.getTypeFromTypeNode(type)) {
   refuseEnum(given, type);
   return given.isUnion() ? nilOf(given) : { null: false, undefined: false };
 }
@@ -651,6 +650,7 @@ export function declared(base: Sort, type: ts.TypeNode | undefined, checker: ts.
         if (ts.isTypeParameterDeclaration(binding)) {
           const constraint = ts.getEffectiveConstraintOfTypeParameter(binding);
           if (constraint) checkNested(constraint);
+          if (binding.default) checkNested(binding.default);
         }
         if (!ts.isTypeAliasDeclaration(binding)) continue;
         // A numeric type that another module passes on, as in `m.int`.
@@ -690,6 +690,54 @@ export function declared(base: Sort, type: ts.TypeNode | undefined, checker: ts.
   }
   checkNested(type);
   return policy.defaultSort;
+}
+
+/**
+ * Whether a type argument in a type, a base type of it or a default of a type parameter can be a numeric type such as
+ * uint8. TypeScript only finds number in a field that gets its type from one.
+ */
+export function hidesNumeric(type: ts.TypeNode, checker: ts.TypeChecker): boolean {
+  const seen = new Set<ts.Node>();
+  const numeric = (node: ts.Node) =>
+    ((ts.isTypeReferenceNode(node) || ts.isImportTypeNode(node)) && !!annotationSort(node, checker)) ||
+    generatedType(node as ts.Declaration) ||
+    (ts.isTypeAliasDeclaration(node) && knownNumericType(node.name.text));
+  const declarationsOf = (name: ts.Node) =>
+    resolveSymbol(name, checker)?.declarations?.filter((d) => !builtIn(d) && !ts.isSourceFile(d)) ?? [];
+  // Everything that a type argument leads to, because a type such as `T['alpha']` takes a part of it.
+  const anywhere = (node: ts.Node): boolean => {
+    if (seen.has(node) || ts.isBlock(node)) return false;
+    seen.add(node);
+    if (numeric(node)) return true;
+    if (ts.isIdentifier(node) && declarationsOf(node).some(anywhere)) return true;
+    const comment = ts.getJSDocType(node);
+    return (!!comment && anywhere(comment)) || !!ts.forEachChild(node, anywhere);
+  };
+  const visited = new Set<ts.Node>();
+  const visit = (node: ts.Node): boolean => {
+    // The fields of an object type say what they are.
+    if (visited.has(node) || ts.isTypeLiteralNode(node)) return false;
+    visited.add(node);
+    if (numeric(node)) return true;
+    const named = ts.isTypeReferenceNode(node)
+      ? node.typeName
+      : ts.isExpressionWithTypeArguments(node)
+        ? node.expression
+        : ts.isImportTypeNode(node)
+          ? node.qualifier
+          : undefined;
+    if (!named) return !!ts.forEachChild(node, visit);
+    return (
+      !!(node as ts.NodeWithTypeArguments).typeArguments?.some(anywhere) ||
+      declarationsOf(named).some((d) => {
+        if (numeric(d)) return true;
+        if (!ts.isTypeAliasDeclaration(d) && !ts.isInterfaceDeclaration(d)) return anywhere(d);
+        if (d.typeParameters?.some((p) => p.default && anywhere(p.default))) return true;
+        return ts.isTypeAliasDeclaration(d) ? visit(d.type) : !!d.heritageClauses?.some((c) => c.types.some(visit));
+      })
+    );
+  };
+  return visit(type);
 }
 
 /** The type that an alias without type parameters stands for. */
@@ -761,10 +809,12 @@ export function arraySort(
     const missing = nil.null || nil.undefined;
     const value = missing ? scalarAnnotation(element)! : element;
     const of = (base: Scalar) => arrayOf(nullable(base, nil) as Scalar | Nullable);
-    if (value.kind === ts.SyntaxKind.BigIntKeyword) return of('bigint');
-    if (plain !== 'local' && value.kind === ts.SyntaxKind.StringKeyword) return of('string');
-    if (plain !== 'local' && value.kind === ts.SyntaxKind.BooleanKeyword) return of('boolean');
-    if (value.kind === ts.SyntaxKind.NumberKeyword || annotationSort(value, checker))
+    // An alias such as `type Num = number` has the flags of the type that it names.
+    const { flags } = checker.getTypeFromTypeNode(value);
+    if (flags & ts.TypeFlags.BigInt) return of('bigint');
+    if (plain !== 'local' && flags & ts.TypeFlags.String) return of('string');
+    if (plain !== 'local' && flags & ts.TypeFlags.Boolean) return of('boolean');
+    if (flags & ts.TypeFlags.Number || annotationSort(value, checker))
       return of(declared('number', value, checker, policy) as Scalar);
     const type = checker.getNonNullableType(checker.getTypeFromTypeNode(element));
     if (plain !== 'local' && !policy.method && literalValues(type))
