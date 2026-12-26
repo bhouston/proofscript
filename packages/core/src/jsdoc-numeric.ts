@@ -1,6 +1,7 @@
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
+import { integerDomain } from './numeric-refinement.js';
 
 /** Editor types that declare the numeric names globally. */
 export const globalTypes = fileURLToPath(new URL('../jsdoc.d.ts', import.meta.url));
@@ -17,6 +18,14 @@ const names = new Set([
 ]);
 
 const numericWord = new RegExp('\\b(?:' + [...names].join('|') + ')\\b', 'g');
+
+/** The JSDoc type of a name in a file. */
+export function typedef({ file, name }: { file: ts.SourceFile; name: string }) {
+  for (const node of [...file.statements, file.endOfFileToken])
+    for (const doc of node.getChildren(file).filter(ts.isJSDoc))
+      for (const tag of doc.tags ?? [])
+        if ((ts.isJSDocTypedefTag(tag) || ts.isJSDocCallbackTag(tag)) && tag.name?.getText() === name) return tag;
+}
 
 /** The code whose name an `@enum`, or a `@typedef` or `@callback` without a name, gives to a type. */
 export function unnamedType(node: ts.Node) {
@@ -269,23 +278,75 @@ const general = 'Put the @type comment on its own line before the declaration';
 export function numericClaim(type: ts.Node | undefined): string | undefined {
   if (!type) return;
   const name = ts.isImportTypeNode(type) ? jsdocNumericName(type) : packType(type as ts.TypeNode);
-  return name && name !== 'float64' ? name : ts.forEachChild(type, numericClaim);
+  if (name) return name === 'float64' ? undefined : name;
+  const alias =
+    ts.isTypeReferenceNode(type) &&
+    ts.isIdentifier(type.typeName) &&
+    typedef({ file: type.getSourceFile(), name: type.typeName.text });
+  const meaning = alias && ts.isJSDocTypedefTag(alias) && alias.typeExpression;
+  // The fields of an object have checks of their own. TypeScript rejects an alias of itself in any other type.
+  if (meaning && ts.isJSDocTypeExpression(meaning) && !ts.isTypeLiteralNode(meaning.type))
+    return numericClaim(meaning.type);
+  return ts.forEachChild(type, numericClaim);
 }
 
-/** Why the declared type of a module constant is not one that a check of its value covers. */
-export function constantClaim(d: ts.VariableDeclaration): string | undefined {
-  const name = numericClaim(ts.getJSDocType(d));
+/** The value of an expression of literals and operators. */
+function closedValue(node: ts.Expression): number {
+  if (ts.isNumericLiteral(node)) return Number(node.text);
+  if (ts.isParenthesizedExpression(node)) return closedValue(node.expression);
+  if (ts.isPrefixUnaryExpression(node)) return -closedValue(node.operand);
+  if (!ts.isBinaryExpression(node)) return Math.PI;
+  const [left, right] = [closedValue(node.left), closedValue(node.right)];
+  // oxlint-disable-next-line typescript/switch-exhaustiveness-check -- a closed expression has no other operators
+  switch (node.operatorToken.kind) {
+    case ts.SyntaxKind.PlusToken:
+      return left + right;
+    case ts.SyntaxKind.MinusToken:
+      return left - right;
+    case ts.SyntaxKind.AsteriskToken:
+      return left * right;
+    case ts.SyntaxKind.SlashToken:
+      return left / right;
+    case ts.SyntaxKind.LessThanLessThanToken:
+      return left << right;
+    default:
+      return left | right;
+  }
+}
+
+/** Whether a number is a value of a numeric type. */
+function fits(value: number, type: string) {
+  const domain = integerDomain(type);
+  if (domain) return Number.isInteger(value) && domain.min <= value && value <= domain.max;
+  if (type === 'float32') return Object.is(Math.fround(value), value);
+  return Number.isFinite(value) && (type === 'FiniteNumber' || (0 <= value && value <= 1));
+}
+
+/** Why the declared type of a module constant is wrong or lost. The text of its value is closed. */
+export function constantClaim(d: ts.VariableDeclaration, text: string): string | undefined {
+  const name = numericClaim(ts.getJSDocType(d) ?? ts.getJSDocSatisfiesTag(d)?.typeExpression.type);
+  const [statement] = ts.createSourceFile('value.js', `(${text})`, ts.ScriptTarget.ES2022).statements;
+  const value = closedValue((statement as ts.ExpressionStatement).expression);
   const lost = lostStatementType(d.parent.parent as ts.VariableStatement);
-  return name
-    ? `${d.name.getText()} is a module constant, and its type ${name} is not checked. Use number, or leave the type out`
-    : lost;
+  return name && !fits(value, name) ? `${d.name.getText()} is ${value}, which is not a value of ${name}` : lost;
 }
 
 // TypeScript accepts any number for these types, and no check covers a cast.
 function uncheckedCast(node: ts.Node): string | undefined {
-  const tag = ts.isParenthesizedExpression(node) && (ts.getJSDocTypeTag(node) ?? ts.getJSDocSatisfiesTag(node));
+  const cast = ts.isParenthesizedExpression(node) && ts.getJSDocTypeTag(node);
+  const tag =
+    cast || ((ts.isParenthesizedExpression(node) || ts.isVariableDeclaration(node)) && ts.getJSDocSatisfiesTag(node));
   const name = tag ? numericClaim(tag.typeExpression.type) : undefined;
-  return name && `A cast to ${name} is not checked. Give the value to a const with that @type instead`;
+  return (
+    name &&
+    `${cast ? 'A cast to' : '@satisfies with'} ${name} is not checked. In a function, give the value to a const with that @type instead`
+  );
+}
+
+/** Why a type on a module constant or in its value is lost. */
+export function lostConstantType(node: ts.Statement): string | undefined {
+  const visit = (child: ts.Node): string | undefined => uncheckedCast(child) ?? ts.forEachChild(child, visit);
+  return lostStatementType(node) ?? visit(node);
 }
 
 export function lostStatementType(node: ts.Statement): string | undefined {

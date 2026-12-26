@@ -159,7 +159,7 @@ function constants(fn: CheckedFunction, methods: Methods): Piece[] {
         /[$\\]/.test(d.getText())
       )
         continue;
-      const claim = constantClaim(d);
+      const claim = constantClaim(d, d.initializer.getText());
       if (claim) throw new Error(claim);
       parts.push({ origin: d.getStart(), text: copied(d) });
     }
