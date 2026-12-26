@@ -13,7 +13,6 @@ import { Methods, stable, hasContractTag, isStaticMember } from './methods.js';
 import { contractCalls, moduleWrites, patchedBuiltins } from './module-writes.js';
 import { bodyClause, bodyComments, bodyTags, strayTag } from './contract-expression.js';
 import type { Diagnostic, ProofDiagnostic } from './ir.js';
-import type { Rejection } from './jsdoc.js';
 import { constArrow, type CheckedFunction } from './module-scope.js';
 import type { Parsed } from './syntax.js';
 import { bindingsOf } from './scopes.js';
@@ -225,7 +224,7 @@ export function isolate(
   packTypes: ReadonlySet<string>,
   untrusted: ReadonlySet<string>,
   methodSources: MethodSources,
-): Parsed | Rejection {
+): Parsed | Diagnostic {
   try {
     return project(source, unbound, error, annotate, float64, usage, classesOnly, packTypes, untrusted, methodSources);
   } catch (e) {
@@ -264,6 +263,20 @@ function useOf(node: ts.Node, test: (statement: ts.Node) => boolean): ts.Identif
   return ts.forEachChild(node, (child) => useOf(child, test));
 }
 
+/** Leave out the statements that use one that is left out, directly or through others. */
+export function leaveCallers(
+  statements: readonly ts.Statement[],
+  isLeft: (statement: ts.Node) => boolean,
+  leaveOut: (statement: ts.Statement, problem: Unsupported) => void,
+): void {
+  const callers = statements.filter((statement) => {
+    const use = isLeft(statement) ? undefined : useOf(statement, isLeft);
+    if (use) leaveOut(statement, new Unsupported(use, 'Unverified callee ' + use.text));
+    return use;
+  });
+  if (callers.length) leaveCallers(statements, isLeft, leaveOut);
+}
+
 function project(
   source: ts.SourceFile,
   unbound: Set<number>,
@@ -275,7 +288,7 @@ function project(
   packTypes: ReadonlySet<string>,
   untrusted: ReadonlySet<string>,
   methodSources: MethodSources,
-): Parsed | Rejection {
+): Parsed | Diagnostic {
   const methods = new Methods([source]);
   try {
     moduleWrites(source);
@@ -337,6 +350,7 @@ function project(
     if (reserved(statement)) throw new Error('Reserved $ or escape in isolated function');
     const origin = statement.getFullStart();
     const bindings = constants(fn, methods);
+    checkNumericBindings(source.fileName, statement.getFullText(), [source, ...methods.sources()], packTypes);
     if (!bindings.length) return [{ origin, text: statement.getFullText() + '\n' }];
     if (arrow && !ts.isBlock(arrow.body)) {
       const { body } = arrow;
@@ -400,8 +414,9 @@ function project(
     if (classTags.length || statement.members.some((m) => ts.getJSDocTags(m).some((t) => unbound.has(t.getStart())))) {
       try {
         stable(statement);
+        methodSources.read(source);
       } catch (e) {
-        return error(statement.getStart(), (e as Error).message);
+        return stopped(statement, e);
       }
     }
     const invalid = classTags.find((tag) => tag.tagName.text !== 'invariant' || typeof tag.comment !== 'string');
@@ -498,16 +513,15 @@ function project(
     }
   }
   const isLeft = (node: ts.Node) => left.has(place(node));
-  for (let count = -1; count !== left.size;) {
-    count = left.size;
-    for (const { statement } of functions) {
-      const use = isLeft(statement) ? undefined : useOf(statement, isLeft);
-      if (use) leaveOut(statement, new Unsupported(use, 'Unverified callee ' + use.text));
-    }
-  }
+  leaveCallers(
+    functions.map(({ statement }) => statement),
+    isLeft,
+    leaveOut,
+  );
   pieces.push(...functions.flatMap((fn) => (isLeft(fn.statement) ? [] : fn.pieces)));
   const reported = new Set<string>();
-  const names = new Set([...left.values()].map(({ node }) => calleeName(node)));
+  // Two methods that call each other have no problem of their own.
+  const names = new Set([...left.values()].flatMap(({ node, callee }) => (callee === calleeName(node) ? callee : [])));
   for (const { node, problem, callee } of left.values()) {
     const { file, line, column } = problem;
     const at = [file, line, column].join(':');
@@ -523,13 +537,9 @@ function project(
     if (callee) problems.push(inSource(error(declaration.getStart(), 'Unverified callee ' + calleeName(callee))));
     return !callee;
   });
-  const others = { others: problems };
   for (const offset of unbound)
     if (!classesOnly || source.statements.some((s) => ts.isClassDeclaration(s) && s.pos <= offset && offset < s.end))
-      return {
-        ...error(offset, strayTag(source, offset, 'Expected a contract on a function or instance method')),
-        ...others,
-      };
+      return error(offset, strayTag(source, offset, 'Expected a contract on a function or instance method'));
   if (pieces.some((piece) => piece.construction))
     pieces.push({ origin: 0, text: "\nimport { assert as post$$assert } from '@rattlescript/core';\n" });
   // The functions share a lookup table, so it stays outside them.
@@ -567,7 +577,7 @@ function project(
     }
     return d;
   }
-  if ('message' in parsed) return { ...original(parsed), ...others };
+  if ('message' in parsed) return original(parsed);
   checkNumericBindings(source.fileName, parsed.text, [source, ...methods.sources()], packTypes);
   const read = new Map([...methods.sources(), ...(checked.length ? direct.sources() : [])].map((f) => [f.fileName, f]));
   const dependencyCalls = [...read.values()].flatMap((file) => contractCalls(file, true).map(({ name }) => name));

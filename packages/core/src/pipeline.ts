@@ -28,11 +28,12 @@ import { mayThrow, solve } from './engine.js';
 import { contractClass, hasContractTag } from './methods.js';
 import { foreignInstance } from './class-types.js';
 import { classesAsJavaScript } from './ts-classes.js';
-import { fileSuppression, uncheckedFile } from './untrusted.js';
+import { leaveCallers } from './isolated.js';
+import { fileSuppression, uncheckedFile, type Distrust, type Untrusted } from './untrusted.js';
 import { checkSettings, type Settings } from './settings.js';
 import type { ReviewCase } from './review.js';
 import { declaredName, displayName, type Diagnostic, type Fn, type Location, type ProofDiagnostic } from './ir.js';
-import { functionNames, loadsNothing, moduleSpecifier } from './module-scope.js';
+import { constArrow, functionNames, loadsNothing, moduleSpecifier } from './module-scope.js';
 import { findJsx, location } from './unsupported.js';
 import type { CompileOptions, CompileReport, ContractSummary, Evidence, Options, Output } from './verify.js';
 
@@ -173,7 +174,18 @@ function typeError(error: ts.Diagnostic, imported?: ReadonlySet<string>): Diagno
   return found;
 }
 
-// Type check the files of one group. A file with a problem is left out of `sources`.
+// The function of a projection that a type error belongs to. Nothing but a caller can depend on it. A type that a
+// comment declares counts for the whole file.
+function functionOf(source: ts.SourceFile, position: number) {
+  const found = source.statements.find((s) => s.pos <= position && position < s.end);
+  if (!found || !(ts.isFunctionDeclaration(found) || constArrow(found))) return;
+  const doc = (found as ts.Node & { jsDoc?: ts.JSDoc[] }).jsDoc?.at(-1);
+  const declares = doc?.tags?.some((tag) => ts.isJSDocTypedefTag(tag) || ts.isJSDocCallbackTag(tag));
+  return position >= (doc ?? found).getStart() && !declares ? found : undefined;
+}
+
+// Type check the files of one group. A file with a problem is left out of `sources`, but a projection only loses the
+// functions in `untrusted`.
 function checkTypes(
   group: string[],
   {
@@ -188,11 +200,13 @@ function checkTypes(
     unmodeled: rejected,
   }: LoadedProgram,
   verbatim: boolean,
+  projected: boolean,
 ) {
   const implementation = isImplementation(program);
   const diagnostics: Diagnostic[] = [];
   const sources: ts.SourceFile[] = [];
   const unmodeled = new Set<string>(rejected);
+  const untrusted = new Map<ts.Node, Distrust>();
   for (const file of group) {
     const source = program.getSourceFile(file);
     const reject = (message: string) => diagnostics.push({ file, line: 1, column: 1, message });
@@ -247,12 +261,26 @@ function checkTypes(
         !(error.code === 8013 && inClause(source, error.start!)) &&
         !(typeName(error) && inReplacedParam(source, error.start!)),
     );
-    diagnostics.push(...errors.map((error) => typeError(error, parsedSource(file)?.imported)));
-    // A pack can declare a type that the libraries of this program lack.
-    for (const error of errors) if (undefinedName(error) || libraryName(error)) unmodeled.add(errorText(error));
-    if (diagnostics.length === before) sources.push(source);
+    const owners = errors.map((error) => (projected ? functionOf(source, error.start!) : undefined));
+    const { parseDiagnostics } = source as ts.SourceFile & { parseDiagnostics: readonly ts.Diagnostic[] };
+    const contained = diagnostics.length === before && !parseDiagnostics.length && owners.every((owner) => !!owner);
+    for (const [i, error] of errors.entries()) {
+      const problem = typeError(error, parsedSource(file)?.imported);
+      diagnostics.push(problem);
+      if (contained && !untrusted.has(owners[i]!)) untrusted.set(owners[i]!, () => problem);
+      // A pack can declare a type that the libraries of this program lack.
+      if (undefinedName(error) || libraryName(error)) unmodeled.add(errorText(error));
+    }
+    if (!contained) continue;
+    sources.push(source);
+    if (!untrusted.size) continue;
+    leaveCallers(
+      source.statements,
+      (statement) => untrusted.has(statement),
+      (statement, { node, message }) => untrusted.set(statement, () => ({ ...location(node), message })),
+    );
   }
-  return { sources, diagnostics, unmodeled };
+  return { sources, diagnostics, unmodeled, untrusted };
 }
 
 interface GroupResult {
@@ -288,8 +316,9 @@ async function checkGroup(
   config: Settings,
   { tape, pass, review, evidence }: Collectors,
 ): Promise<GroupResult> {
-  const { program, checker, libs, untrusted, usage, rejectedSources, parsedSource } = loaded;
-  const { sources, diagnostics, unmodeled } = checkTypes(files, loaded, library.verbatim);
+  const { program, checker, libs, usage, rejectedSources, parsedSource } = loaded;
+  const { sources, diagnostics, unmodeled, ...types } = checkTypes(files, loaded, library.verbatim, config.projected);
+  const untrusted: Untrusted = config.projected ? types.untrusted : loaded.untrusted;
   let patchedClasses: string[] = [];
   let inherited: string | undefined;
   const rejected = (): GroupResult => ({
@@ -362,9 +391,11 @@ async function checkGroup(
       .map(({ fn }) => fn);
     functions.push(...expanded);
   }
-  diagnostics.push(...lowered.diagnostics, ...files.flatMap((file) => parsedSource(file)?.problems ?? []));
+  // The type errors are listed already.
+  diagnostics.push(...lowered.diagnostics.filter((d) => !diagnostics.includes(d)));
+  diagnostics.push(...files.flatMap((file) => parsedSource(file)?.problems ?? []));
   for (const type of lowered.unmodeled) unmodeled.add(type);
-  if (lowered.diagnostics.length && (config.failFast || !functions.length)) return rejected();
+  if (diagnostics.length && (config.failFast || !functions.length)) return rejected();
   if (pass && usage)
     for (const fn of functions) {
       const effects = usage.get(resolve(sourceOfMethod(fn.loc.file) ?? fn.loc.file));

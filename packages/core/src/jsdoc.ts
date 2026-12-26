@@ -30,7 +30,7 @@ import { viewRelations } from './lower-views.js';
 import { constArrow } from './module-scope.js';
 import { ownCall, ownFunction, ownLimit } from './module-writes.js';
 import type { Parsed } from './syntax.js';
-import { findJsx } from './unsupported.js';
+import { fail, findJsx } from './unsupported.js';
 
 const markers = new Set(['requires', 'ensures', 'decreases']);
 /** In the order of their calls in the body. */
@@ -360,7 +360,7 @@ export function methodContracts(source: ts.SourceFile) {
   });
   const inserted = insertClauses(source.fileName, source.text, functions);
   // Only a function has a malformed clause.
-  if (inserted.malformed) throw new Error('Malformed contract');
+  if (inserted.malformed) fail(inserted.malformed, expressionExpected(inserted.malformed.tagName.text));
   const bound = (name: string) => source.statements.some((s) => declaredNames(s).has(name));
   // Only the verifier knows the state at entry, so these are no exports.
   const relations = [...sequenceRelations, ...viewRelations, ...errorChecks]
