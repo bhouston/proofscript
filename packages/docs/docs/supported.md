@@ -297,7 +297,7 @@ export function startOfUTCDay(date: Date): number {
 - **UTC setters** and `setTime` are exact, and so are the UTC getters of such a `Date`, which contracts of loops and assertions can use too. An hour, a day or a month that is out of range moves the date, as in `setUTCMonth(12)` or `setUTCDate(0)`. An argument that is `NaN` or infinite, and a time beyond 8.64e15, give an invalid date. Only `setUTCFullYear` and `setTime` make an invalid date valid.
 - **Local setters** depend on the time zone, and a proof covers every one. A change of the clock can skip or repeat an hour, and Samoa skipped the whole of 30 December 2011. So after `setHours(0, 0, 0, 0)`, `getHours()` can be 1, and the time can be later than before. A proof knows that the local time follows the setter, but not the offset from UTC before and after it, only that each is at most 26 hours and a whole number of seconds. That is enough to prove that a date stays valid, or to limit how far it moves. Use the UTC setters where an exact time matters.
 - **Large arguments.** Only the range of the new time is known for a year or a month above one million in size, and for another argument above one billion.
-- Proofs are fastest where the time comes from a `Date` or an `int`. A fractional `number` can reach the solver limit.
+- Proofs are fastest where the time comes from a `Date`, an `int`, or a `number` parameter that a precondition makes a safe integer, as in `@requires Number.isInteger(x) && Math.abs(x) <= 8640000000000000` or `@requires Number.isSafeInteger(x)`. Any other `number` can reach the solver limit.
 
 ### Type parameters
 
