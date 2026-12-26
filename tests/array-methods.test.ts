@@ -180,7 +180,7 @@ test.each([
   ['xs.lastIndexOf(1)', 'int', 'Unsupported array method lastIndexOf'],
   ['xs.slice(0.5)', 'readonly number[]', 'Conversion to int requires a safe integer'],
   ['xs.slice(1)[0]', 'number', 'Unsupported expression'],
-  ['xs.slice(1).length', 'int', 'Unsupported expression'],
+  ['xs.map((x) => x).length', 'int', 'Unsupported expression'],
   ['xs.concat(xs)', 'readonly number[]', 'Expected an array binding'],
   ['[...s]', 'readonly string[]', 'Expected to spread an array'],
   ['[...xs, , 1]', 'readonly number[]', 'TS2322'],

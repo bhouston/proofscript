@@ -24,7 +24,8 @@ export class Unsupported extends Error {
   }
 }
 
-export const dateHint = 'Date is unsupported. Use a timestamp number instead, such as date.getTime()';
+export const dateHint =
+  'Date is supported only in parameters of top-level functions. Use a timestamp number here, such as date.getTime()';
 
 export const holesUnsupported = 'Arrays with holes are unsupported. Write a value for every element';
 export const enumUnsupported = (name: string) =>

@@ -1,9 +1,8 @@
 import ts from 'typescript';
-import type { Policy } from './declared-sorts.js';
+import { aliased, type Policy } from './declared-sorts.js';
 import { isGeneric, isNullable, sortParts, type Expr, type Location, type Shape, type Sort, type When } from './ir.js';
-import { resolveSymbol } from './module-scope.js';
 import { listed, predicate } from './numeric-refinement.js';
-import { members, recordShape } from './records.js';
+import { members, recordShape, type Reading } from './records.js';
 import { numeric } from './scalar.js';
 import { quote } from './strings.js';
 import { fail } from './unsupported.js';
@@ -15,15 +14,8 @@ import { fail } from './unsupported.js';
 function membersOf(type: ts.TypeNode, checker: ts.TypeChecker): ts.TypeNode[] {
   if (ts.isParenthesizedTypeNode(type)) return membersOf(type.type, checker);
   if (ts.isUnionTypeNode(type)) return type.types.flatMap((member) => membersOf(member, checker));
-  if (!ts.isTypeReferenceNode(type) || type.typeArguments || !ts.isIdentifier(type.typeName)) return [type];
-  const alias = resolveSymbol(type.typeName, checker)?.declarations?.[0];
-  const aliased =
-    alias && ts.isTypeAliasDeclaration(alias)
-      ? alias.type
-      : alias && ts.isJSDocTypedefTag(alias) && alias.typeExpression && ts.isJSDocTypeExpression(alias.typeExpression)
-        ? alias.typeExpression.type
-        : undefined;
-  const types = aliased ? membersOf(aliased, checker) : [];
+  const alias = aliased(type, checker);
+  const types = alias ? membersOf(alias, checker) : [];
   return types.length > 1 ? types : [type];
 }
 
@@ -85,6 +77,23 @@ export function taggedShape(type: ts.TypeNode | undefined, checker: ts.TypeCheck
   ];
 }
 
+/** The fields of `T | null`, `?T` or an optional parameter of type T, for one object type T. */
+export function nullableShape(
+  type: ts.TypeNode | undefined,
+  checker: ts.TypeChecker,
+  policy: Policy,
+  reading: Reading,
+) {
+  let given = type;
+  while (given && (ts.isParenthesizedTypeNode(given) || ts.isJSDocNullableType(given) || ts.isJSDocOptionalType(given)))
+    given = given.type;
+  const { Null, Undefined } = ts.TypeFlags;
+  const [object, ...others] = (given ? membersOf(given, checker) : []).filter(
+    (member) => !(checker.getTypeFromTypeNode(member).flags & (Null | Undefined)),
+  );
+  return others.length ? undefined : recordShape(object, checker, policy, reading);
+}
+
 // A top-level interface or type alias of an object type runs no code and is
 // accepted silently. Other type declarations are reported.
 export function recordDeclaration(node: ts.Node, checker: ts.TypeChecker): boolean {
@@ -123,7 +132,10 @@ export const takesNever = (parameter: ts.Node, checker: ts.TypeChecker) =>
   !!(checker.getTypeAtLocation(parameter).flags & ts.TypeFlags.Never);
 
 /** Whether the tag says that a field is present. */
-export const present = (when: When, tag: Expr): Expr => predicate(when.values, tag, when.sort)!;
+export const present = (when: When, tag: Expr): Expr =>
+  isNullable(when.sort)
+    ? { kind: 'binary', op: '!=', left: tag, right: { kind: 'literal', value: null, loc: tag.loc }, loc: tag.loc }
+    : predicate(when.values, tag, when.sort)!;
 
 /** A condition on a field that counts only if the field is present. */
 export function ifPresent(when: When, condition: Expr): Expr {
@@ -139,11 +151,14 @@ export const tagValues = ({ values }: When) =>
     .join(' or ');
 
 /** Whether the tag has one of the values, given the tag as a counterexample shows it. */
-export const shows = ({ values }: When, tag: string) =>
-  listed(values)!.some(
-    (value) => (typeof value === 'string' ? quote(value.split('').map((c) => c.charCodeAt(0))) : String(value)) === tag,
-  ) ||
-  (tag === '-0' && listed(values)!.includes(0));
+export const shows = ({ sort, values }: When, tag: string) =>
+  isNullable(sort)
+    ? tag !== 'null' && tag !== 'undefined'
+    : listed(values)!.some(
+        (value) =>
+          (typeof value === 'string' ? quote(value.split('').map((c) => c.charCodeAt(0))) : String(value)) === tag,
+      ) ||
+      (tag === '-0' && listed(values)!.includes(0));
 
 /** A value that can be used only where `test` holds. */
 export function checked(name: string, value: Expr, test: Expr, message: string, loc: Location): Expr {

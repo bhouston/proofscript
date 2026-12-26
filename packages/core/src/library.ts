@@ -6,7 +6,7 @@ import { rangePair } from './numeric-limits.js';
 import { builtIn, declarationFile } from './extensions.js';
 import { externalMethod, type ExternalMethod } from './external.js';
 import type { Sort } from './ir.js';
-import { dirname, resolve } from 'node:path';
+import { dirname, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
 
@@ -67,6 +67,10 @@ export function approvals(names: string[]) {
 /** Whether a file declares the platform: the default library or @types/node. */
 export const platformFile = (source: ts.SourceFile) =>
   builtIn(source) || /[\\/]node_modules[\\/]@types[\\/]node[\\/]/.test(source.fileName);
+
+const packs = resolve(dirname(contractPath('es')), '..') + sep;
+/** Whether a file is one of the packs of this package. */
+export const packFile = (source: ts.SourceFile) => resolve(source.fileName).startsWith(packs);
 
 /** The library types that an expression, a declaration or a type uses, for one that has no model. */
 export function libraryTypes(node: ts.Node, checker: ts.TypeChecker): string[] {

@@ -162,7 +162,7 @@ describe('a value that the check does not know', () => {
     ['enum E { A, B }', 'E', 'Numeric enums are unsupported'],
     ['enum E { A, B }\ntype T = E;', 'T', 'Numeric enums are unsupported'],
     ['type T = Set<number>;', 'T', 'Expected'],
-    ['interface T { [key: string]: number }', 'T', 'Index signatures are unsupported'],
+    ['interface T { [key: string]: number }', 'T[]', 'Index signatures are unsupported here'],
   ])('a signature cannot use %s', async (declaration, type, message) => {
     const { verified, messages } = await check(
       `${declaration}\n${good}/** @ensures true */\nexport function f(x: ${type}): number { return 1; }`,

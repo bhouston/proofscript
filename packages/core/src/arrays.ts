@@ -167,7 +167,7 @@ export function filtered(
   test: Bool,
   id: number,
   bound: string,
-): { kept: ArrayValue; facts: Bool } {
+): { length: Arith; at: (i: Arith) => Arith; facts: Bool } {
   // oxlint-disable-next-line unicorn/no-array-sort
   const intSort = ctx.Int.sort();
   const length = ctx.Int.const('kept' + id);
@@ -203,7 +203,7 @@ export function filtered(
     // A consequence of the definition that needs a counting argument.
     length.eq(n).eq(ctx.ForAll([index], range.implies(test))),
   ];
-  return { kept: { length, sort: array.sort, read: (i) => array.read(at(i)) }, facts: ctx.And(...facts) };
+  return { length, at, facts: ctx.And(...facts) };
 }
 
 // find and findIndex: the least matching index, or -1. This definition has

@@ -1,5 +1,15 @@
 import ts from 'typescript';
-import { checkClaims, generic, holds, holdsAny, knownSort, nilOf, numericEnum, plain } from './declared-sorts.js';
+import {
+  checkClaims,
+  generic,
+  holds,
+  holdsAny,
+  knownSort,
+  nilOf,
+  numericEnum,
+  plain,
+  refuseEnum,
+} from './declared-sorts.js';
 import { nullable, sortParts } from './ir.js';
 import { numericAnnotationName } from './jsdoc-numeric.js';
 import { narrowTo, type Lowering, type Signature, type Use } from './lowering.js';
@@ -93,6 +103,7 @@ export function overloadResult(
   if (holdsAny(own, checker) || holds(type, checker, numericEnum) || !checker.isTypeAssignableTo(own, type)) {
     const { base: wanted } = sortParts(known ?? 'unknown');
     const same = value.sort === 'unknown' || !wanted || wanted === base || (numeric(wanted) && base && numeric(base));
+    refuseEnum(type, node, `The overload gives ${name} the result type ${checker.typeToString(type)}. `);
     if (!plain(type) || !same)
       fail(
         node,

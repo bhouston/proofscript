@@ -168,7 +168,7 @@ test('rejects calls outside the domain, past the end or without a byte order', a
 
 test('never assumes that two reads of a changing value agree', async () => {
   const file = join(dir, 'reads.rts');
-  const pairs = ['Math.random() === Math.random()', 'd.getTime() === d.getTime()', 'd.getHours() === d.getHours()'];
+  const pairs = ['Math.random() === Math.random()', 'd.getHours() === d.getHours()'];
   writeFileSync(
     file,
     pairs.map((e, i) => `function f${i}(d: Date): boolean\n  ensures result;\n{ return ${e}; }`).join('\n'),
