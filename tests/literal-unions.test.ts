@@ -113,6 +113,14 @@ test.each([
   ['(n: number): number', 'let b: 0 | 1 = 0; b = n && 1; return b;', falsy],
   ['(n: number): number', 'return record({ b: n && 1 });', falsy],
   ['(n: number)', 'return n && 1;', falsy],
+  // An array is always true, but the number after it is not.
+  ['(xs: readonly number[], n: number): number', 'return record({ b: xs && (n && 1) });', falsy],
+  ['(xs: readonly number[], n: number): number', 'return record({ b: xs && n && 1 });', falsy],
+  [
+    '(xs: readonly number[], n: number): number',
+    'if (xs) { const xs = n; return record({ b: xs && 1 }); } return 0;',
+    falsy,
+  ],
   ['(n: number): number', 'return generic(n && 1);', falsy],
   ['(xs: readonly number[]): readonly (0 | 1)[]', 'return xs.map((x) => x && 1);', falsy],
   // The value of the parameter at entry.

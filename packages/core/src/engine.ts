@@ -798,6 +798,7 @@ class Execution {
           loc: e.loc,
           message: e.message ?? `${named(e.operand)} can be ${nil}`,
           formula: path.and(from[nil]),
+          missing: true,
         });
     let { value } = from;
     if (to.base && !value) value = this.unread(to.base, e.loc, env, path);
@@ -924,7 +925,12 @@ class Execution {
       ['undefined', isUndefined],
     ] as const)
       if (from[nil] && !to[nil])
-        this.queries.push({ loc: e.loc, message: `${named(e.operand)} can be ${nil}`, formula: path.and(holds) });
+        this.queries.push({
+          loc: e.loc,
+          message: `${named(e.operand)} can be ${nil}`,
+          formula: path.and(holds),
+          missing: true,
+        });
     const z =
       source.sort === 'generic'
         ? source.z
@@ -2550,7 +2556,14 @@ class Execution {
     for (const inv of invariants) {
       // Definedness of the invariant is proved on entry and after the body.
       // Avoid requiring it to be defined on arbitrary non-invariant states.
+      const from = this.queries.length;
       path = path.and(predicate(this.expr(inv, env, this.ctx.Bool.val(false)), inv.loc));
+      if (!this.queries.slice(from).some((q) => 'missing' in q)) continue;
+      // The proof covers that no value is missing where the invariant reads it. A state that satisfies the invariant
+      // has these values too, as `undefined >= 1` is false.
+      const reads = this.queries.length;
+      this.expr(inv, env, path);
+      for (const q of this.queries.splice(reads)) if ('missing' in q) path = path.and(q.formula.not());
     }
     for (const inv of candidates)
       guessing(inv, () => (path = path.and(predicate(this.expr(inv, env, this.ctx.Bool.val(false)), inv.loc))));

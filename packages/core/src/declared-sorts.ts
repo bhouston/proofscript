@@ -1,12 +1,12 @@
 import { builtIn } from './extensions.js';
 import ts from 'typescript';
 import { arrayOf, isNullable, nullable, sortParts } from './ir.js';
-import type { ArraySort, CollectionSort, Nullable, Param, Scalar, Sort } from './ir.js';
+import type { ArraySort, CollectionSort, Kind, Nullable, Param, Scalar, Sort } from './ir.js';
 import { generatedType, knownNumericType, numericAnnotationName } from './jsdoc-numeric.js';
 import { resolveSymbol, type CheckedFunction } from './module-scope.js';
-import { numericSort } from './numeric-refinement.js';
+import { numericRefinement, numericSort } from './numeric-refinement.js';
 import { refinement } from './syntax.js';
-import { dateHint, fail } from './unsupported.js';
+import { dateHint, fail, location } from './unsupported.js';
 
 const written = (node: ts.Node) =>
   (ts.isFunctionDeclaration(node) || ts.isArrowFunction(node)
@@ -60,8 +60,14 @@ function refuseNil(type: ts.TypeNode, checker: ts.TypeChecker, what: string) {
  * kind of scalar beside null and undefined.
  */
 export function knownSort(type: ts.Type): Exclude<Sort, 'object' | 'unknown'> | undefined {
+  const kinds = kindsIn(type);
+  if (kinds && kinds.length < 2) return nullable(kinds[0], nilOf(type)) as Exclude<Sort, 'object' | 'unknown'>;
+}
+
+/** The kinds of scalars in a type beside null and undefined, or undefined if it has other values too. */
+function kindsIn(type: ts.Type): Scalar[] | undefined {
   const { Null, Undefined, Void, BigIntLike, NumberLike, BooleanLike, StringLike } = ts.TypeFlags;
-  const kinds = new Set<Scalar | undefined>();
+  const kinds = new Set<Scalar>();
   for (const { flags } of type.isUnion() ? type.types : [type]) {
     if (flags & (Null | Undefined | Void)) continue;
     if (flags & BigIntLike) kinds.add('bigint');
@@ -70,7 +76,14 @@ export function knownSort(type: ts.Type): Exclude<Sort, 'object' | 'unknown'> | 
     else if (flags & StringLike) kinds.add('string');
     else return;
   }
-  if (kinds.size < 2) return nullable([...kinds][0], nilOf(type)) as Exclude<Sort, 'object' | 'unknown'>;
+  return [...kinds];
+}
+
+/** The same with null and undefined. */
+export function allKinds(type: ts.Type): Kind[] | undefined {
+  const nil = nilOf(type);
+  const kinds = kindsIn(type);
+  return kinds && [...kinds, ...(['null', 'undefined'] as const).filter((value) => nil[value])];
 }
 
 /** Whether a type is unknown or any. A type that TypeScript cannot find has the flag of any too, but another name. */
@@ -285,19 +298,22 @@ export function reliedOn(node: ts.Expression, checker: ts.TypeChecker, proved: (
 
 /**
  * Reject `n && 1` where TypeScript relies on its type, 0 | 1. For TypeScript, the only false number is 0, and a value
- * of a type parameter or of a type such as Uppercase<string> is never false.
+ * of a type parameter or of a type such as Uppercase<string> is never false. `isTrue` knows the operands that are always
+ * true, such as an array.
  */
 export function refuseFalsy(
   node: ts.Expression,
   checker: ts.TypeChecker,
   integer: boolean,
   proved: (at: ts.Node) => boolean,
+  isTrue: (left: ts.Expression) => boolean,
 ) {
   const { Literal, String, BigInt, Boolean, Null, Undefined, Void, Any, Unknown, Never, Number } = ts.TypeFlags;
   const known = Literal | String | BigInt | Boolean | Null | Undefined | Void | Any | Unknown | Never;
   const incomplete = (child: ts.Node): boolean => {
     if (!ts.isBinaryExpression(child) || child.operatorToken.kind !== ts.SyntaxKind.AmpersandAmpersandToken)
       return false;
+    if (isTrue(child.left)) return false;
     const left = checker.getTypeAtLocation(child.left);
     return (left.isUnion() ? left.types : [left]).some(
       (t) =>
@@ -688,7 +704,14 @@ export function collectionSort(
         'Map and Set keys and values must be bigint, number, boolean or string. Object keys are unsupported',
       );
     }
-    return nullable(declared(base, scalarAnnotation(a), checker, policy), nil);
+    const sort = declared(base, scalarAnnotation(a), checker, policy);
+    const range = numericAnnotationName(scalarAnnotation(a), checker);
+    if (range && numericRefinement(range, '', location(a), false))
+      fail(
+        a,
+        `The keys and values of a Map or Set cannot have the range of ${range}. Declare ${sort === 'number' ? 'int' : 'number'} and test the value where the range matters`,
+      );
+    return nullable(sort, nil);
   });
   return {
     sort: map ? `Map<${key as Scalar},${value!}>` : `Set<${key as Scalar}>`,

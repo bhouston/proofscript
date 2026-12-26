@@ -323,3 +323,39 @@ export function fall(xs) {
   expect(report.verified).toEqual([]);
   expect(report.diagnostics).toHaveLength(2);
 });
+
+test.each([
+  ['xs && i < xs.length', 'i++;', 'result === xs.length'],
+  ['flag && i < xs.length', 'i++;', '!flag || result === xs.length'],
+  ['flag && (xs && i < xs.length) && xs[i] !== 0', 'i++;', 'result <= xs.length'],
+  // The body changes neither n nor k.
+  ['k < n && i < xs.length', 'i++;', 'result <= xs.length'],
+  ['i < m && flag', 'm--;', 'result === 0'],
+])('the bounds come from any operand of %s', async (guard, body, ensures) => {
+  const source = (loop: string, post: string) =>
+    fixture(
+      `import type { int } from '@rattlescript/core';
+/** @ensures ${post} */
+export function f(xs: readonly number[], flag: boolean, k: int, n: int): number {
+  let i = 0;
+  let m = 9;
+  while (${loop}) { ${body} }
+  return i;
+}`,
+      'operands.ts',
+    );
+  expect(await verify([source(guard, ensures)])).toEqual({ verified: ['f'], diagnostics: [] });
+  expect((await verify([source(guard, `!(${ensures})`)])).verified).toEqual([]);
+  // One operand of `||` can be false in a pass.
+  const or = await verify([source(`flag || (${guard})`, 'true')]);
+  expect(or.diagnostics[0]!.message).toContain('Unsupported loop');
+});
+
+test.each(['', 'i--;', 'if (i > 3) i++;'])('a bound behind a flag does not prove that { %s } ends', async (body) => {
+  const source = `export function f(xs: readonly number[], flag: boolean): number {
+  let i = 0;
+  while (flag && i < xs.length) { ${body} }
+  return i;
+}`;
+  expect((await verify([fixture(source, 'endless.ts')])).verified).toEqual([]);
+});

@@ -1,6 +1,6 @@
 # Unsupported features
 
-RattleScript leaves the features on this page out on purpose. Checked code that uses one is rejected with a message that names it. Code that is not checked can use them, except that [`eval` and `Function`](#eval-and-function), [`with`](#with), [namespaces](#namespaces) and [changes to built-ins](#changing-built-ins-prototypes-and-methods-at-run-time) also affect the code around them. For everything else that is missing, see [Will it work on my code?](supported.md)
+RattleScript leaves the features on this page out on purpose. Checked code that uses one is rejected with a message that names it. Code that is not checked can use them, except that [`eval` and `Function`](#eval-and-function), [`with`](#with), [namespaces](#namespaces), [objects that look like a class](#objects-that-look-like-a-class) and [changes to built-ins](#changing-built-ins-prototypes-and-methods-at-run-time) also affect the code around them. For everything else that is missing, see [Will it work on my code?](supported.md)
 
 | Feature                                                                    | What to write                                      |
 | -------------------------------------------------------------------------- | -------------------------------------------------- |
@@ -12,6 +12,7 @@ RattleScript leaves the features on this page out on purpose. Checked code that 
 | [Enums](#enums)                                                            | A union of the values, and a constant for each one |
 | [Namespaces](#namespaces)                                                  | Declarations at the top level of a file            |
 | [Parameter properties](#parameter-properties)                              | A field, and an assignment in the constructor      |
+| [Objects that look like a class](#objects-that-look-like-a-class)          | `new`, or an interface                             |
 | [Run-time changes](#changing-built-ins-prototypes-and-methods-at-run-time) | A function or a subclass with its own name         |
 
 TypeScript's [`erasableSyntaxOnly`](https://www.typescriptlang.org/tsconfig/#erasableSyntaxOnly) option reports enums, namespaces and parameter properties in your editor. It allows the forms that produce no code: `declare enum`, `declare namespace` and a namespace that contains only types. It does report `const enum`. RattleScript itself does not read this option.
@@ -159,6 +160,53 @@ export class Range {
 ```
 
 A parameter property in a class with contracts rejects the methods of every class in the file.
+
+## Objects that look like a class
+
+`const rate: Rate = { get: () => 3 }` puts an object literal where the type names a class.
+
+TypeScript compares types by their members, so it accepts every object that has those of the class. The methods of such an object can do something else than the ones that the class declares. A proof that relies on the contract of `Rate.get` would be wrong for it.
+
+RattleScript takes a value of a class type to be an object that this class or a subclass made. It rejects an object literal in its place if a [checked method relies on the class](classes.md#objects-of-a-class), also if the literal is in code that is not checked. It does not find an object that gets there in a less direct way, such as through `any`. The verification guide lists [what it assumes](verification.md#what-you-still-have-to-trust).
+
+Make the object with `new`:
+
+```ts
+export class Rate {
+  /** @ensures result === 1 */
+  get(): number {
+    return 1;
+  }
+}
+
+export class Cart {
+  /** @ensures result === 1 */
+  read(rate: Rate): number {
+    return rate.get();
+  }
+}
+
+export const start = new Cart().read(new Rate());
+```
+
+If plain objects are meant, declare an interface with the fields that the method reads. It accepts an object literal:
+
+```ts
+interface Point {
+  readonly x: number;
+}
+
+export class Box {
+  min = 0;
+
+  /** @ensures result === (this.min <= point.x) */
+  contains(point: Point): boolean {
+    return this.min <= point.x;
+  }
+}
+
+export const inside = new Box().contains({ x: 1 });
+```
 
 ## Changing built-ins, prototypes and methods at run time
 

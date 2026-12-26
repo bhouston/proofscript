@@ -1,4 +1,5 @@
 import ts from 'typescript';
+import { bindingName } from './jsdoc-numeric.js';
 import { limitEdits } from './numeric-limits.js';
 
 // `Int32.MAX_VALUE` and similar limits are replaced by name in a clause, so a
@@ -211,10 +212,15 @@ function implicationEdits(text: string, base: number) {
   return edits;
 }
 
-/** Name the quantifiers by an import that no code can use, where `forall` in code could be the program's own. */
+/**
+ * Name the quantifiers by an import that no code can use, where `forall` in code could be the program's own. A name
+ * that the clause itself binds, as in `(forall) => forall(...)`, is no quantifier.
+ */
 export function quantifierEdits(text: string, prefix: string) {
   const edits: { start: number; end: number; text: string }[] = [];
+  const own = new Set<string>();
   (function visit(node: ts.Node) {
+    if (ts.isIdentifier(node) && bindingName(node)) own.add(prefix + node.text);
     if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && quantifiers.includes(node.expression.text))
       edits.push({
         start: node.expression.getStart() - 1,
@@ -223,7 +229,7 @@ export function quantifierEdits(text: string, prefix: string) {
       });
     ts.forEachChild(node, visit);
   })(ts.createSourceFile('predicate.ts', '(' + text + ')', ts.ScriptTarget.ES2022, true));
-  return edits;
+  return edits.filter((edit) => !own.has(edit.text));
 }
 
 // Both rewrites refer to the original expression. Numeric limits replace

@@ -94,6 +94,12 @@ test.each([
   ['x: string, n: number', 'string | number', 'return x || n;', "x === '' ? Object.is(result, n) : result === x"],
   ['x: string | null', 'string | number', 'return x ?? 2;', 'x === null ? result === 2 : result === x'],
   ['s: string, n: number', 'boolean', 'return (s || n) === n;', "s !== '' || Number.isNaN(n) || result"],
+  [
+    'x: unknown',
+    'boolean',
+    'return !!x;',
+    "typeof x === 'symbol' || typeof x === 'function' || (typeof x === 'object' && x !== null) ? result : x != null || !result",
+  ],
   // Locals and assignments.
   [
     'c: boolean',
@@ -161,6 +167,8 @@ test.each([
 // The proof has to say what JavaScript does with each value.
 const inputs = ["''", "'a'", "'0'", "'auto'", '0', '-0', '1', '-7', '0n', '5n', 'true', 'false', 'null', 'undefined'];
 const strange = ['NaN', '0.5', 'Infinity'];
+// The text of a number or bigint has a test of its own. The solver seldom finds one digit by digit.
+const noNumber = (x: string) => !/^-?\d+n?$/.test(x);
 const all = 'string | number | bigint | boolean | null | undefined';
 const forms: [form: string, result: string, inputs: string[]][] = [
   ["x ? 'yes' : 'no'", 'string', [...inputs, ...strange]],
@@ -169,24 +177,27 @@ const forms: [form: string, result: string, inputs: string[]][] = [
   ["x && 'e'", all, [...inputs, ...strange]],
   ["x ?? 'e'", all, [...inputs, ...strange]],
   ['Boolean(x)', 'boolean', [...inputs, ...strange]],
-  ['String(x)', 'string', inputs],
-  ['`<${x}>`', 'string', inputs],
-  ["x + 'px'", 'string', inputs.filter((x) => !/null|undefined/.test(x))],
-  ["'px' + x", 'string', inputs.filter((x) => !/null|undefined/.test(x))],
+  ['String(x)', 'string', inputs.filter(noNumber)],
+  ['`<${x}>`', 'string', inputs.filter(noNumber)],
+  ["x + 'px'", 'string', inputs.filter((x) => noNumber(x) && !/null|undefined/.test(x))],
+  ["'px' + x", 'string', inputs.filter((x) => noNumber(x) && !/null|undefined/.test(x))],
 ];
 test.each(forms)('%s gives what JavaScript gives', async (form, result, values) => {
-  const type = values.includes('null') ? all : 'string | number | bigint | boolean';
+  const type = all
+    .split(' | ')
+    .filter((kind) => values.includes(kind) || kind === 'string' || kind === 'boolean' || values.includes('0'))
+    .join(' | ');
   const source = `export function f(x: ${type}): ${result} { return ${form}; }`;
   const { f: run } = await load(ts.transpile(source, { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext }));
   const given = await load(`export const values = () => [${values.join()}];`);
-  const shown = (value: unknown) =>
+  const shown = (value: unknown): string =>
     typeof value === 'string'
       ? JSON.stringify(value)
       : Object.is(value, -0)
         ? '-0'
-        : `${value}${typeof value === 'bigint' ? 'n' : ''}`;
+        : String(value) + (typeof value === 'bigint' ? 'n' : '');
   // Each call is a function of its own, whose result has to be the one of the real run.
-  const calls = (given.values!() as unknown[])
+  const calls = (given.values!() as (string | number | bigint | boolean | null | undefined)[])
     .map((value, i) => {
       const is = result === all ? `Object.is(result, ${shown(run!(value))})` : `result === ${shown(run!(value))}`;
       return `/** @requires Object.is(x, ${values[i]})\n * @ensures ${is} */
@@ -196,10 +207,16 @@ export function wrong${i}(x: ${type}): ${result} { return ${form}; }`;
     })
     .join('\n');
   const { verified, messages } = await check(calls);
-  expect(messages.map((message) => message.replace(/^Inconclusive.*?Post/, 'Post').split('. ')[0])).toEqual(
-    values.map(() => 'Postcondition failed'),
-  );
+  expect(messages).toEqual(values.map(() => 'Postcondition failed'));
   expect(verified.toSorted()).toEqual(values.map((_, i) => `right${i}`).toSorted());
+});
+
+test.each(['number', 'bigint'])('the text of a %s is that of one alone', async (type) => {
+  const source = (text: string) => `/** @requires typeof x !== 'number' || Number.isSafeInteger(x)
+ * @ensures typeof x !== '${type}' || result === ${text} */
+export function f(x: string | ${type}): string { return \`<\${x}>\`; }`;
+  expect(await check(source("'<' + String(x) + '>'"))).toEqual({ verified: ['f'], messages: [] });
+  expect((await check(source('String(x)'))).verified).toEqual([]);
 });
 
 const number = 'Number to string conversion requires a safe integer';
@@ -285,6 +302,19 @@ test('a class method cannot take one', async () => {
   m(x: string | number): number { return 1; }
 }`);
   expect(messages).toEqual(['Expected a parameter with a supported JSDoc type']);
+});
+
+test('a specification tests each type that it uses', async () => {
+  const source = (test: string) => `spec function small(x: string | number): boolean
+{ return typeof x === 'string' ? x === 'a' : ${test}x < 5; }
+function f(x: string | number): string | number
+  requires small(x);
+  ensures result !== 'b';
+{ return x; }
+function g(): string | number { return f('a'); }`;
+  const good = await check(source("typeof x === 'number' && "), 'rts');
+  expect(good).toEqual({ verified: ['small', 'f', 'g'], messages: [] });
+  expect((await check(source(''), 'rts')).messages[0]).toBe('x can be something other than number');
 });
 
 test('a refinement in a union is not lost', async () => {

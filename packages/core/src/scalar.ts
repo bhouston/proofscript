@@ -1,6 +1,6 @@
 import ts from 'typescript';
 import { isGeneric, isNullable, nullable, sortParts } from './ir.js';
-import type { Expr, Location, Sort } from './ir.js';
+import type { Expr, Kind, Location, Scalar, Sort } from './ir.js';
 import type { ClassRef } from './methods.js';
 
 const binaryOperators = {
@@ -30,6 +30,8 @@ const binaryOperators = {
 export interface Typed {
   expr: Expr;
   sort: Sort;
+  /** The kinds that a value of the sort unknown can have for TypeScript. The engine has not proved that. */
+  kinds?: Kind[];
   /** What is known of a reference. Without it, the reference can only be compared. */
   object?: ObjectType;
 }
@@ -268,7 +270,7 @@ export function compoundOperator(kind: ts.SyntaxKind): string | undefined {
 export function toText(value: Typed, node: ts.Node, fail: (node: ts.Node, message: string) => never): Expr {
   if (value.sort === 'string') return value.expr;
   if (value.sort === 'object') fail(node, references);
-  if (value.sort === 'unknown') return anyText(value.expr);
+  if (value.sort === 'unknown') return anyText(value.expr, value.kinds);
   if (isGeneric(value.sort)) fail(node, opaque('Conversion to string', value.sort));
   if (isNullable(value.sort)) fail(node, `Conversion of ${value.sort} to string is unsupported. ${compareFirst}`);
   const { loc } = value.expr;
@@ -290,33 +292,35 @@ export function toText(value: Typed, node: ts.Node, fail: (node: ts.Node, messag
 
 export const textOnly = 'Conversion to string requires a string, number, bigint, boolean, null or undefined';
 /** The text of a value that can be anything. Oblige it to be no object, function or symbol, which could run code. */
-function anyText(operand: Expr): Expr {
+function anyText(operand: Expr, kinds: Kind[] = ['float64', 'string', 'boolean', 'bigint', 'null', 'undefined']): Expr {
   const { loc } = operand;
   const value: Expr = { kind: 'var', name: '__rattlescript_text', loc };
   const literal = (text: string): Expr => ({ kind: 'literal', value: text, loc });
-  const as = (sort: 'float64' | 'bigint' | 'boolean' | 'string'): Expr => {
+  const as = (sort: Scalar): Expr => {
     const expr: Expr = { kind: 'convert', target: sort, operand: value, message: textOnly, loc };
     return toText({ sort, expr }, undefined!, () => {
       throw new Error('Expected a scalar');
     });
   };
-  const same = (right: null | undefined): Expr => ({
-    kind: 'binary',
-    op: '===',
-    left: value,
-    right: { kind: 'literal', value: right, loc },
-    loc,
-  });
-  const is = (of: string): Expr => ({ kind: 'test', test: 'typeof', of, operand: value, loc });
-  const body = (
-    [
-      [is('string'), as('string')],
-      [is('boolean'), as('boolean')],
-      [is('bigint'), as('bigint')],
-      [same(null), literal('null')],
-      [same(undefined), literal('undefined')],
-    ] as [Expr, Expr][]
-  ).reduceRight<Expr>((other, [test, yes]) => ({ kind: 'conditional', test, yes, else: other, loc }), as('float64'));
+  const scalars = kinds.filter((kind) => kind !== 'null' && kind !== 'undefined');
+  const [last = 'float64', ...others] = scalars as Scalar[];
+  const texts = [
+    ...others.map((kind): [is: Expr, text: Expr] => [
+      { kind: 'test', test: 'typeof', of: kindOf(kind), operand: value, loc },
+      as(kind),
+    ]),
+    ...([null, undefined] as const)
+      .filter((nil) => kinds.includes(`${nil}`))
+      .map((nil): [is: Expr, text: Expr] => [
+        { kind: 'binary', op: '===', left: value, right: { kind: 'literal', value: nil, loc }, loc },
+        literal(`${nil}`),
+      ]),
+  ];
+  // The last conversion obliges the value to have the only kind that is left.
+  const body = texts.reduceRight<Expr>(
+    (other, [test, yes]) => ({ kind: 'conditional', test, yes, else: other, loc }),
+    as(last),
+  );
   return { kind: 'binding', name: '__rattlescript_text', value: operand, body, loc };
 }
 
