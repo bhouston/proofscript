@@ -12,6 +12,7 @@ import {
   shadows,
   storing,
   type Stored,
+  wrapper,
 } from './module-writes.js';
 import { hasContractTag } from './contract-expression.js';
 import { declaredType, stringFields } from './string-tokens.js';
@@ -694,7 +695,7 @@ export class Methods {
       !ts.isReturnStatement(stmt) ||
       !stmt.expression ||
       hasMethodCall(stmt.expression) ||
-      /[$\\]/.test(fn.getText()) ||
+      reserved(fn) ||
       ts.getJSDocTags(fn).some((t) => t.tagName.text === 'numeric')
     )
       throw new Error('Expected a pure single-return helper: ' + type.name);
@@ -723,10 +724,11 @@ export class Methods {
       !m.body ||
       m.modifiers?.length ||
       m.asteriskToken ||
-      /[$\\]/.test(m.getText()) ||
       ts.getJSDocTags(m).some((t) => t.tagName.text === 'numeric')
     )
       throw new Error('Expected a unique synchronous instance method ' + type.name + '.' + name);
+    if (reserved(m))
+      throw new Error(`Names and comments in the method ${type.name}.${name} cannot contain $ or an escape`);
     this.checkMember(cls, m, own);
     return m;
   }
@@ -1831,6 +1833,29 @@ export class Methods {
       }
     }
   }
+}
+
+/**
+ * Whether code has a `$` or an escape in a name or a comment. The names of a projection use `$`, and an escape can spell
+ * any name. In the text of a string, a template or a regular expression they are harmless, unless a string names a member.
+ */
+export function reserved(code: ts.Node): boolean {
+  const start = code.getStart();
+  const chars = code.getText().split('');
+  const visit = (node: ts.Node): void => {
+    let outer = node;
+    while (wrapper(outer.parent)) outer = outer.parent;
+    const { parent } = outer;
+    const key =
+      ts.isComputedPropertyName(parent) ||
+      (ts.isElementAccessExpression(parent) && parent.argumentExpression === outer) ||
+      ('name' in parent && parent.name === node);
+    if ((ts.isLiteralExpression(node) && !key) || ts.isTemplateMiddleOrTemplateTail(node) || ts.isTemplateHead(node))
+      chars.fill('', node.getStart() - start, node.end - start);
+    ts.forEachChild(node, visit);
+  };
+  visit(code);
+  return /[$\\]/.test(chars.join(''));
 }
 
 // Whether a type is a parameter that a `@template` tag around it declares.
