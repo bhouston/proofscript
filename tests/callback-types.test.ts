@@ -171,6 +171,34 @@ describe('types that the check cannot use', () => {
       '(x: Small) => x.price > 2',
       field,
     ],
+    [
+      'interface Item { price: number }\ninterface Small { price: uint8 }\ninterface Next extends Small {}',
+      'xs: readonly Item[]',
+      '(x: Next) => true',
+      field,
+    ],
+    [
+      'interface Item { price: number }\ndeclare class Small { price: uint8 }\ndeclare class Next extends Small {}',
+      'xs: readonly Item[]',
+      '(x: Next) => true',
+      field,
+    ],
+    [
+      'interface Item { price: number }\nconst small = { price: 1 as uint8 };',
+      'xs: readonly Item[]',
+      '(x: typeof small) => true',
+      field,
+    ],
+    [
+      'interface Item { price: number }\ninterface Big { price: number }\ninterface Next extends Big {}',
+      'xs: readonly Item[]',
+      '(x: Next) => true',
+    ],
+    [
+      'interface Small { price: uint8 }\ninterface Item extends Small {}',
+      'xs: readonly Item[]',
+      '(x: Item) => x.price < 256',
+    ],
   ])('%s (%s): %s', async (types, params, callback, message) => {
     await expectResult(f(params, 'boolean', `xs.every(${callback})`) + '\n' + types, message);
   });

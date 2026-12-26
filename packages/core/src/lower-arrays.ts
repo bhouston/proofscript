@@ -221,7 +221,13 @@ function numericPart(node: ts.Node, checker: ts.TypeChecker, seen = new Set<ts.N
   const name = numericAnnotationName(node as ts.TypeNode, checker);
   if (name) return name === 'float64' ? undefined : name;
   const inner = (child: ts.Node) => numericPart(child, checker, seen);
-  for (const meaning of (ts.isTypeReferenceNode(node) && resolveSymbol(node.typeName, checker)?.declarations) || []) {
+  const named = ts.isTypeReferenceNode(node)
+    ? node.typeName
+    : ts.isTypeQueryNode(node)
+      ? node.exprName
+      : // The type after `extends`.
+        ts.isExpressionWithTypeArguments(node) && node.expression;
+  for (const meaning of (named && resolveSymbol(named, checker)?.declarations) || []) {
     if (seen.has(meaning) || builtIn(meaning)) continue;
     seen.add(meaning);
     const found = ts.forEachChild(meaning, inner);
