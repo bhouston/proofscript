@@ -195,8 +195,8 @@ export function unnamed(lowering: Lowering, given: ts.Expression, scope: Scope, 
   const name = (node: ts.Expression): boolean => {
     const made: Stmt[] = [];
     const part = chained(lowering, scope, made)(node);
-    before.push(...made);
     if (!part) return false;
+    before.push(...made);
     lowering.parts.set(node, part);
     early.push({ node, name: part.records?.name ?? part.name, values: [...statements(made)].flatMap(expressions) });
     return true;
