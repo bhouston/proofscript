@@ -305,8 +305,11 @@ function generate(seed: number) {
       () => `(${inner()} ${pick(['??', '||', '&&'])} ${pick([first, second])})`,
     ])();
   };
+  // Only the solver finds the values that the type of x && 1 leaves out.
+  const falsy = !next(4);
   const guard = (names: readonly string[]): string => {
     const x = pick(names);
+    if (falsy) return `typeof ${x} === '${base}'`;
     return pick([
       () => `(${x} === ${first} || ${x} === ${second})`,
       () => `(${x} === ${first} || ${x} === ${second})`,
@@ -326,6 +329,7 @@ function generate(seed: number) {
       : '';
   const names = loop ? ['y', 'z', 'z'] : local ? ['x', 'y', 'y'] : ['x'];
   const argument = pick([
+    ...(falsy ? Array.from({ length: 9 }, () => () => `${pick(names)} && ${pick([first, second])}`) : []),
     () => value(names),
     () => value(names),
     () => `/** @type {${type}} */ (${pick([...names, 'toAny(x)'])})`,
