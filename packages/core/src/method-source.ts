@@ -82,13 +82,17 @@ export class MethodSources {
     /** Reads a file as it was written. */
     private readonly declarations: (path: string) => ts.SourceFile | undefined,
     readonly libs: () => Libraries,
-    /** The JavaScript forms of TypeScript files, which exist only in memory. */
-    readonly generated: ClassInputs['generated'] = new Map(),
+    /**
+     * The JavaScript forms of TypeScript files, which exist only in memory. An ordinary run has this map, also if it is
+     * empty, and TypeScript has found every type there. An isolated run has none, and a type that nothing declares can be
+     * a class in a file of that name.
+     */
+    readonly generated?: ClassInputs['generated'],
   ) {}
 
   /** The line in the file that the user wrote, also for the JavaScript form of a TypeScript file. */
   line(file: ts.SourceFile, position: number) {
-    const form = this.generated.get(resolve(file.fileName));
+    const form = this.generated?.get(resolve(file.fileName));
     const [source, at] = form ? [form.source, form.origin(position)] : [file, position];
     return source.getLineAndCharacterOfPosition(at).line + 1;
   }

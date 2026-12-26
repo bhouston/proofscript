@@ -87,6 +87,14 @@ test('a default is checked even when no verified caller omits it', async () => {
   ).toEqual({ verified: ['f', 'g'], messages: ['Postcondition failed'] });
 });
 
+test('a default replaces the argument undefined', async () => {
+  const source = (value: number) => `
+    export function f(b = 1): number { ensures((r: number) => r === b); return b; }
+    export function g(): number { ensures((r: number) => r === ${value}); return f(undefined); }`;
+  expect(await check(source(1))).toEqual({ verified: ['f', 'g'], messages: [] });
+  expect(await check(source(2))).toEqual({ verified: ['f'], messages: ['Postcondition failed'] });
+});
+
 test('checked exports apply defaults before the argument guards', async () => {
   const file = join(dir, 'defaults.rts');
   writeFileSync(
@@ -113,10 +121,6 @@ test.each([
     'Parameter defaults must be closed constant',
   ],
   ['export function f(...xs: number[]): number { return 0; }', 'Only simple required parameters'],
-  [
-    'export function f(a: number, b = 1): number { return a; }\nexport function g(): number { return f(1, undefined); }',
-    'Expected number, got undefined',
-  ],
 ])('rejects %s', async (body, message) => {
   const { messages } = await check(body);
   expect(

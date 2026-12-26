@@ -331,8 +331,14 @@ export function reliedOn(node: ts.Expression, checker: ts.TypeChecker, proved: (
     const operator = parent.operatorToken.getText();
     if (calculation.test(operator)) return false;
     // A comparison with another variable can narrow the type of that one.
-    if (/^[!=]==?$/.test(operator)) return ![parent.left, parent.right].some((side) => ts.isLiteralExpression(side));
+    const literal = (side: ts.Expression) =>
+      ts.isLiteralExpression(side) ||
+      side.kind === ts.SyntaxKind.NullKeyword ||
+      (ts.isIdentifier(side) && checker.isUndefinedSymbol(checker.getSymbolAtLocation(side)!));
+    if (/^[!=]==?$/.test(operator)) return !(literal(parent.left) || literal(parent.right));
   }
+  // `typeof x` has an answer for every value.
+  if (ts.isTypeOfExpression(parent)) return false;
   if (ts.isPrefixUnaryExpression(parent) || ts.isIfStatement(parent) || ts.isWhileStatement(parent)) return false;
   const stored = ts.isVariableDeclaration(parent) || ts.isBinaryExpression(parent);
   const context = checker.getContextualType(at as ts.Expression);

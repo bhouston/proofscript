@@ -26,7 +26,7 @@ import { methodReplay } from './method-replay.js';
 import { regressionCase, replayPath } from './regression.js';
 import type { ProofGoal } from './answer.js';
 import { mayThrow, solve } from './engine.js';
-import { contractClass } from './methods.js';
+import { classInvariants, contractClass } from './methods.js';
 import { classesAsJavaScript, keptClasses, type ImportClass } from './ts-classes.js';
 import { leaveCallers } from './isolated.js';
 import { fileSuppression, uncheckedFile, type Distrust, type Untrusted } from './untrusted.js';
@@ -648,8 +648,13 @@ function classInputs(
       const original = source?.statements[declared.statements.indexOf(cls)];
       if (!source || !original || !cls.name) return;
       if (javascriptFile.test(file)) {
-        const standard = cls.modifiers?.some((m) => m.kind === ts.SyntaxKind.DefaultKeyword);
-        return { from: from(file), name: standard ? 'default' : cls.name.text };
+        const { text } = cls.name;
+        const standard =
+          cls.modifiers?.some((m) => m.kind === ts.SyntaxKind.DefaultKeyword) ||
+          declared.statements.some(
+            (s) => ts.isExportAssignment(s) && ts.isIdentifier(s.expression) && s.expression.text === text,
+          );
+        return { from: from(file), name: standard ? 'default' : text };
       }
       if (!keptClasses(source).includes(original as ts.ClassDeclaration)) return;
       imported.add(file);
@@ -837,12 +842,14 @@ function unreadContracts({ loaded, groups, types }: NonNullable<Checked['checked
   return types.flatMap((path) => {
     const source = read.has(path) ? undefined : program.getSourceFile(path);
     if (!source || source.isDeclarationFile) return [];
-    const contracts = source.statements
+    const members = source.statements
       .flatMap((node): ts.Node[] => (ts.isClassDeclaration(node) ? [...node.members] : [node]))
       .filter(
         (node) => !ts.isInterfaceDeclaration(node) && !ts.isTypeAliasDeclaration(node) && !ts.isImportDeclaration(node),
       )
-      .filter((node) => hasContractTag(node) || contracted(node, checker)).length;
+      .filter((node) => hasContractTag(node) || contracted(node, checker));
+    const invariants = source.statements.filter((node) => ts.isClassDeclaration(node) && classInvariants(node).length);
+    const contracts = members.length + invariants.length;
     return contracts ? [{ file: native.has(path) ? path.slice(0, -3) : path, contracts }] : [];
   });
 }

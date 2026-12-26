@@ -584,7 +584,7 @@ export class Methods {
     const cached = this.files.get(path) ?? this.consulted.get(path);
     if (cached && !this.consulting) this.files.set(path, cached);
     if (cached) return cached;
-    const text = this.checked?.generated.get(path)?.text ?? ts.sys.readFile(path);
+    const text = this.checked?.generated?.get(path)?.text ?? ts.sys.readFile(path);
     if (text === undefined) throw new Error('Cannot resolve method dependency ' + path);
     const source = ts.createSourceFile(path, text, ts.ScriptTarget.ES2022, true, ts.ScriptKind.JS);
     if ((source as ts.SourceFile & { parseDiagnostics: readonly ts.Diagnostic[] }).parseDiagnostics.length)
@@ -708,7 +708,7 @@ export class Methods {
     let cls =
       this.declaration(type, ts.isClassDeclaration) ??
       this.declaration(type, ts.isClassDeclaration, importTags(type.file));
-    if (!cls && /^\w+$/.test(type.name) && !this.bound(type)) {
+    if (!cls && !this.checked?.generated && /^\w+$/.test(type.name) && !this.bound(type)) {
       // A type that only JSDoc names can be a class in a sibling module.
       const { fileName } = type.file;
       const path = [extensionOf(fileName), '.js', '.mjs', '.cjs', '.jsx']
