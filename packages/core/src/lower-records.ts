@@ -1,5 +1,5 @@
 import ts from 'typescript';
-import { isAny } from './declared-sorts.js';
+import { isAny, scalarUnion } from './declared-sorts.js';
 import {
   arrayOf,
   nullable,
@@ -23,7 +23,7 @@ import {
   type RecordPath,
   once,
 } from './lowering.js';
-import { leaves, missingField, padding, propertyKey } from './records.js';
+import { leaves, missingField, mixedElement, padding, propertyKey } from './records.js';
 import { checked, present, tagValues } from './tagged-unions.js';
 import { platformFile } from './library.js';
 import { numericRefinement } from './numeric-refinement.js';
@@ -93,13 +93,10 @@ function optionalPath(lowering: Lowering, node: ts.Expression, scope: Scope, mod
     return fail(node, 'Read record fields by name, as in p.x');
   const field = parent.sort.find((f) => f.name === node.name.text);
   if (field) return { ...fieldOf(parent, field), ...(missable && { optional: parent }) };
+  const symbol = checker.getSymbolAtLocation(node.name);
+  if (parent.index && symbol && scalarUnion(checker.getTypeOfSymbol(symbol))) return fail(node, mixedElement);
   const other = 'In a union, give this field the same scalar type in each member that has it, or another name in each';
-  return missing(
-    node,
-    checker.getSymbolAtLocation(node.name),
-    checker,
-    parent.sort.some((f) => f.tag) ? other : undefined,
-  );
+  return missing(node, symbol, checker, parent.sort.some((f) => f.tag) ? other : undefined);
 }
 
 const fieldOf = ({ name, index, optional }: RecordPath, field: Shape[number]): RecordPath => ({
@@ -459,7 +456,9 @@ export function recordArgument(
   const scalar = (source: RecordPath, name: string, sort: Sort, when?: When): Expr => {
     const field = typeof source.sort === 'string' ? undefined : source.sort.find((f) => f.name === name);
     const tag = when && scalar(source, when.tag, when.sort);
-    if (!field || typeof field.sort !== 'string' || sortParts(field.sort).base !== sortParts(sort).base) {
+    // A field that takes several kinds of values has the requirement that this is one of them.
+    const same = (own: Sort) => sort === 'unknown' || sortParts(own).base === sortParts(sort).base;
+    if (!field || typeof field.sort !== 'string' || !same(field.sort)) {
       if (tag) return unused(name, sort, when, tag);
       // Its type can leave out an optional field that the object has.
       if (!field) return fail(arg, `The type of the argument needs a field ${name} of a supported type`);
@@ -467,7 +466,8 @@ export function recordArgument(
     }
     const path = fieldOf(source, field);
     // A test before the call can exclude a missing value, which the type of the record does not show.
-    const own = narrowTo({ sort: field.sort, expr: read(path.name, path.index, loc) }, sort).expr;
+    const given = { sort: field.sort, expr: read(path.name, path.index, loc) };
+    const own = sort === 'unknown' ? convert(given, sort, arg) : narrowTo(given, sort).expr;
     // The called function only reads it where its own tag allows that.
     const value: Expr =
       tag && sort !== field.sort

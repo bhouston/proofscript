@@ -1,6 +1,6 @@
 import ts from 'typescript';
 import { isGeneric, isNullable, nullable, sortParts } from './ir.js';
-import type { Expr, Location, Sort } from './ir.js';
+import type { Expr, Kind, Location, Scalar, Sort } from './ir.js';
 import type { ClassRef } from './methods.js';
 
 const binaryOperators = {
@@ -30,6 +30,8 @@ const binaryOperators = {
 export interface Typed {
   expr: Expr;
   sort: Sort;
+  /** The kinds that a value of the sort unknown can have for TypeScript. The engine has not proved that. */
+  kinds?: Kind[];
   /** What is known of a reference. Without it, the reference can only be compared. */
   object?: ObjectType;
 }
@@ -69,7 +71,8 @@ export function convert(
   fail: (node: ts.Node, message: string) => never,
 ): Expr {
   if (value.sort === sort || (value.sort === 'float32' && sort === 'float64')) return value.expr;
-  if (value.sort === 'unknown') return fail(node, `Expected ${sort}, got a value of any type. ${testFirst}`);
+  if (value.sort === 'unknown')
+    return fail(node, `Expected ${sort}, got a value that can have another type. ${testFirst}`);
   if (sort === 'unknown') {
     const { base, ...nil } = sortParts(value.sort);
     if (base === 'object' || isGeneric(base)) fail(node, mismatch(sort, value.sort));
@@ -96,7 +99,7 @@ const compareFirst = 'Compare it with null or undefined first';
 const testFirst = "Test its type first, as in typeof x === 'number'";
 /** Some operators run code of an object, and the others depend on the type. */
 export const untested = (operation: string) =>
-  `${operation} is unsupported on a value of type unknown or any. ${testFirst}`;
+  `${operation} is unsupported on a value of type unknown or any, or of a union such as string | number. ${testFirst}`;
 /** The sort of a value that has one of two sorts. */
 export function common(a: Sort, b: Sort, node: ts.Node, fail: (node: ts.Node, message: string) => never): Sort {
   if (a === b) return a;
@@ -110,10 +113,15 @@ export function common(a: Sort, b: Sort, node: ts.Node, fail: (node: ts.Node, me
   }
   fail(node, mismatch(a, b));
 }
+/** The same where both values can be the result, which then has several kinds, as in `c ? 'auto' : 1`. */
+export function either(a: Sort, b: Sort, node: ts.Node, fail: (node: ts.Node, message: string) => never): Sort {
+  const [x, y] = [sortParts(a).base, sortParts(b).base];
+  const kinds = x && y && kindOf(x) !== kindOf(y);
+  return kinds && ![x, y].some((base) => base === 'object' || isGeneric(base)) ? 'unknown' : common(a, b, node, fail);
+}
 /** Whether a value is true where JavaScript only tests it. False are '', 0, -0, NaN, 0n, null, undefined and false. */
 export function truth({ sort, expr }: Typed, node: ts.Node, fail: (node: ts.Node, message: string) => never): Expr {
   if (sort === 'boolean') return expr;
-  if (sort === 'unknown') fail(node, untested('A condition'));
   if (sort === 'object') fail(node, 'An object is unsupported as a condition. Compare it with null or undefined');
   if (isGeneric(sortParts(sort).base)) fail(node, opaque('A condition', sort));
   const { loc } = expr;
@@ -202,7 +210,7 @@ export function scalar(
     const test = condition(node.condition);
     const a = expression(node.whenTrue),
       b = expression(node.whenFalse);
-    const sort = common(a.sort, b.sort, node, fail);
+    const sort = either(a.sort, b.sort, node, fail);
     const [one, two] = [a.object, b.object];
     // ponytail: compares names, so a class that only one of two files declares is unsupported.
     if (sort === 'object' && !(one?.type && one.type.name === two?.type?.name && one.type.file === two.type.file))
@@ -262,7 +270,7 @@ export function compoundOperator(kind: ts.SyntaxKind): string | undefined {
 export function toText(value: Typed, node: ts.Node, fail: (node: ts.Node, message: string) => never): Expr {
   if (value.sort === 'string') return value.expr;
   if (value.sort === 'object') fail(node, references);
-  if (value.sort === 'unknown') fail(node, untested('Conversion to string'));
+  if (value.sort === 'unknown') return anyText(value.expr, value.kinds);
   if (isGeneric(value.sort)) fail(node, opaque('Conversion to string', value.sort));
   if (isNullable(value.sort)) fail(node, `Conversion of ${value.sort} to string is unsupported. ${compareFirst}`);
   const { loc } = value.expr;
@@ -282,6 +290,40 @@ export function toText(value: Typed, node: ts.Node, fail: (node: ts.Node, messag
   return { loc, kind: 'string', method: 'String', args: [operand] };
 }
 
+export const textOnly = 'Conversion to string requires a string, number, bigint, boolean, null or undefined';
+/** The text of a value that can be anything. Oblige it to be no object, function or symbol, which could run code. */
+function anyText(operand: Expr, kinds: Kind[] = ['float64', 'string', 'boolean', 'bigint', 'null', 'undefined']): Expr {
+  const { loc } = operand;
+  const value: Expr = { kind: 'var', name: '__rattlescript_text', loc };
+  const literal = (text: string): Expr => ({ kind: 'literal', value: text, loc });
+  const as = (sort: Scalar): Expr => {
+    const expr: Expr = { kind: 'convert', target: sort, operand: value, message: textOnly, loc };
+    return toText({ sort, expr }, undefined!, () => {
+      throw new Error('Expected a scalar');
+    });
+  };
+  const scalars = kinds.filter((kind) => kind !== 'null' && kind !== 'undefined');
+  const [last = 'float64', ...others] = scalars as Scalar[];
+  const texts = [
+    ...others.map((kind): [is: Expr, text: Expr] => [
+      { kind: 'test', test: 'typeof', of: kindOf(kind), operand: value, loc },
+      as(kind),
+    ]),
+    ...([null, undefined] as const)
+      .filter((nil) => kinds.includes(`${nil}`))
+      .map((nil): [is: Expr, text: Expr] => [
+        { kind: 'binary', op: '===', left: value, right: { kind: 'literal', value: nil, loc }, loc },
+        literal(`${nil}`),
+      ]),
+  ];
+  // The last conversion obliges the value to have the only kind that is left.
+  const body = texts.reduceRight<Expr>(
+    (other, [test, yes]) => ({ kind: 'conditional', test, yes, else: other, loc }),
+    as(last),
+  );
+  return { kind: 'binding', name: '__rattlescript_text', value: operand, body, loc };
+}
+
 const kindOf = (base: Sort) => (numeric(base) ? 'number' : base);
 
 /** Type and lower `a op b`; shared by binary expressions and desugared compound assignments. */
@@ -299,7 +341,10 @@ export function binary(
 ): Typed {
   // Only null and undefined compare with == without a conversion.
   const loose = /^[!]?==?$/.test(operator) && operator.length === 2 && [a, b].some(({ sort }) => !sortParts(sort).base);
-  if ([a, b].some(({ sort }) => sort === 'unknown') && !loose && operator !== '===' && operator !== '!==')
+  // With a string, + makes text of the other operand.
+  const known =
+    /^[!=]==$/.test(operator) || loose || (operator === '+' && [a, b].some(({ sort }) => sort === 'string'));
+  if ([a, b].some(({ sort }) => sort === 'unknown') && !known && operator !== '&&' && operator !== '||')
     fail(node, untested(operator));
   const [one, two] = [a, b].map(({ sort }) => sortParts(sort).base);
   if ((operator === '==' || operator === '!=') && one && two && one !== two && !(numeric(one) && numeric(two)))
@@ -316,7 +361,7 @@ export function binary(
     // The left operand of || is never null or undefined if it is the result.
     const kept = other ? base : a.sort;
     const reason = `${operator} gives one of its operands, which are ${a.sort} and ${b.sort} here. Use it as a condition, or write test ? x : y with two values of one type`;
-    const sort = kept ? common(kept, b.sort, node, (at) => fail(at, reason)) : b.sort;
+    const sort = kept ? either(kept, b.sort, node, (at) => fail(at, reason)) : b.sort;
     const left = convert(a, other ? nullable(sortParts(sort).base, nil) : sort, leftNode, fail);
     return { sort, expr: { loc, kind: 'binary', op: operator, left, right: convert(b, sort, rightNode, fail) } };
   }
