@@ -2,7 +2,7 @@ import ts from 'typescript';
 import { bodyTags, confusedLimit, limitName } from './contract-expression.js';
 import { errorChecks } from './error-budget.js';
 import { bindingName, unnamedType } from './jsdoc-numeric.js';
-import { bindingOf, isGlobal } from './scopes.js';
+import { bindingOf, isFileVar, isGlobal } from './scopes.js';
 import { fail, replacesNames } from './unsupported.js';
 
 // A proof relies on the built-ins and on the methods of a class as they are declared. This finds the statements that
@@ -12,6 +12,9 @@ import { fail, replacesNames } from './unsupported.js';
 
 /** A stored value, or `unseen` for one that a pattern, a loop or a call supplies. */
 export type Stored = ts.Expression | 'unseen';
+
+/** A change of a class that the code names. Without a key it is under names that the code does not write. */
+type ClassChange = { name: ts.MemberName | ts.LiteralExpression; key?: string; accessors: boolean };
 
 export type ModuleWrites = {
   /** Functions, classes and other bindings assigned or declared again. */
@@ -26,9 +29,15 @@ export type ModuleWrites = {
   accessors: Set<string>;
   /** Property names defined in any way, or deleted from a prototype. Unlike an assignment, both replace an accessor. */
   redefined: Set<string>;
-  /** The names of classes that change under unknown names, as in `Object.assign(Counter.prototype, methods)`. */
-  classes: { name: ts.Identifier; accessors: boolean }[];
+  /** What changes in a class that is known, as in `Object.assign(Counter.prototype, methods)`. */
+  classes: ClassChange[];
 };
+
+/** Whether a change of a class can replace a member: a method, an accessor or a field. */
+export const changes = ({ key, accessors }: ClassChange, member: string, kind: keyof ModuleWrites) =>
+  key === undefined
+    ? accessors || !['accessors', 'redefined'].includes(kind)
+    : key === member && (accessors || kind === 'redefined');
 
 // Global values of ES2022. Projections and the solver give several of them a
 // fixed meaning, and a file copied without its imports would find them all.
@@ -121,9 +130,11 @@ function accessKey(node: Access) {
   return ts.isStringLiteralLike(key) || ts.isNumericLiteral(key) ? key : undefined;
 }
 
-const globalObject = (given: ts.Expression) => {
+const globalObject = (given: ts.Expression): boolean => {
   const node = unwrap(given);
-  return ts.isIdentifier(node) && globalObjects.has(node.text) && isGlobal(node);
+  if (isAccess(node)) return globalObjects.has(accessKey(node)?.text ?? '') && globalObject(node.expression);
+  // In a script a `var` is a member of the global object, as in `var window = window || {}`.
+  return ts.isIdentifier(node) && globalObjects.has(node.text) && (isGlobal(node) || isFileVar(node));
 };
 
 /** The member of `Object` or `Reflect` that a node calls. */
@@ -150,18 +161,19 @@ function builtin(given: ts.Expression): ts.MemberName | ts.LiteralExpression | u
 /** The last name of `Counter`, `m.Counter` or `Counter.prototype`, which may be that of a class. */
 function className(given: ts.Expression) {
   let node = unwrap(given);
-  if (isAccess(node) && accessKey(node)?.text === 'prototype') node = unwrap(node.expression);
-  const name = ts.isPropertyAccessExpression(node) ? node.name : node;
-  return ts.isIdentifier(name) ? name : undefined;
+  const prototype = isAccess(node) && accessKey(node)?.text === 'prototype';
+  if (prototype) node = unwrap((node as Access).expression);
+  if (node.kind === ts.SyntaxKind.ThisKeyword && prototype) return instanceClass(node)?.name;
+  return isAccess(node) ? accessKey(node) : ts.isIdentifier(node) ? node : undefined;
 }
 
-/** Whether an expression is `this`, a prototype, or the name of a class or an import. */
-function namesClass(given: ts.Expression) {
-  const node = unwrap(given);
-  if (!ts.isIdentifier(node))
-    return node.kind === ts.SyntaxKind.ThisKeyword || (isAccess(node) && accessKey(node)?.text === 'prototype');
-  const declared = bindingOf(node)?.parent;
-  return !!declared && (ts.isClassLike(declared) || ts.isImportSpecifier(declared) || ts.isImportClause(declared));
+/** The class or the import that declares a name of a class. It is undefined for a member and for any other variable. */
+export function classBinding(name: ts.Node) {
+  if (!ts.isIdentifier(name) || (isAccess(name.parent) && name.parent.expression !== name)) return;
+  const declared = bindingOf(name)?.parent;
+  return declared && (ts.isClassLike(declared) || ts.isImportSpecifier(declared) || ts.isImportClause(declared))
+    ? declared
+    : undefined;
 }
 
 /** Whether an expression is an object literal, or a constant that holds one. */
@@ -475,7 +487,23 @@ export function moduleWrites(file: ts.SourceFile): ModuleWrites {
   }
   function unknownNames(object: ts.Expression, accessors: boolean) {
     const name = className(object);
-    if (name) writes.classes.push({ name, accessors });
+    if (!name) return;
+    // A global that the file does not declare, such as `performance`, is a built-in object of the platform.
+    const { parent } = name;
+    const platform =
+      isAccess(parent) && parent.expression !== name
+        ? globalObject(parent.expression)
+        : ts.isIdentifier(name) && !['exports', 'module'].includes(name.text) && isGlobal(name);
+    if (platform) fail(name, replaced(name.text));
+    writes.classes.push({ name, accessors });
+  }
+  /** A definition or a deletion, which can replace an accessor. It counts for one class if that is known. */
+  function redefine(key: string, object: ts.Expression, accessors: boolean) {
+    const named = className(object);
+    const name = ownInstance(object) ? instanceClass(object)!.name : named && classBinding(named) && named;
+    if (name) return writes.classes.push({ name, key, accessors });
+    if (accessors) writes.accessors.add(key);
+    if (accessors || !isNewObject(object)) writes.redefined.add(key);
   }
   function target(givenNode: ts.Expression, value?: Stored): void {
     const node = unwrap(givenNode);
@@ -495,11 +523,10 @@ export function moduleWrites(file: ts.SourceFile): ModuleWrites {
         else if (ts.isSpreadAssignment(p)) target(p.expression, 'unseen');
       }
   }
-  function remove(given: ts.Expression) {
-    const node = unwrap(given);
-    const key = isAccess(node) && namesClass(node.expression) && accessKey(node);
-    if (key) writes.redefined.add(key.text);
-    target(node);
+  function remove(object: ts.Expression, key: string | undefined) {
+    // An accessor is never a member of the instance.
+    const node = unwrap(object);
+    if (key !== undefined && isAccess(node) && accessKey(node)?.text === 'prototype') redefine(key, node, false);
   }
   // Object.assign, Object.defineProperty and their relatives.
   function reflective(call: ts.CallExpression) {
@@ -512,13 +539,11 @@ export function moduleWrites(file: ts.SourceFile): ModuleWrites {
       if (!globalObject(object)) refuse(builtin(object));
       else if (key === undefined || intrinsics.has(key)) fail(object, replaced(key ?? object.getText()));
       if (key === undefined) return unknownNames(object, accessor);
-      if (name !== 'assign' || namesClass(object)) property(key, object, value);
-      else if (value && !isNewObject(object)) store(key, value);
-      if (accessor) writes.accessors.add(key);
+      if (name !== 'assign' || !isNewObject(object)) property(key, object, value);
     };
     const define = (key: string | undefined, descriptor?: ts.Expression) => {
-      if (key !== undefined) writes.redefined.add(key);
-      change(key, describedValue(descriptor), key === undefined || !dataDescriptor(descriptor));
+      change(key, describedValue(descriptor), true);
+      if (key !== undefined) redefine(key, object, !dataDescriptor(descriptor));
     };
     const each = (list: ts.Expression | undefined, found: typeof define) => {
       if (!list || !ts.isObjectLiteralExpression(list)) return found(undefined);
@@ -531,7 +556,7 @@ export function moduleWrites(file: ts.SourceFile): ModuleWrites {
     else if (name === 'setPrototypeOf') define(undefined);
     else if (name === 'set') change(literal, 'unseen');
     else if (name === 'deleteProperty') {
-      if (literal !== undefined && namesClass(object)) writes.redefined.add(literal);
+      remove(object, literal);
       change(literal);
     } else if (name === 'assign')
       for (const source of call.arguments.slice(1)) each(source, (key, value) => change(key, value ?? 'unseen'));
@@ -557,7 +582,11 @@ export function moduleWrites(file: ts.SourceFile): ModuleWrites {
       (node.operator === ts.SyntaxKind.PlusPlusToken || node.operator === ts.SyntaxKind.MinusMinusToken)
     )
       target(node.operand);
-    if (ts.isDeleteExpression(node)) remove(node.expression);
+    if (ts.isDeleteExpression(node)) {
+      const member = unwrap(node.expression);
+      if (isAccess(member)) remove(member.expression, accessKey(member)?.text);
+      target(member);
+    }
     if ((ts.isForOfStatement(node) || ts.isForInStatement(node)) && !ts.isVariableDeclarationList(node.initializer))
       target(node.initializer, 'unseen');
     if (ts.isCallExpression(node)) reflective(node);

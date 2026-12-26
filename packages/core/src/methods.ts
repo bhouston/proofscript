@@ -1,5 +1,7 @@
 import { jsdocNumericName, lostSignature, rejectLostType } from './jsdoc-numeric.js';
 import {
+  changes,
+  classBinding,
   intrinsics,
   memberKey,
   moduleWrites,
@@ -777,17 +779,52 @@ export class Methods {
   private replacement(chain: ts.ClassDeclaration[], key: string, kind: 'properties' | 'accessors' | 'redefined') {
     for (const { file, ...writes } of this.writers(chain)) {
       if (writes[kind].has(key)) return `${shortName(file)} writes a property ${key}`;
-      // The class may be imported under another name.
-      const imported = (name: string) => {
-        try {
-          return this.consult(() => this.declaration({ file, name }, ts.isClassDeclaration));
-        } catch {}
-      };
-      const changed = writes.classes.find(
-        ({ name: { text }, accessors }) =>
-          (kind === 'properties' || accessors) && chain.some((c) => c.name?.text === text || c === imported(text)),
-      );
+      const changed = writes.classes.find((c) => changes(c, key, kind) && this.mayName(c.name, chain));
+      if (changed?.key) return `${shortName(file)} redefines ${changed.name.text}.${key}`;
       if (changed) return `${shortName(file)} changes members of ${changed.name.text} without naming them`;
+    }
+  }
+
+  // Whether a name in a file may be that of one of these classes, or of a class derived from the first one.
+  private mayName(name: ts.MemberName | ts.LiteralExpression, chain: ts.ClassDeclaration[]) {
+    const file = name.getSourceFile();
+    // A module can be read twice, so a node is no key.
+    const place = (cls: ts.ClassLikeDeclaration) => resolve(cls.getSourceFile().fileName) + ':' + cls.pos;
+    const places = chain.map(place);
+    const binding = classBinding(name);
+    let cls: ts.ClassLikeDeclaration | undefined;
+    if (binding && ts.isClassLike(binding)) cls = binding;
+    else {
+      const { parent } = name;
+      const object = ts.isPropertyAccessExpression(parent) || ts.isElementAccessExpression(parent) ? parent : undefined;
+      const module =
+        object?.expression !== name &&
+        object &&
+        ts.isIdentifier(object.expression) &&
+        bindingOf(object.expression)?.parent;
+      const from = binding ?? (module && ts.isNamespaceImport(module) ? module : undefined);
+      if (!from) return chain.some((c) => c.name?.text === name.text);
+      const { moduleSpecifier } = ts.findAncestor(from, ts.isImportDeclaration)!;
+      const { text } = moduleSpecifier as ts.StringLiteral;
+      // The classes of a package do not derive from those of the program.
+      if (!/^\.\.?\//.test(text)) return false;
+      const exported = ts.isImportSpecifier(from)
+        ? (from.propertyName ?? from.name).text
+        : ts.isImportClause(from)
+          ? 'default'
+          : name.text;
+      try {
+        cls = this.consult(() =>
+          exportedDeclaration(this.load(resolve(dirname(file.fileName), text)), exported, ts.isClassDeclaration),
+        );
+      } catch {}
+    }
+    // An export under another name, or one of a third module, may be any class.
+    if (!cls || places.includes(place(cls))) return true;
+    try {
+      return this.consult(() => [...this.chain(cls as ts.ClassDeclaration)].some((c) => place(c) === places[0]));
+    } catch {
+      return true;
     }
   }
 

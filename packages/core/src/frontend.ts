@@ -17,7 +17,7 @@ import { genericStep } from './callback-context.js';
 import { commonJs, commonJsUnsupported, standardCalls } from './isolated.js';
 import { contractClass, inert } from './methods.js';
 import { classLiterals, literalForClass } from './class-types.js';
-import { moduleWrites, replacesDeclarations, type ModuleWrites } from './module-writes.js';
+import { changes, moduleWrites, replacesDeclarations, type ModuleWrites } from './module-writes.js';
 import { assignments, builtinUse, mayReplace, usedClasses, derivedClasses, mayDerive, overrides } from './patches.js';
 import { common, opaque, parameterName as typeParameterName, scalar, numeric, untested, type Typed } from './scalar.js';
 import type { Scope } from './loop-inference.js';
@@ -1558,6 +1558,20 @@ export function lower(
   const patchedClasses: string[] = [];
   const subclasses = needed.length ? [...all].flatMap(derivedClasses) : [];
   const literals = needed.length ? [...all].flatMap((file) => classLiterals(file, checker)) : [];
+  // Whether what a file writes can replace a member of a class, or of one derived from it.
+  const replaces = (
+    writes: ModuleWrites,
+    cls: ts.ClassDeclaration,
+    key: string,
+    kind: 'foreign' | 'redefined' | 'accessors',
+  ) =>
+    writes[kind].has(key) ||
+    writes.classes.some((change) => {
+      if (!changes(change, key, kind)) return false;
+      const named = resolveSymbol(change.name, checker)?.valueDeclaration;
+      if (!named) return change.name.text === cls.name?.text;
+      return named === cls || (ts.isClassLike(named) && mayDerive(named, cls, checker));
+    });
   for (const { cls, user, use, members } of needed)
     attempt(() => {
       owner = '';
@@ -1582,12 +1596,23 @@ export function lower(
       }
       for (const [file, writes] of written) {
         if (file === own || file === cls.getSourceFile() || writes instanceof Unsupported) continue;
-        const any = writes.classes.some(({ name }) => resolveSymbol(name, checker)?.valueDeclaration === cls);
         const member = cls.members.find(
-          (m) => m.name && !ts.isPropertyDeclaration(m) && (any || writes.foreign.has(m.name.getText())),
+          (m) =>
+            m.name &&
+            !ts.isPropertyDeclaration(m) &&
+            replaces(writes, cls, m.name.getText(), ts.isAccessor(m) ? 'redefined' : 'foreign'),
         );
         if (member)
           reject(member, `The method ${member.name!.getText()} may be replaced by code in ${basename(file.fileName)}`);
+        const field = members.find(
+          (m) => m.data && file !== m.cls.getSourceFile() && replaces(writes, m.cls, m.key, 'accessors'),
+        );
+        if (field)
+          reject(
+            cls,
+            `The field ${field.key} may be redefined as an accessor by code in ${basename(file.fileName)}`,
+            field.at,
+          );
       }
       const literal = literalForClass(literals, members, checker);
       if (literal) reject(cls, literal.message, literal.node);

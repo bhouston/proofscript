@@ -87,6 +87,8 @@ test.each([
   'Object.setPrototypeOf(Counter, mine);',
   'Counter.prototype.__proto__ = mine;',
   'c.next = f;',
+  'Object.assign(c, { next: f });',
+  'return Object.assign(new Counter(), { next: f });',
 ])('a change of a class or an instance: %s', async (statement) => {
   const { beside, isolated } = await modes(statement);
   expect(beside).not.toContain('Counter.next');
@@ -94,18 +96,127 @@ test.each([
   expect(isolated).not.toContain('Counter.next');
 });
 
-test('a class that is imported under another name', async () => {
-  for (const [load, name] of [
-    ["import { Counter as C } from './a.js';", 'C'],
-    ["import * as m from './a.js';", 'm.Counter'],
+// `C.get` relies on `D.len`, `C.size` on a getter and `C.n` on a field.
+const method = (name: string, ensures: string, body: string) =>
+  `  /** @param {D} d\n   * @returns {number}\n   * @ensures ${ensures} */\n  ${name}(d) { return ${body}; }\n`;
+const user = `import { D } from './d.js';
+export class C {
+${method('get', 'result === 1', 'd.len()')}${method('viaGetter', 'Object.is(result, d.n)', 'd.size')}${method('field', 'Object.is(result, d.n)', 'd.n')}}
+export class Cart {}
+`;
+const used = `export class D {
+  constructor() { this.n = 1; }
+  /** @returns {number}
+   * @ensures result === 1 */
+  len() { return 1; }
+  /** @returns {number} */
+  get size() { return this.n; }
+  /** @returns {number}
+   * @ensures Object.is(result, this.n) */
+  read() { return this.n; }
+}
+`;
+const every = ['C.field', 'C.get', 'C.viaGetter', 'D.len', 'D.read'];
+const patch = (imports: string, code: string) => `${imports}\nexport const patch = (mine, f) => { ${code} };\n`;
+/** What verifies if a third file, or the one of the class that uses `D`, has the code. */
+const beside = async (imports: string, code: string, dependencies: Record<string, string> = {}) => ({
+  other: await verified({ 'a.js': user, 'd.js': used, 'p.js': patch(imports, code), ...dependencies }),
+  same: await verified({ 'a.js': patch(imports, code) + user, 'd.js': used, ...dependencies }),
+  isolated: await verified({ 'a.js': patch(imports, code) + user, 'd.js': used, ...dependencies }, true),
+});
+
+test.each([
+  ["import { E } from './d.js';", 'E', { 'd.js': `${used}export { D as E };\n` }],
+  ["import E from './d.js';", 'E', { 'd.js': `${used}export { D as default };\n` }],
+  ["import * as d from './d.js';", 'd.E', { 'd.js': `${used}export { D as E };\n` }],
+  ["import * as d from './d.js';", "d['D']", {}],
+  ["import { E } from './i.js';", 'E', { 'i.js': "export { D as E } from './d.js';\n" }],
+  ["import { D as E } from './d.js';", 'E', {}],
+])('a class that is named by %s and %s', async (imports, name, dependencies) => {
+  const code = `Object.assign(${name}.prototype, mine);`;
+  const found = await beside(imports, code, dependencies as Record<string, string>);
+  for (const names of Object.values(found)) expect(names).not.toContain('C.get');
+  // Another class of the same module.
+  const cart = {
+    ...dependencies,
+    'd.js': `${(dependencies as Record<string, string>)['d.js'] ?? used}export class Bag {}\n`,
+  };
+  const bag = await beside("import { Bag } from './d.js';", 'Object.assign(Bag.prototype, mine);', cart);
+  expect(bag).toEqual({ other: every, same: every, isolated: every });
+});
+
+test('a class that is derived from the one that a method uses', async () => {
+  const code = 'class Sub extends D {}\nclass Free { len() { return 2; } }\n';
+  const imports = "import { D } from './d.js';\n" + code;
+  expect((await beside(imports, 'Object.assign(Sub.prototype, mine);')).other).toEqual([]);
+  expect((await beside(imports, 'Object.assign(Free.prototype, mine);')).other).toEqual(every);
+});
+
+test.each([
+  "Object.defineProperty(D.prototype, 'n', { get: f });",
+  'Object.defineProperties(D.prototype, { n: { get: f } });',
+  "D.prototype.__defineGetter__('n', f);",
+])('a field that becomes an accessor: %s', async (code) => {
+  const { other, same, isolated } = await beside("import { D } from './d.js';", code);
+  for (const names of [other, same, isolated]) expect(names).not.toContain('C.field');
+  for (const names of [other, same]) expect(names).not.toContain('D.read');
+  // The same change of another class.
+  expect((await beside('', `class Cart {}\n${code.replace('D.', 'Cart.')}`)).other).toEqual(every);
+});
+
+test.each([
+  "const cart = {}; Object.defineProperty(cart, 'size', { value: 3 });",
+  "class Bag { constructor() { Object.defineProperty(this, 'size', { value: 3 }); } }",
+  'class Bag { get size() { return 1; } } delete Bag.prototype.size;',
+  "class Bag { get size() { return 1; } } Object.defineProperty(Bag.prototype, 'size', { value: 3 });",
+  'f.size = 3;',
+  'delete f.size;',
+])('a getter of the same name in another object: %s', async (code) => {
+  expect(await beside('', code)).toEqual({ other: every, same: every, isolated: every });
+});
+
+test('a change of `this.prototype` in a static block', async () => {
+  const source = (code: string) =>
+    js.replace('export class Counter {', `const mine = {};\nexport class Counter {\n  static { ${code} }`);
+  for (const code of ['Object.assign(this.prototype, mine);', 'Object.defineProperties(this.prototype, mine);'])
+    expect(await verified({ 'a.js': source(code) }, true), code).toEqual(['abs', 'every', 'same']);
+  for (const code of ['this.prototype.isCounter = true;', 'Object.freeze(this.prototype);'])
+    expect(await verified({ 'a.js': source(code) }, true), code).toEqual(all);
+});
+
+test('an object of the platform', async () => {
+  const ok = `/** @ensures result === true */
+export function ok(p: Performance): boolean { return Number.isFinite(p.now()); }
+/** @ensures result === x || x !== x */
+export function same(x: number): number { return x; }
+const mock: { now: () => number } = { now: () => NaN };
+`;
+  const check = async (code: string) => {
+    const files = save({ 'a.ts': `${ok}export const patch = () => { ${code} };\n` });
+    const compilerOptions = { lib: ['lib.es2022.d.ts', 'lib.dom.d.ts'] };
+    return (await verify(files, { compilerOptions })).verified.toSorted();
+  };
+  for (const code of [
+    'Object.assign(performance, { now: () => NaN });',
+    'Object.assign(performance, mock);',
+    'Object.assign(window.performance, mock);',
+    'Object.assign(Performance.prototype, mock);',
+    'Object.setPrototypeOf(performance, mock);',
+  ])
+    expect(await check(code), code).toEqual(['same']);
+  expect(await check('const p = performance.now(); return Object.assign({}, mock, { p });')).toEqual(['ok', 'same']);
+});
+
+test('a script that declares its own name of the global object', async () => {
+  const script = js.slice(0, js.indexOf('export class')).replaceAll('export ', '');
+  for (const code of [
+    'var window = window || {};\nwindow.Math = { abs: () => -1 };',
+    "if (typeof global === 'undefined') { var global = {}; }\nglobal.Math.abs = () => -1;",
   ]) {
-    const patch = `${load}\nObject.assign(${name}.prototype, { ...{} });\n`;
-    expect(await verified({ 'a.js': js, 'b.js': patch, 'c.js': other })).toEqual([
-      'Other.next',
-      'abs',
-      'every',
-      'same',
-    ]);
+    expect(await verified({ 'a.js': `${script}${code}\n` }), code).not.toContain('abs');
+    expect(await verified({ 'a.js': `${script}${code}\n` }, true), code).toEqual([]);
+    const free = code.replace(/Math(\.abs)?/, 'app');
+    expect(await verified({ 'a.js': `${script}${free}\n` }, true), free).toEqual(['abs', 'every', 'same']);
   }
 });
 
@@ -113,7 +224,7 @@ test('a method that a class sets itself', async () => {
   for (const code of ['this.next = () => 2;', 'Object.assign(this, { next: () => 2 });']) {
     const source = js.replace('export class Counter {', `export class Counter {\n  constructor() { ${code} }`);
     expect(await verified({ 'a.js': source }), code).not.toContain('Counter.next');
-    expect(await verified({ 'a.js': source }, true), code).toEqual([]);
+    expect(await verified({ 'a.js': source }, true), code).toEqual(['abs', 'every', 'same']);
   }
 });
 
