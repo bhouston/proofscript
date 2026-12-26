@@ -576,6 +576,7 @@ export class Methods {
   ) {}
 
   private load(path: string) {
+    if (!this.consulting) this.checked?.used.add(resolve(path));
     const cached = this.files.get(path) ?? this.consulted.get(path);
     if (cached && !this.consulting) this.files.set(path, cached);
     if (cached) return cached;
