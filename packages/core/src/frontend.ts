@@ -8,7 +8,6 @@ import {
   patternInputs,
   patternShape,
   readableField,
-  recordDeclaration,
   recordFields,
   recordShape,
   recordValues,
@@ -17,6 +16,7 @@ import { genericStep } from './callback-context.js';
 // oxlint-disable-next-line import/no-cycle -- the verifier stages call each other; breaking the cycle needs a redesign
 import { commonJs, commonJsUnsupported, standardCalls } from './isolated.js';
 import { contractClass, inert } from './methods.js';
+import { classLiterals, literalForClass } from './class-types.js';
 import { moduleWrites, replacesDeclarations } from './module-writes.js';
 import {
   assignments,
@@ -75,6 +75,7 @@ import { conversion, mathCall, numberConstant } from './lower-math.js';
 import { switchStatement } from './lower-switch.js';
 import { known, typeTest } from './lower-unknown.js';
 import { refuseFeatures } from './refused-features.js';
+import { recordDeclaration, taggedShape } from './tagged-unions.js';
 import { fail, findJsx, jsxUnsupported, location, replacesNames, Unsupported } from './unsupported.js';
 import { tableOf } from './constant-tables.js';
 import {
@@ -1374,7 +1375,7 @@ export function lower(
             ? undefined
             : external
               ? packageRecord(param, type, checker, numericPolicy)
-              : recordShape(type, checker, numericPolicy);
+              : (taggedShape(type, checker, numericPolicy) ?? recordShape(type, checker, numericPolicy));
           const elements = library || shape ? undefined : elementShape(type, checker, numericPolicy);
           const given = checker.getTypeAtLocation(param);
           // The checker does not know the type of a library object.
@@ -1596,6 +1597,7 @@ export function lower(
   // The check of a class reads its own file, so look for the writes of the others here.
   const patchedClasses: string[] = [];
   const subclasses = needed.length ? [...all].flatMap(derivedClasses) : [];
+  const literals = needed.length ? [...all].flatMap((file) => classLiterals(file, checker)) : [];
   for (const { cls, user, use, members } of needed)
     attempt(() => {
       owner = '';
@@ -1628,6 +1630,8 @@ export function lower(
         if (member)
           reject(member, `The method ${member.name!.getText()} may be replaced by code in ${basename(file.fileName)}`);
       }
+      const literal = literalForClass(literals, members, checker);
+      if (literal) reject(cls, literal.message, literal.node);
       const place = passed.get(cls);
       if (place)
         reject(

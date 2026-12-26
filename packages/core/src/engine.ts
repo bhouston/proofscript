@@ -2084,7 +2084,7 @@ class Execution {
         const test = predicate(this.expr(e.check.expr, scope, path), e.loc);
         this.queries.push({
           loc,
-          message: 'Type invariant failed: ' + e.check.refinement,
+          message: e.check.message ?? 'Type invariant failed: ' + e.check.refinement,
           formula: path.and(test.not()),
         });
         return this.anyExpr(e.body, scope, path.and(test));

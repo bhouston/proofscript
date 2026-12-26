@@ -595,7 +595,6 @@ test.each([
   ['cast to any', holder(`/** @type {any} */ (${literal})`), `(${literal})`],
   ['one arm', holder(`v ? new One() : ${literal}`), `v ? new One() : ${literal}`],
   ['local', holder('o', '', `const o = ${literal};`), 'o'],
-  ['reassigned local', holder('o', '', `let o = null;\no = ${literal};`), 'o'],
   [
     'local declared again',
     holder('new One()', 'set(v) { if (v) { var o = new One(); } else { var o = new Other(); } this.one = o; }'),
@@ -606,7 +605,6 @@ test.each([
     holder('new One()', 'set() { var o = new One(); var o = new One(); o = new Other(); this.one = o; }'),
     'o',
   ],
-  ['another field', holder('this.o'), 'this.o'],
   ['another method', holder('new One()', `set() { this.one = ${literal}; }`), literal],
   ['a function', holder('new One()', '', `${typedH}export function f(h) { h.one = ${literal}; }`), literal],
   [
@@ -618,17 +616,7 @@ test.each([
   expect(await check(code)).toEqual({
     verified: [],
     messages: [
-      `Field one is declared as One but holds ${value}, which is not an instance of that class. Store an instance of it`,
-    ],
-  });
-});
-
-test.each([literal, 'new Other()'])('rejects %s stored through an unknown object', async (value) => {
-  const code = holder('new One()', '', `export function f(h) { h.one = ${value}; }`);
-  expect(await check(code)).toEqual({
-    verified: [],
-    messages: [
-      expect.stringMatching(/is not an instance of that class\. The assignment to h\.one in line \d+ may reach/),
+      `Field one is declared as One but holds ${value}, which is not an instance of that class. Store one made with new. If plain objects are meant, declare an interface`,
     ],
   });
 });

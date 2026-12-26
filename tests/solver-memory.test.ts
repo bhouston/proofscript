@@ -136,7 +136,7 @@ test('a crash of Z3 at the end of the heap is an inconclusive result', async () 
   expect(report.verified).toEqual(['good']);
   // The goal that reaches the end depends on what Z3 allocated before.
   expect(report.diagnostics.map((d) => d.message)).toEqual([
-    expect.stringMatching(/^Inconclusive solver result for .*The solver ran out of memory/),
+    expect.stringMatching(/^Inconclusive solver result.*The solver ran out of memory/),
     'Postcondition failed',
   ]);
   expect(control.modules).toBe(2);

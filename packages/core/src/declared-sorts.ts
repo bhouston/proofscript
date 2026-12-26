@@ -102,6 +102,17 @@ export function refuseAny(node: ts.Node, checker: ts.TypeChecker) {
     );
 }
 
+/** Reject a union of object types at a place that has no input for its fields. See `taggedShape`. */
+export function refuseObjects(type: ts.Type, node: ts.Node) {
+  const object = (t: ts.Type) =>
+    t.flags & ts.TypeFlags.Object && !/^(?:Readonly)?Array$/.test(t.getSymbol()?.name ?? 'Array');
+  if (type.isUnion() && type.types.every(object))
+    fail(
+      node,
+      'A union of object types is supported only as the whole type of a named parameter of a checked function, as in s: Circle | Square, without null and undefined',
+    );
+}
+
 /** The sort of a scalar type. `nil` names the null or undefined beside it, which the caller has removed. */
 export function primitive(type: ts.Type, node: ts.Node, nil?: string): Sort {
   refuseEnum(type, node);
@@ -110,6 +121,7 @@ export function primitive(type: ts.Type, node: ts.Node, nil?: string): Sort {
       written(node),
       `A value of type ${type.flags & ts.TypeFlags.Any ? 'any' : 'unknown'} is unsupported here. Only the parameters, results and locals of top-level functions can have this type. Give a scalar type, such as number | null`,
     );
+  refuseObjects(type, written(node));
   if (type.isUnion()) {
     const nothing = type.types.find((t) => t.flags & (ts.TypeFlags.Null | ts.TypeFlags.Undefined | ts.TypeFlags.Void));
     if (nothing)

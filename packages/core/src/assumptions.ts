@@ -6,6 +6,7 @@ import { sourceOfMethod } from './extensions.js';
 import type { CheckedSignature, Signature } from './lowering.js';
 import { declaredName, isArray, type Location } from './ir.js';
 import type { Libraries } from './library.js';
+import { tagValues } from './tagged-unions.js';
 
 /** An external declaration the verifier relied on without checking its implementation. */
 export interface TrustedDeclaration extends Location {
@@ -45,6 +46,8 @@ export interface Assumptions extends Location, NumericAssumptions {
     sort: string;
     /** Additional type predicate required on entry. */
     refinement?: string;
+    /** For a field that only some members of a union have: when it exists. */
+    when?: string;
     /** Array indices must all be present. */
     dense?: true;
     /** Array contents must remain unchanged during the call. */
@@ -160,9 +163,10 @@ export function collectAssumptions(
         ...(fn.callback
           ? [{ name: fn.callback, sort: fn.callbackContext ? 'GrowingStep<T>' : 'IncreasingBigInt' }]
           : []),
-        ...fn.params.map(({ name: parameter, sort, refinement }) => ({
+        ...fn.params.map(({ name: parameter, sort, refinement, when }) => ({
           name: parameter,
           ...(refinement && { refinement }),
+          ...(when && { when: `${when.tag} is ${tagValues(when)}` }),
           sort,
           ...(isArray(sort) && { dense: true as const, stable: true as const }),
         })),
