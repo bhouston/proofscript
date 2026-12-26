@@ -75,9 +75,15 @@ test.each([
   ['1 | 2 | 3', 'x', 'result === x', 'result === 1'],
   ['bigint', 'x + 1n', 'result === x + 1n', 'result === x'],
   ['boolean', '!x', 'result !== x', 'result'],
+  [
+    'string | number',
+    "typeof x === 'number'",
+    "result === (typeof x !== 'string')",
+    "result === (typeof x === 'string')",
+  ],
   ['string', "x + 'a'", 'result.length === x.length + 1', "result === 'a'"],
 ])('an alias of %s keeps the meaning of the type', async (type, body, right, wrong) => {
-  const base = /\d/.test(type) ? 'number' : type;
+  const base = /\d/.test(type) ? 'number' : type.includes('|') ? 'boolean' : type;
   const main = (ensures: string) =>
     `import type { T } from './b.js';\n/** ${base === 'number' ? '@requires x >= 0\n * ' : ''}@ensures ${ensures} */\nexport function f(x: T): ${base} { return ${body}; }`;
   const b = { 'b.ts': `export type T = ${type};` };
@@ -136,7 +142,7 @@ test.each<[string, string, Files]>([
 });
 
 test.each([
-  ['a union of two kinds', 'export type T = string | number;', 'Expected bigint, number, boolean or string'],
+  ['a union with a Date', 'export type T = string | Date;', 'Date is unsupported'],
   ['an array', 'export type T = readonly number[];', 'Expected bigint, number, boolean or string'],
   ['a class', 'export class T { x = 1; }', 'Expected bigint, number, boolean or string'],
   ['an enum', 'export enum T { A }', 'Numeric enums are unsupported'],
