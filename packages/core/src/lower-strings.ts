@@ -8,7 +8,7 @@ import { namedConstant } from './module-scope.js';
 import { coversSet, fixedText, parseMatch, parseRegex, type Match } from './regex.js';
 import { namesOf } from './scopes.js';
 import { maxRepeat, overlaps } from './strings.js';
-import { toText, type Typed } from './scalar.js';
+import { toText, untested, type Typed } from './scalar.js';
 import { fail, location } from './unsupported.js';
 
 // Supported String.prototype methods and the sorts of their arguments. The
@@ -401,7 +401,9 @@ export function text(lowering: Lowering, node: ts.Expression, scope: Scope, mode
     if (!builtInText(call, checker))
       fail(node, 'Only toString() of a number, bigint, boolean or string is supported, without a radix');
     const { expression: receiver } = access;
-    return { sort: 'string', expr: toText(lowering.expression(receiver, scope, mode), receiver, fail) };
+    const value = lowering.expression(receiver, scope, mode);
+    if (value.sort === 'unknown') fail(node, untested('toString()'));
+    return { sort: 'string', expr: toText(value, receiver, fail) };
   }
   if (!stringType(checker.getTypeAtLocation(access.expression))) {
     // Report the unsupported method in `s.split(',')[0]`, not the outer access.

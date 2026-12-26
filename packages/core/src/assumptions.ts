@@ -163,9 +163,12 @@ export function collectAssumptions(
         ...(fn.callback
           ? [{ name: fn.callback, sort: fn.callbackContext ? 'GrowingStep<T>' : 'IncreasingBigInt' }]
           : []),
-        ...fn.params.map(({ name: parameter, sort, refinement, when }) => ({
+        ...fn.params.map(({ name: parameter, sort, refinement, when, cases }) => ({
           name: parameter,
           ...(refinement && { refinement }),
+          ...(cases && {
+            refinement: cases.map((one) => `${one.refinement} if ${one.when.tag} is ${tagValues(one.when)}`).join(', '),
+          }),
           ...(when && { when: `${when.tag} is ${tagValues(when)}` }),
           sort,
           ...(isArray(sort) && { dense: true as const, stable: true as const }),

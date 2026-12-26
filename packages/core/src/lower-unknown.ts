@@ -12,6 +12,8 @@ import { localDeclaration } from './var-scope.js';
 const inner = (node: ts.Expression): ts.Expression =>
   ts.isParenthesizedExpression(node) ? inner(node.expression) : node;
 
+const outer = (node: ts.Node): ts.Node => (ts.isParenthesizedExpression(node.parent) ? outer(node.parent) : node);
+
 /** A variable that the platform declares and no code of the project does. */
 function platformGlobal(node: ts.Node, checker: ts.TypeChecker): node is ts.Identifier {
   if (!ts.isIdentifier(node)) return false;
@@ -26,6 +28,8 @@ function platformGlobal(node: ts.Node, checker: ts.TypeChecker): node is ts.Iden
  * has that type. A type without a sort, such as `Date` or `string | number`, leaves it unknown.
  */
 export function known(lowering: Lowering, node: ts.Expression, value: Typed): Typed {
+  // typeof has an answer for every value, so nothing has to be proved for it.
+  if (ts.isTypeOfExpression(outer(node).parent)) return value;
   const sort = knownSort(lowering.checker.getTypeAtLocation(node));
   if (!sort) return value;
   const { loc } = value.expr;

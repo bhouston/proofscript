@@ -66,6 +66,7 @@ const yes: Case[] = [
   ['x: string', 'boolean', "result === (x !== '')", 'return Boolean(x);'],
   ['x: number', 'boolean', 'result === !(x === 0 || Number.isNaN(x))', 'return Boolean(x);'],
   ['x: string | null', 'boolean', "result === (x !== null && x !== '')", 'return Boolean(x);'],
+  ['x: unknown', 'boolean', "!result || x !== ''", 'return Boolean(x);'],
   ['x: unknown', 'boolean', '!result || x !== x', "return typeof x === 'number' && Number.isNaN(Number(x));"],
 ];
 
@@ -102,7 +103,7 @@ const no: [...Case, message: string][] = [
   ['x: number', 'number', 'result === x', 'return Number(x);', 'Postcondition failed'],
   ['x: string', 'boolean', 'result', 'return Boolean(x);', 'Postcondition failed'],
   ['x: number', 'boolean', 'result === (x !== 0)', 'return Boolean(x);', 'Postcondition failed'],
-  ['x: unknown', 'boolean', 'true', 'return Boolean(x);', 'unknown'],
+  ['x: unknown', 'boolean', 'result', 'return Boolean(x);', 'Postcondition failed'],
   ['x: boolean', 'boolean', 'true', 'return Boolean();', 'Expected Boolean(x) with one argument'],
 ];
 

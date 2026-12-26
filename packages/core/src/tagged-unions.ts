@@ -1,9 +1,10 @@
 import ts from 'typescript';
 import type { Policy } from './declared-sorts.js';
-import { isNullable, type Expr, type Location, type Shape, type Sort, type When } from './ir.js';
+import { isGeneric, isNullable, sortParts, type Expr, type Location, type Shape, type Sort, type When } from './ir.js';
 import { resolveSymbol } from './module-scope.js';
 import { listed, predicate } from './numeric-refinement.js';
 import { members, recordShape } from './records.js';
+import { numeric } from './scalar.js';
 import { quote } from './strings.js';
 import { fail } from './unsupported.js';
 
@@ -26,6 +27,15 @@ function membersOf(type: ts.TypeNode, checker: ts.TypeChecker): ts.TypeNode[] {
   return types.length > 1 ? types : [type];
 }
 
+/** The type of a field as in `scalarUnion`, or undefined if it says more than the kinds and values, as uint8 does. */
+function kinds({ sort, refinement }: Shape[number], policy: Policy): string | undefined {
+  if (typeof sort !== 'string' || sort === 'unknown') return refinement;
+  const { base, ...nil } = sortParts(sort);
+  const kind = numeric(base!) ? base === policy.defaultSort && 'number' : base;
+  if (!kind || isGeneric(kind) || (refinement && !listed(refinement))) return;
+  return [refinement ?? kind, nil.null && 'null', nil.undefined && 'undefined'].filter(Boolean).join('|');
+}
+
 /** The fields of a tagged union of object types, or undefined for any other type. */
 export function taggedShape(type: ts.TypeNode | undefined, checker: ts.TypeChecker, policy: Policy): Shape | undefined {
   const types = type ? membersOf(type, checker) : [];
@@ -38,7 +48,9 @@ export function taggedShape(type: ts.TypeNode | undefined, checker: ts.TypeCheck
   const tag = names.find((name) => {
     const fields = named(name);
     const values = fields.map((f) =>
-      f && typeof f.sort === 'string' && !isNullable(f.sort) && f.refinement ? listed(f.refinement) : undefined,
+      f && typeof f.sort === 'string' && f.sort !== 'unknown' && !isNullable(f.sort) && f.refinement
+        ? listed(f.refinement)
+        : undefined,
     );
     const all = values.flat();
     return (
@@ -59,10 +71,16 @@ export function taggedShape(type: ts.TypeNode | undefined, checker: ts.TypeCheck
       const field = fields.find((f) => f)!;
       // A read of any other field is an error. See `recordPath`.
       if (name === tag || typeof field.sort !== 'string') return [];
-      if (fields.some((f) => f && JSON.stringify(f) !== JSON.stringify(field))) return [];
-      if (fields.every((f) => f)) return [field];
       const values = tags.filter((_, i) => fields[i]).join('|');
-      return [{ ...field, when: { tag, sort, values } }];
+      const when = !fields.every((f) => f) && { when: { tag, sort, values } };
+      if (fields.every((f) => !f || JSON.stringify(f) === JSON.stringify(field))) return [{ ...field, ...when }];
+      const cases = fields.flatMap((f, i) =>
+        f ? [{ refinement: kinds(f, policy), when: { tag, sort, values: tags[i]! } }] : [],
+      );
+      if (fields.some((f) => f && f.optional !== field.optional)) return [];
+      if (!cases.every((one): one is { refinement: string; when: When } => !!one.refinement)) return [];
+      const { optional } = field;
+      return [{ name, sort: 'unknown', cases, ...(optional && { optional }), ...when }];
     }),
   ];
 }
