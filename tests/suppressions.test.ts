@@ -202,6 +202,76 @@ test('a derived class with a hidden error can break its base class', async () =>
   }
 });
 
+test.each([
+  ['another class', 'class C extends A {}\n', 'C'],
+  ['two classes', 'class B extends A {}\nclass C extends B {}\n', 'C'],
+  ['a constant', 'const C = A;\n', 'C'],
+  ['parentheses', '', '(A)'],
+  ['a cast', '', '(A as any)'],
+  ['a choice', '', '(1 > 0 ? A : A)'],
+  ['a class expression', '', '(class extends A {})'],
+  ['a generic class', 'class C<T> extends A { t?: T }\n', 'C<string>'],
+])('a hidden error in a derived class reaches a base class behind %s', async (_, between, base) => {
+  const derived = `export class D extends ${base} {\n  // @ts-ignore\n  x: string = 'a';\n}\n`;
+  const { verified, problems } = await check({ 'a.ts': cls('A') + between + derived });
+  expect(verified).toEqual([]);
+  expect(problems).toContainEqual(expect.stringMatching(/^a\.ts:\d+ A$/));
+  // An unrelated class is not affected.
+  const other = await check({ 'a.ts': cls('A') + 'class O { x = 1; }\n' + derived.replace(base, 'O') });
+  expect(other.verified).toEqual(['A.get']);
+});
+
+const guards = `function assertNumber(x: unknown): asserts x is number {\n// @ts-ignore\nx = 'a' * 0;\n}
+function isNumber(x: unknown): x is number {\n// @ts-ignore\nreturn 'a' * 0;\n}\n`;
+const k = 'const k: number | string = JSON.parse("5");\n';
+const o = 'const o: { k: number | string } = JSON.parse("{}");\n';
+const pair = 'const o: [number | string, 1] = JSON.parse("[]");\n';
+
+test.each([
+  ['an assertion', k + 'assertNumber(k);\nconst j = k;'],
+  ['a test', k + 'if (!isNumber(k)) throw 0;\nconst j = k;'],
+  ['a constant with the result of a test', k + 'const ok = isNumber(k);\nif (!ok) throw 0;\nconst j = k;'],
+  ['a function that runs at once', k + 'const z: number = (() => { assertNumber(k); return 1; })();\nconst j = k;'],
+  ['a static block', k + 'class Z { static { assertNumber(k); } }\nconst j = k;'],
+  ['any', 'const k: any = "5";\nassertNumber(k);\nconst j = k;'],
+  ['a property', o + 'assertNumber(o.k);\nconst j = o.k;'],
+  ['a quoted name', o + 'assertNumber(o.k);\nconst j = o["k"];'],
+  ['a name in a constant', o + 'const u = "k";\nassertNumber(o[u]);\nconst j = o[u];'],
+  ['a pattern', o + 'assertNumber(o.k);\nconst { k: j } = o;'],
+  ['an element', pair + 'assertNumber(o[0]);\nconst j = o[0];'],
+  ['an array pattern', pair + 'assertNumber(o[0]);\nconst [j] = o;'],
+  ['a call', k + 'assertNumber(k);\nconst id = <T>(x: T): T => x;\nconst j = id(k);'],
+  ['a type', k + 'assertNumber(k);\ntype T = typeof k;\ndeclare const j: T;'],
+  ['a shorthand property', k + 'assertNumber(k);\nconst w = { k };', 'typeof w.k'],
+])('a hidden error can narrow the type of a variable: %s', async (_, code, type = 'typeof j') => {
+  // `n` can be the text '5' at run time, and then the result is '51'.
+  const f = `/** @requires n >= 1 && n <= 9\n * @ensures result <= 10 */\nexport function f(n: ${type}): number { return n + 1; }\n`;
+  const { verified, problems } = await check({ 'a.ts': `${guards}${code}\n${f}` });
+  expect(verified).not.toContain('f');
+  expect(problems).toContainEqual(expect.stringMatching(/^a\.ts:\d+ f$/));
+});
+
+test('a narrowed variable is trusted if no code that runs in its file has a hidden error', async () => {
+  const bad = "function bad(): number {\n// @ts-ignore\nreturn 'x';\n}\n";
+  const f =
+    'export const j = k;\n/** @ensures Object.is(result, n) */\nexport function f(n: typeof j): number { return n; }\n';
+  expect((await check({ 'a.ts': `${bad}const k: number | string = 5;\n${f}` })).verified).toEqual(['f']);
+});
+
+test.each([
+  ['the initializer of a constant', 'const k: number | string = 5;\nconst j = k;', 'typeof j'],
+  [
+    'one of several members',
+    'const o: Record<"a" | "b", number> = { a: 1, b: 2 };\nconst g = (u: "a" | "b") => o[u];',
+    'ReturnType<typeof g>',
+  ],
+  ['a type of a namespace', 'namespace N { export type T = number; export const v = 1; }', 'N.T'],
+])('a hidden error in another statement does not matter for %s', async (_, code, type) => {
+  const bad = "// @ts-ignore\nconst bad: number = 'x';\n";
+  const f = `/** @ensures Object.is(result, n) */\nexport function f(n: ${type}): number { return n; }\n`;
+  expect((await check({ 'a.ts': `${bad}${code}\n${f}` })).verified).toContain('f');
+});
+
 test('a hidden error can make the type of a parameter wrong', async () => {
   // `target[k] = ...` is harmless for a number, but here `k` is 'get'.
   const put = 'function put(target: any, k: number): void { target[k] = () => 2; }\n';

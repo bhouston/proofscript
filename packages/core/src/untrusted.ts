@@ -206,6 +206,112 @@ function namesMember({ parent }: ts.Node) {
   );
 }
 
+/** Every class and interface that a class or interface derives from, also through an alias, a call or another class. */
+function baseClasses(node: ts.ClassLikeDeclaration | ts.InterfaceDeclaration, checker: ts.TypeChecker) {
+  const found = new Set<ts.Declaration>();
+  const addType = (type: ts.Type): void => {
+    if (type.isUnionOrIntersection()) type.types.forEach(addType);
+    for (const d of type.getSymbol()?.declarations ?? [])
+      if ((ts.isClassLike(d) || ts.isInterfaceDeclaration(d)) && d !== node && !found.has(d)) {
+        found.add(d);
+        addBases(d);
+      }
+  };
+  // An expression such as `mixin(A)` can hide its type in an error, so look at each part of it.
+  const addParts = (part: ts.Node): void => {
+    const type = checker.getTypeAtLocation(part);
+    addType(type);
+    for (const signature of type.getConstructSignatures()) addType(signature.getReturnType());
+    ts.forEachChild(part, addParts);
+  };
+  const addBases = (d: ts.ClassLikeDeclaration | ts.InterfaceDeclaration) => {
+    for (const { types } of d.heritageClauses ?? [])
+      for (const base of types) {
+        addType(checker.getTypeAtLocation(base));
+        addParts(base.expression);
+      }
+  };
+  addBases(node);
+  return found;
+}
+
+/**
+ * Whether the code around `x`, `x.y` or `x[0]` gives it a narrower type than its declaration, as after
+ * `assertNumber(x.y)` or `if (!isNumber(x)) throw e`. `x` is declared in another statement.
+ */
+function narrowed(x: ts.Node, user: ts.Node, checker: ts.TypeChecker): boolean {
+  const symbol = ts.isIdentifier(x) ? symbolAt(x, checker) : undefined;
+  const target = symbol && symbol.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(symbol) : symbol;
+  // Do not ask for the type of other names. For the name of an HTML element, TypeScript would report an error.
+  if (
+    !target?.declarations ||
+    !(target.flags & (ts.SymbolFlags.Variable | ts.SymbolFlags.ValueModule | ts.SymbolFlags.Class))
+  )
+    return false;
+  // Only a use of the variable has a narrower type, not a type, a member or the name of a declaration.
+  if (
+    ts.isPartOfTypeNode(x) ||
+    ('name' in x.parent && x.parent.name === x && !ts.isShorthandPropertyAssignment(x.parent))
+  )
+    return false;
+  if (ts.isQualifiedName(x.parent) && !inTypeQuery(x)) return false;
+  if (target.declarations.every((d) => topLevel(d) === user)) return false;
+  const differs = (declared: ts.Type | undefined, at: ts.Node) => {
+    const type = checker.getTypeAtLocation(at);
+    if (!declared || declared.flags & ts.TypeFlags.Any) return !(type.flags & ts.TypeFlags.Any);
+    return !checker.isTypeAssignableTo(declared, type);
+  };
+  const member = (type: ts.Type, name: string | undefined) => {
+    const object = checker.getApparentType(checker.getNonNullableType(type));
+    const property = name === undefined ? undefined : object.getProperty(name);
+    return property ? checker.getTypeOfSymbol(property) : (object.getNumberIndexType() ?? object.getStringIndexType());
+  };
+  const inPattern = (pattern: ts.BindingName): boolean =>
+    !ts.isIdentifier(pattern) &&
+    pattern.elements.some((e, i) => {
+      if (ts.isOmittedExpression(e) || e.dotDotDotToken) return false;
+      const key = e.propertyName ?? e.name;
+      const name = ts.isArrayBindingPattern(pattern) ? String(i) : 'text' in key ? key.text : undefined;
+      return differs(member(checker.getTypeAtLocation(pattern), name), e.name) || inPattern(e.name);
+    });
+  // The initializer of a constant can give it a narrower type too. That does not depend on another statement.
+  const { valueDeclaration: d } = target;
+  const value = d && ts.isVariableDeclaration(d) && ts.getCombinedNodeFlags(d) & ts.NodeFlags.Const && d.initializer;
+  const from = value && checker.getTypeAtLocation(value);
+  const own =
+    from && !(from.flags & ts.TypeFlags.Any) && checker.isTypeAssignableTo(from, checker.getTypeAtLocation(x));
+  if (!own && target.flags & ts.SymbolFlags.Variable && differs(checker.getTypeOfSymbol(target), x)) return true;
+  for (let place = x; ; place = place.parent) {
+    const { parent } = place;
+    if (ts.isVariableDeclaration(parent)) return parent.initializer === place && inPattern(parent.name);
+    if (ts.isPropertyAccessExpression(parent) || (ts.isQualifiedName(parent) && parent.left === place)) {
+      const name = ts.isQualifiedName(parent) ? parent.right : parent.name;
+      if (differs(member(checker.getTypeAtLocation(place), name.text), parent)) return true;
+    } else if (ts.isElementAccessExpression(parent) && parent.expression === place) {
+      const key = checker.getTypeAtLocation(parent.argumentExpression);
+      const object = checker.getTypeAtLocation(place);
+      const names = (key.isUnion() ? key.types : [key]).map((k) =>
+        k.isStringLiteral() || k.isNumberLiteral() ? String(k.value) : undefined,
+      );
+      if (names.some((name) => differs(member(object, name), parent))) return true;
+    } else if (!ts.isParenthesizedExpression(parent) && !ts.isNonNullExpression(parent)) return false;
+  }
+}
+
+// The symbol of a name. A shorthand property is the variable that it reads.
+const symbolAt = (node: ts.Node, checker: ts.TypeChecker) =>
+  ts.isShorthandPropertyAssignment(node.parent)
+    ? checker.getShorthandAssignmentValueSymbol(node.parent)
+    : checker.getSymbolAtLocation(node);
+
+// Code that TypeScript follows from top to bottom to narrow the type of a variable.
+const runs = (node: ts.Statement) =>
+  !ts.isFunctionDeclaration(node) &&
+  !ts.isInterfaceDeclaration(node) &&
+  !ts.isTypeAliasDeclaration(node) &&
+  !ts.isImportDeclaration(node) &&
+  !ts.isExportDeclaration(node);
+
 // `x` and `y` in the type `typeof x.y`.
 function inTypeQuery({ parent }: ts.Node): boolean {
   return ts.isTypeQueryNode(parent) || (ts.isQualifiedName(parent) && inTypeQuery(parent));
@@ -301,10 +407,7 @@ export function untrustedStatements(program: ts.Program, overloads: ReadonlySet<
     .filter(
       (file) => !platformFile(file) && !(file.isDeclarationFile && program.isSourceFileFromExternalLibrary(file)),
     );
-  const symbolOf = (node: ts.Node) =>
-    ts.isShorthandPropertyAssignment(node.parent)
-      ? checker.getShorthandAssignmentValueSymbol(node.parent)
-      : checker.getSymbolAtLocation(node);
+  const symbolOf = (node: ts.Node) => symbolAt(node, checker);
   for (const source of files) {
     for (const [node, pos] of suppressedStatements(source))
       add(node, within(source, pos), usedBy(source, pos), hidesType(node, checker));
@@ -317,17 +420,21 @@ export function untrustedStatements(program: ts.Program, overloads: ReadonlySet<
       return line === undefined ? uncheckedFile(source) : lines.get(line)!;
     };
     if (suppresses(source))
-      visitAll(source, (id) => {
-        if (!ts.isIdentifier(id)) return;
-        const base = ts.isPropertyAccessExpression(id.parent) && id.parent.name === id ? id.parent : id;
-        const derived = ts.isExpressionWithTypeArguments(base.parent) && base.parent.parent.parent;
-        const pos = derived ? hidden(derived) : assigned(id) ? hidden(id) : -1;
+      visitAll(source, (node) => {
+        if (ts.isClassLike(node) || ts.isInterfaceDeclaration(node)) {
+          const pos = node.heritageClauses ? hidden(node) : -1;
+          if (pos < 0) return;
+          const inTypes = hidesType(node, checker);
+          for (const d of baseClasses(node, checker))
+            if (files.includes(d.getSourceFile())) add(topLevel(d), usedBy(source, pos), usedBy(source, pos), inTypes);
+        }
+        if (!ts.isIdentifier(node) || !assigned(node)) return;
+        const pos = hidden(node);
         if (pos < 0) return;
-        const symbol = symbolOf(id);
+        const symbol = symbolOf(node);
         const target = symbol && symbol.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(symbol) : symbol;
         for (const d of target?.declarations ?? [])
-          if (derived ? ts.isClassDeclaration(d) && files.includes(d.getSourceFile()) : ts.isFunctionDeclaration(d))
-            add(topLevel(d), usedBy(source, pos), usedBy(source, pos), !derived || hidesType(derived, checker));
+          if (ts.isFunctionDeclaration(d)) add(topLevel(d), usedBy(source, pos), usedBy(source, pos));
       });
   }
   const names = new Set([...overloads].map((d) => (d as ts.MethodSignature).name.getText()));
@@ -357,8 +464,8 @@ export function untrustedStatements(program: ts.Program, overloads: ReadonlySet<
         if (!ts.isIdentifier(node) && !ts.isStringLiteralLike(node)) return;
         const inTypes = !code.some((c) => c.pos <= node.pos && node.end <= c.end);
         // A value has its declared type by assumption, so naming the type does not run the code behind it.
-        const onlyType = ts.isPartOfTypeNode(node) || inTypeQuery(node);
-        const use = (statement: ts.Node) => {
+        const typeName = ts.isPartOfTypeNode(node) || inTypeQuery(node);
+        const use = (statement: ts.Node, onlyType = typeName) => {
           if (statement === user) return;
           const { types, reach } = partsOf(statement);
           const edge = (from: Part, to: Part) => users.set(from, (users.get(from) ?? new Set()).add(to));
@@ -366,6 +473,9 @@ export function untrustedStatements(program: ts.Program, overloads: ReadonlySet<
           edge(follows ? reach : onlyType ? types : statement, user);
           if (inTypes) edge(onlyType ? types : statement, own.types);
         };
+        // The type comes from a statement of this file that can have an error, or call code that has one.
+        if (narrowed(node, user, checker))
+          for (const statement of source.statements) if (runs(statement)) use(statement, false);
         const symbol = symbolOf(node);
         const target = symbol && symbol.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(symbol) : undefined;
         for (const d of [symbol, target, patternProperty(node, checker)].flatMap((s) => s?.declarations ?? [])) {
