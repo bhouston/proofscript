@@ -2,7 +2,6 @@ import { dom } from './platforms.js';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { runInNewContext } from 'node:vm';
 import { afterAll, expect, test } from 'vitest';
 import { verify } from '../packages/core/src/verify.js';
 
@@ -29,10 +28,6 @@ const arrayOfInstances = (init: string, members = '', more = '', setup = '') => 
   constructor() { /** @type {number} */ this.v = 1; }
   get() { return 1; }
 }
-export class Other {
-  constructor() { /** @type {number} */ this.v = 1; }
-  get() { return 3; }
-}
 export class Sub extends One {}
 export class H {
   constructor() {
@@ -48,14 +43,12 @@ export class H {
 }
 ${more}`;
 // `V` stands for the value.
-const instances: [name: string, source: string, value?: string, type?: string][] = [
+const instances: [name: string, source: string][] = [
   ['array literal', arrayOfInstances('[V]')],
   ['push', arrayOfInstances('[]', 'add() { this.list.push(V); }')],
   ['splice', arrayOfInstances('[]', 'add() { this.list.splice(0, 0, V); }')],
   ['index', arrayOfInstances('[]', 'add(i) { this.list[i] = V; }')],
   ['destructuring', arrayOfInstances('[]', 'add() { [this.list[0]] = [V]; }')],
-  ['Array.of', arrayOfInstances('Array.of(V)'), 'Array.of(V)', 'One[]'],
-  ['Array.from', arrayOfInstances('Array.from([0], () => (V))'), 'Array.from([0], () => (V))', 'One[]'],
   ['alias', arrayOfInstances('[]', 'add() { const { list } = this; list.push(V); }')],
   [
     'nested array',
@@ -67,29 +60,17 @@ const instances: [name: string, source: string, value?: string, type?: string][]
     ),
   ],
   ['readonly array', arrayOfInstances('this.a', '', '', '/** @type {readonly One[]} */\nthis.a = [V];')],
-  ['function without a type', arrayOfInstances('make()', '', 'function make() { return [V]; }'), 'make()', 'One[]'],
-  ['Object.freeze', arrayOfInstances('[Object.freeze(V)]'), 'Object.freeze(V)'],
   ['declared result', arrayOfInstances('[make()]', '', '/** @returns {One} */\nfunction make() { return V; }')],
   [
     'declared parameter',
     arrayOfInstances('[]', '/** @param {One} o */\nadd(o) { this.list.push(o); }\ngo() { this.add(V); }'),
   ],
-  ['callback', arrayOfInstances('[]', 'add() { [V].forEach((o) => this.list.push(o)); }'), 'o'],
+  ['conditional', arrayOfInstances('[]', 'add(o) { this.list.push(o ? new One() : V); }')],
   ['cast', arrayOfInstances('[/** @type {One} */ (V)]')],
-  [
-    'map',
-    arrayOfInstances('[]', '', '/** @param {Map<string, One>} m */\nfunction f(m) {}\nf(new Map([["a", V]]));'),
-    'new Map([["a", V]])',
-    'Map<string, One>',
-  ],
-  [
-    'descriptor',
-    arrayOfInstances('[]', '', '', 'Object.defineProperties(this, {\n/** @type {One} */ one: { value: V } });'),
-  ],
 ];
 const literalOne = '{ v: 1, get() { return 3; } }';
-const foreign = (value: string, type = 'One', name = 'One') =>
-  `Expected ${type}, but ${value} is not or does not hold an instance of ${name}. Use an instance of ${name} or of a subclass`;
+const literalForOne =
+  'One is a class, and a checked method uses its member get, so this must be an object made with new, not an object literal. If plain objects are meant, declare an interface';
 
 /** Only a constructor in `verified` keeps its claim. */
 // A class in another file, named only in a comment.
@@ -133,34 +114,12 @@ export class Q extends P {
 }`,
     message: 'Cannot tell which class P.constructor is',
   })),
-  ...instances.map(([name, source, value = 'V', type]) => ({
+  ...instances.map(([name, source]) => ({
     name: `object literal for an instance: ${name}`,
     isolated: true,
     source: source.replace('V', literalOne),
-    message: foreign(value.replace('V', literalOne), type),
+    message: literalForOne,
   })),
-  {
-    name: 'instance of another class in an array of instances',
-    isolated: true,
-    source: arrayOfInstances('[new Other()]'),
-    message: foreign('new Other()'),
-  },
-  {
-    name: 'instance of a class that extends a built-in class',
-    isolated: true,
-    source: arrayOfInstances('[new E()]', '', 'class E extends Error {}'),
-    message: foreign('new E()'),
-  },
-  {
-    name: 'array of a base class for an array of a subclass',
-    isolated: true,
-    source: arrayOfInstances(
-      '[]',
-      '',
-      '/** @param {Array<Sub>} l */\nfunction f(l) {}\n/** @param {Array<One>} l */\nfunction g(l) { f(l); }',
-    ),
-    message: foreign('l', 'Sub[]', 'Sub'),
-  },
   {
     name: 'getter over a field the method writes',
     source: `export class Cart {
@@ -4234,7 +4193,8 @@ class Mixed extends mix(One) {}`,
     /** @type {{ v: number, get: () => number }} */
     this.shape = ${literalOne};
     Object.defineProperties(this, {
-      /** @type {One} */ two: { get() { return new One(); } } });`,
+      /** @type {One} */ two: { get() { return new One(); } },
+      /** @type {One} */ three: { value: new One() } });`,
     ),
     verified: ['H.read'],
   },
@@ -5026,7 +4986,7 @@ export class H {
   expect(await report('new One()')).toMatchObject({ verified: ['one', 'One.get', 'H.read'], diagnostics: [] });
   expect(await report(literal)).toMatchObject({
     verified: ['one'],
-    diagnostics: [{ file, line: ext === 'js' ? 10 : 8, column: 28, message: foreign(literal) }],
+    diagnostics: [{ file, line: ext === 'js' ? 10 : 8, column: 28, message: literalForOne }],
   });
 });
 
@@ -5178,52 +5138,116 @@ test('members without a contract that keep the invariant verify', async () => {
   expect(verified).toHaveLength(4);
 });
 
-// TypeScript gives every declaration of a `var` the type of the first one.
-const redeclared = (body: string) => `class Rate {
-  /** @returns {number}
-   * @ensures result === 1 */
-  get() { return 1; }
+const rate = `export class Rate {
+  n = 1;
+  /** @ensures result === 1 */
+  get(): number { return 1; }
 }
-class Fast extends Rate {}
-class Other { get() { return 3; } }
-class Holder {
-  constructor() {
-    /** @type {Rate} */
-    this.rate = new Rate();
-  }
-  /** @returns {number}
-   * @ensures result === 1 */
-  read() { return this.rate.get(); }
+export class Fast extends Rate {}
+export class Cart {
+  rate: Rate = new Rate();
+  /** @ensures result === 1 */
+  read(rate: Rate): number { return rate.get(); }
 }
-function make() { return new Other(); }
-function use(holder) { ${body} }
 `;
-const result = (source: string) =>
-  runInNewContext(`${source}\nconst holder = new Holder(); use(holder); holder.read()`) as number;
+const useRate = "import { Cart, Fast, Rate } from './rate.js';\n";
+const literalRate = '{ n: 1, get: () => 3 }';
+const classes = ['Rate.get', 'Cart.read'];
+async function withRate(code: string, declared = rate) {
+  const folder = join(directory, String(++count));
+  mkdirSync(folder);
+  const files = Object.entries({ 'rate.ts': declared, 'use.ts': useRate + code }).map(([name, text]) => {
+    writeFileSync(join(folder, name), text + '\n');
+    return join(folder, name);
+  });
+  const { verified, diagnostics } = await verify(files);
+  return { verified, messages: diagnostics.map((d) => d.message) };
+}
 
 test.each([
-  'var r = new Rate(); var r = make(); holder.rate = r;',
-  '{ var r = [new Rate()]; } { var r = [new Other()]; holder.rate = r[0]; }',
-  'var r = new Rate(); var { r } = { r: new Other() }; holder.rate = r;',
-  'var r = new Rate(); for (var r of [new Other()]) holder.rate = r;',
-  'var C = Rate; var C = Other; holder.rate = new C();',
-])('a var declared again cannot hide another class: %s', async (body) => {
-  const source = redeclared(body);
-  expect(result(source)).toBe(3);
-  const { verified, diagnostics } = await check({ name: 'redeclared', isolated: true, source });
+  ['a parameter', `new Cart().read(${literalRate});`],
+  ['parentheses', `new Cart().read((${literalRate}));`],
+  ['as', `new Cart().read(${literalRate} as Rate);`],
+  ['satisfies', `new Cart().read(${literalRate} satisfies Rate);`],
+  ['a conditional', `const read = (b: boolean) => new Cart().read(b ? new Rate() : ${literalRate});`],
+  ['a field', `new Cart().rate = ${literalRate};`],
+  ['a class field', `class Other { rate: Rate = ${literalRate}; }`],
+  ['a variable', `const r: Rate = ${literalRate};`],
+  ['a union with null', `const r: Rate | null = ${literalRate};`],
+  ['an optional parameter', `function f(r?: Rate) {}\nf(${literalRate});`],
+  ['a subclass', `const r: Fast = ${literalRate};`],
+  ['an array element', `const r: Rate[] = [${literalRate}];`],
+  ['a map', `const m = new Map<string, Rate>([['a', ${literalRate}]]);`],
+  ['a result', `function make(): Rate { return ${literalRate}; }`],
+])('rejects an object literal in another file for an instance: %s', async (_, code) => {
+  const { verified, messages } = await withRate(code);
   expect(verified).toEqual([]);
-  expect(diagnostics[0]!.message).toMatch(/^The var \w is declared again with a value of another class\. /);
+  expect(messages).toContainEqual(expect.stringMatching(/^(Rate|Fast) is a class, .* If plain objects are meant, /));
 });
 
 test.each([
-  'var r = new Rate(); var r = new Fast(); holder.rate = r;',
-  'var r = new Rate(); holder.rate = r; var r = null;',
-  'for (var i = 0; i < 2; i++) {} for (var i = 0; i < 3; i++) {}',
-  '{ let r = new Other(); } { let r = new Rate(); holder.rate = r; }',
-])('a var declared again with a value that fits verifies: %s', async (body) => {
-  const source = redeclared(body);
-  expect(result(source)).toBe(1);
-  const { verified, diagnostics } = await check({ name: 'redeclared', isolated: true, source });
-  expect(diagnostics).toEqual([]);
-  expect(verified).toEqual(['Rate.get', 'Holder.read']);
+  ['an instance', 'new Cart().read(new Rate());'],
+  ['an instance of a subclass', 'const r: Rate = new Fast();'],
+  ['an interface', 'interface Shape { get(): number }\nconst r: Shape = { get: () => 3 };'],
+  ['a record', 'const r: { get(): number } = { get: () => 3 };'],
+  ['a union with a record', 'const r: Rate | { get(): number } = { get: () => 3 };'],
+  ['Pick', "const r: Pick<Rate, 'get'> = { get: () => 3 };"],
+  ['Partial', 'const r: Partial<Rate> = { get: () => 3 };'],
+  [
+    'a class that no checked method uses',
+    'class Point { x = 1; norm() { return 1; } }\nconst p: Point = { x: 2, norm: () => 3 };',
+  ],
+])('accepts beside a checked class: %s', async (_, code) => {
+  expect((await withRate(code)).verified).toEqual(classes);
+});
+
+test.each([
+  ['a generic class', 'export class Rate<T = number> {', 'rate: Rate'],
+  ['an abstract class', 'export abstract class Rate {', 'rate: Rate'],
+])('rejects an object literal for %s', async (_, declaration, parameter) => {
+  const declared = `${declaration}
+  /** @ensures result === 1 */
+  get(): number { return 1; }
+}
+export class Fast {}
+export class Cart {
+  /** @ensures result === 1 */
+  read(${parameter}): number { return rate.get(); }
+}`;
+  expect((await withRate('', declared)).verified).toEqual(classes);
+  const { verified, messages } = await withRate('new Cart().read({ get: () => 3 });', declared);
+  expect(verified).toEqual([]);
+  expect(messages).toContainEqual(expect.stringMatching(/^Rate is a class, /));
+});
+
+test('an object literal counts only for what a checked method uses of another object', async () => {
+  const box = (invariant = '') => `${invariant}
+export class Rate { x = 1; y = 1; }
+export class Fast {}
+export class Cart {
+  w = 1;
+  size(): number { return this.w; }
+  /** @ensures Object.is(result, r.x) */
+  read(r: Rate): number { return r.x; }
+  /** @ensures Object.is(result, this.w) */
+  twice(): number { return this.size(); }
+}`;
+  const plain = 'const y = { y: 2 };\nnew Cart().read({ x: 2, y: 2 });\nnew Cart().read({ x: 3, ...y });';
+  const all = ['Cart.read', 'Cart.twice'];
+  expect((await withRate(plain, box())).verified).toEqual(all);
+  // Only `this` uses the methods of the class.
+  expect(
+    (await withRate('const c: Cart = { w: 1, size: () => 2, read: () => 3, twice: () => 4 };', box())).verified,
+  ).toEqual(all);
+  const getter = 'new Cart().read({ get x() { return Math.random(); }, y: 2 });';
+  for (const [code, invariant] of [
+    [getter, ''],
+    [plain, '/** @invariant this.x === 1 */'],
+  ] as const) {
+    const { verified, messages } = await withRate(code, box(invariant));
+    expect(verified).toEqual([]);
+    expect(messages).toContainEqual(
+      expect.stringMatching(/^Rate is a class, and a checked method uses its member x, /),
+    );
+  }
 });

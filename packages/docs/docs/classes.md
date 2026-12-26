@@ -34,6 +34,32 @@ For a class with an `@invariant`, no constructor and no base class, RattleScript
 
 `--isolated` checks only annotated functions and methods in JavaScript files, and treats each file as a projection of those declarations. It assumes that every existing instance satisfies its class invariants, so it does not check field initializers, and checks a constructor only if it has a contract such as `@requires`. A method without a contract can break an invariant there unnoticed. Use it for files that would otherwise fail the ordinary checker, such as Three.js sources.
 
+### Objects of a class
+
+Where a type names a class, RattleScript takes the value to be an object that this class or a subclass made with `new`. TypeScript also accepts an object literal with the same members, whose methods can do something else:
+
+```ts
+class Rate {
+  /** @ensures result === 1 */
+  get(): number {
+    return 1;
+  }
+}
+class Cart {
+  /** @ensures result === 1 */
+  read(rate: Rate): number {
+    return rate.get();
+  }
+}
+const total = new Cart().read({ get: () => 3 }); // Error: Rate is a class
+```
+
+RattleScript reports such a literal for a parameter, a field, a variable, an element of an array or a result, also with `as Rate` or in one arm of a conditional. It then checks no class in the file of `Cart`, because `Cart.read` relies on `Rate.get`. Use `new Rate()`, or declare an `interface` or a record type if plain objects are meant.
+
+A literal is accepted if no checked method relies on the class, or if the checked methods only read fields that the literal gives a plain value and the class has no `@invariant`. This is common in tests, as in `box.contains({ x: 1, y: 2 })`. `Partial<Rate>` and `Pick<Rate, 'get'>` do not name a class, so they accept plain objects. A checked method cannot take a parameter of such a type. A default check looks at every file that runs with the class, and `--isolated` only at the checked file.
+
+Other ways to pass an object that the class did not make are not found. See [what you still have to trust](verification.md#what-you-still-have-to-trust).
+
 ### `throw` in a method
 
 A caller can catch the error and go on with the object. So the invariants of every object that the method can reach must hold where it throws, like where it returns.
@@ -351,16 +377,14 @@ RattleScript rejects a file when a name may not mean what its declaration says. 
 - A field that a class and its base class declare with different types. A field keeps the type that its base class declares, also when a subclass assigns it without a type.
 - A field whose `@type` stands anywhere else, such as in another method or inside an `if`, unless the class field or a top-level constructor assignment declares the same type or a union that includes it. Only a nested `@type {number}` needs no such declaration. A comment on `other.data = data` counts too, unless `other` has a type or a value that shows it is an object of an unrelated class. Declare the type of `other` if RattleScript cannot tell.
 - A field that the module gives a value of another declared type, as in `this.count = names` with `@param {Array<string>} names`. The type can come from a cast, a parameter, a local, another field or the result of a function or method. A check such as `if (names !== null)` does not narrow it, but a cast does. A value without a known type is accepted and assumed to fit the field, as in `this.count = value` with an untyped `value`. So is a `number` in a field with a narrower numeric type, `null` or `undefined` in a field declared with an object type, and a value stored through an object whose class is unknown, as in `data.count = names`.
-- A field declared with a class, as in `/** @type {Rate} */ this.rate`, that the module gives an object literal or an instance of an unrelated class, even one with the same members. Its methods and getters could do something else. This also applies to a store through an object whose class is unknown, as in `data.rate = { get() { return 3; } }`. Store an instance of the class or of a subclass, or declare the type of `data`. An object literal or an instance of a class in place of an array, a `Map` or a `Set` is rejected in the same way. So is a pattern or a loop that gives any of these fields its value, as in `[data.items] = lists`. Assign the value directly.
-- A value that the module puts where an instance of a class is declared, if its type shows that it is none. Examples are an object literal in `this.rates.push({ get() { return 3; } })` with `/** @type {Array<Rate>} */ this.rates`, a `new Other()` passed for `@param {Rate} rate`, and an array of a base class passed for an array of `Rate`. Classes are compared by declaration, not by shape. Use an instance of the class or of a subclass.
-- A `var` that is declared again with a value of another class, such as `var r = new Rate(); ... var r = new Other();`. TypeScript gives both the type of the first one. Give each variable a name of its own.
+- An object literal in place of an instance of a class, as described in [objects of a class](#objects-of-a-class). So is an instance of an unrelated class that the module stores in a field declared with a class, and an object literal or an instance of a class that it stores in a field that holds an array, a `Map` or a `Set`.
 - A base class that cannot be resolved, such as a mixin call. Export the base class from the module that declares it, since re-exports are not followed.
 - A function or class that is assigned or declared a second time.
 - A declaration that has the name of a JavaScript built-in, such as `String` or `Map`, including a type in a comment such as `@typedef {Q} Array`. A parameter or variable of a function without a contract can have such a name, unless a method calls that function or a type comment next to it uses the name.
 - An assignment to a built-in or one of its members, also through `this`, `window` or any other object that may be the global object. A file that stores the global object under another name, and also writes a property whose name is known only at run time, is rejected as a whole.
 - A `with` statement.
 
-These checks read the module and the classes it names, including writes that the module makes to an imported class. With `--isolated` they do not see writes made by other modules. A default check [looks for those too](supported.md#code-that-is-not-checked). Neither sees proxies or an object of another class that another module passes where a class is declared. A value whose type is `any` is assumed to fit, and so is every value that passes through `any`. Examples are an untyped parameter, an element added by `new Array(1).fill(value)` or `Array.prototype.push.call(list, value)`, and a class name that TypeScript cannot resolve because the module does not import it. So are `this` and a value of a generic type. A union that includes the class is assumed to hold it, and TypeScript merges types of one shape, as in `const rate = cached ? new Rate() : { get() { return 3; } }`. The same goes for a variable that holds one class and then another, as in `let C = Rate; C = Other`. An array of a subclass may be passed for an array of its base class, and is assumed to receive no other instances there.
+These checks read the module and the classes it names, including writes that the module makes to an imported class. With `--isolated` they do not see writes made by other modules. A default check [looks for those too](supported.md#code-that-is-not-checked). Neither sees proxies.
 
 Some unusual ways to replace a built-in or a method are not rejected. See [changes that the search does not find](verification.md#changes-that-the-search-does-not-find).
 

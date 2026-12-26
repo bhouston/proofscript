@@ -27,7 +27,6 @@ import { regressionCase, replayPath } from './regression.js';
 import type { ProofGoal } from './answer.js';
 import { mayThrow, solve } from './engine.js';
 import { contractClass } from './methods.js';
-import { foreignInstance } from './class-types.js';
 import { classesAsJavaScript } from './ts-classes.js';
 import { fileSuppression, uncheckedFile } from './untrusted.js';
 import { checkSettings, type Settings } from './settings.js';
@@ -598,7 +597,7 @@ async function checkProgram(
 
 // Choose the classes with contracts, which an ordinary check skips, and rewrite those in TypeScript.
 function classInputs(
-  { program, checker, classFiles, untrusted, globals, parsedSource }: LoadedProgram,
+  { program, checker, classFiles, untrusted, globals }: LoadedProgram,
   /** The files of the run. One that only type imports reach is not checked. */
   files: ReadonlySet<string>,
   inherited: string | undefined,
@@ -644,12 +643,7 @@ function classInputs(
     generated.set(file + '.js', { ...rewritten, source });
     roots.push(file + '.js');
   }
-  const foreign = (path: string) => {
-    const file = generated.get(path)?.source.fileName ?? path;
-    const found = foreignInstance(program, program.getSourceFile(file)!);
-    return found && (parsedSource(file)?.original(found) ?? found);
-  };
-  return { diagnostics, classes: { roots, generated, globals, distrusted, inherited, foreign } };
+  return { diagnostics, classes: { roots, generated, globals, distrusted, inherited } };
 }
 
 // Check classes with the isolated method checker and report positions in the

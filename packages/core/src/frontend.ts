@@ -17,6 +17,7 @@ import { genericStep } from './callback-context.js';
 // oxlint-disable-next-line import/no-cycle -- the verifier stages call each other; breaking the cycle needs a redesign
 import { commonJs, commonJsUnsupported, standardCalls } from './isolated.js';
 import { contractClass, inert } from './methods.js';
+import { classLiterals, literalForClass } from './class-types.js';
 import { moduleWrites, usesEval } from './module-writes.js';
 import {
   assignments,
@@ -1577,6 +1578,7 @@ export function lower(
   // The check of a class reads its own file, so look for the writes of the others here.
   const patchedClasses: string[] = [];
   const subclasses = needed.length ? [...all].flatMap(derivedClasses) : [];
+  const literals = needed.length ? [...all].flatMap((file) => classLiterals(file, checker)) : [];
   for (const { cls, user, use, members } of needed)
     attempt(() => {
       owner = '';
@@ -1609,6 +1611,8 @@ export function lower(
         if (member)
           reject(member, `The method ${member.name!.getText()} may be replaced by code in ${basename(file.fileName)}`);
       }
+      const literal = literalForClass(literals, members, checker);
+      if (literal) reject(cls, literal.message, literal.node);
       const place = passed.get(cls);
       if (place)
         reject(
