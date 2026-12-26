@@ -22,6 +22,8 @@ function functionDeclaration(param: ts.ParameterDeclaration, checker: ts.TypeChe
   const [signature] = signatures;
   if (
     signatures.length > 1 ||
+    // TypeScript gives a union one signature, with the declaration of its first member.
+    type.isUnion() ||
     signature!.typeParameters?.length ||
     checker.getSignaturesOfType(type, ts.SignatureKind.Construct).length ||
     type.getProperties().length

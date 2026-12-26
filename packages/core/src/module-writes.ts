@@ -292,7 +292,7 @@ export const pureParameters = (fn: ts.Node): string[] =>
   ts
     .getJSDocTags(fn)
     .filter(({ tagName }) => tagName.text === 'pure')
-    .map(({ comment }) => (ts.getTextOfJSDocComment(comment) ?? '').trim());
+    .map(({ comment }) => (ts.getTextOfJSDocComment(comment) ?? '').trim().split(/\s/)[0]!);
 
 export const ownCall = (name: string) =>
   `Contracts cannot call ${name}, because the program declares or imports a value with that name`;

@@ -19,6 +19,10 @@ test.each([
   ['a call', 'f(g: (n: bigint) => bigint, x: bigint): bigint { return g(x); }', 'result === g(x)'],
   ['a number', 'f(g: (n: number) => number, x: number): number { return g(x); }', 'Object.is(result, g(x))'],
   ['an integer', 'f(g: (n: int) => int): int { return g(0) + 0; }', 'Number.isSafeInteger(result)'],
+  ['a fraction', 'f(g: (n: number) => number): number { return g(1.5); }', 'Object.is(result, g(1.5))'],
+  ['a large number', 'f(g: (n: number) => number): number { return g(1e300); }', 'Object.is(result, g(1e300))'],
+  ['a text', 'f(g: (s: string) => string): string { return g("a"); }', 'result === g("a")'],
+  ['a truth value', 'f(g: (b: boolean) => boolean): boolean { return g(true); }', 'result === g(true)'],
   ['a string', 'f(g: (s: string) => string, s: string): string { return g(s + ""); }', 'result === g(s)'],
   ['a type parameter', 'f<T>(g: (x: T) => T, x: T): T { return g(g(x)); }', 'Object.is(result, g(g(x)))'],
   ['a void function', 'f<T>(g: (x: T) => void, x: T): T { g(x); return x; }', 'Object.is(result, x)'],
@@ -167,4 +171,20 @@ export function f(n: int, from: int): int {
   expect((await check(code('0', 'i + 1'))).verified).toEqual(['f']);
   expect((await check(code('from > 0 ? 0 : from < 0 ? 0 : from', 'i + 1'))).verified).toEqual([]);
   expect((await check(code('-1', '-i - 0 > 0 ? -0 : i + 1'))).verified).toEqual([]);
+});
+
+test('a union of function types has no single result type', async () => {
+  const union = '((x: number) => int) | ((x: number) => number)';
+  const { verified, messages } = await check(
+    `${int}/** @pure g\n * @ensures Number.isInteger(result) */\nexport function f(g: ${union}): number { return g(1); }`,
+  );
+  expect(verified).toEqual([]);
+  expect(messages).toContain('needs one signature');
+});
+
+test('words can follow the name of a pure function', async () => {
+  const code = `/** @pure g has no effects
+ * @ensures result === g(x) */
+export function f(g: (x: bigint) => bigint, x: bigint): bigint { return g(x); }`;
+  expect(await check(code)).toEqual({ verified: ['f'], messages: '' });
 });
