@@ -319,3 +319,20 @@ test('names the line of the TypeScript file, and another file', async () => {
     expect.stringContaining(`Field f is given a value of another type in line 6 of b.ts: ${undone}`),
   );
 });
+
+test('shows a problem in a constructor that a called method of another file uses at its own place', async () => {
+  const files = {
+    'lib.ts': `// The problem is in line 2.
+export class V { x: number; constructor(x: any = 1) { this.x = x; } }
+export class L {
+  n = 0;
+  /** @ensures result === 1 */
+  get(): number { return new V().x; }
+}`,
+    'a.ts': user("import { L } from './lib.js';", 'result === 1', 'l: L): number', 'return l.get();'),
+  };
+  const { verified, messages, places } = await check(files);
+  expect(verified).toEqual([]);
+  expect(new Set(messages)).toEqual(new Set(['Expected a parameter with a supported JSDoc type']));
+  for (const [file, line] of places) expect([String(file).endsWith('lib.ts'), line]).toEqual([true, 2]);
+});

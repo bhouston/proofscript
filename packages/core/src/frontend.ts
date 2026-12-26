@@ -940,8 +940,11 @@ export function lowerBody(signature: Signature, environment: Environment) {
       const shape = fn.records!.find((r) => r.name === parameter.name.getText())!.sort as Shape;
       fn.body.push(...checkDefaults(lowering, parameter, shape));
     }
-    // The only default of a method that is no scalar is `[]`, and the parameter stands for any array.
-    else if (parameter.initializer && !(methods && ts.isArrayLiteralExpression(parameter.initializer))) {
+    // The parameter of a method stands for any array, also for `[]`, and for any object, also for a new one.
+    else if (
+      parameter.initializer &&
+      !(methods && (ts.isArrayLiteralExpression(parameter.initializer) || ts.isNewExpression(parameter.initializer)))
+    ) {
       const sort = fn.params.find((p) => p.name === parameter.name.getText())!.sort as Sort;
       fn.body.push(
         ...lowering.write(
