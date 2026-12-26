@@ -177,6 +177,8 @@ describe('an invariant that reads a field of another object', () => {
     ['share.cjs', "require('./share.cjs')", 'exports.share = (o, x) => { o.k = x.k; };'],
     ['share.tsx', "import('./share')", 'export const share = (o: any, x: any) => <p>{(o.k = x.k)}</p>;'],
     ['share.js', "import('./share.js')", 'a syntax error'],
+    ['share.js', "/[/*]/.test('a') || import('./share.js')", 'export function share(o, x) { o.k = x.k; }'],
+    ['share.cjs', "(require)('./share.cjs')", 'exports.share = (o, x) => { o.k = x.k; };'],
   ])('is not private if %s, which %s loads, can share it', async (name, load, text) => {
     const outerFile = inner() + outer(setter);
     const { verified } = await checkFiles({ 'a.js': `${outerFile}export const load = () => ${load};`, [name]: text }, [
@@ -186,13 +188,16 @@ describe('an invariant that reads a field of another object', () => {
   });
 
   test('is not private if a parameter property sets it', async () => {
-    const files = {
-      'a.js': inner() + outer(setter),
-      'b.ts': `import { Inner, Outer } from './a.js';
-export class Sub extends Outer { constructor(public override k: Inner) { super(); } }`,
+    const names = async (parameter: string) => {
+      const files = {
+        'a.js': inner() + outer(setter),
+        'b.ts': `import { Inner, Outer } from './a.js';
+export class Sub extends Outer { constructor(${parameter}: Inner) { super(); } }`,
+      };
+      return (await checkFiles(files, ['a.js', 'b.ts'], false)).verified;
     };
-    const { verified } = await checkFiles(files, ['a.js', 'b.ts'], false);
-    expect(verified).not.toContain('Outer.m');
+    expect(await names('public override k')).not.toContain('Outer.m');
+    expect(await names('private readonly db')).toContain('Outer.m');
   });
 
   test('can be broken through an interface with an optional member', async () => {

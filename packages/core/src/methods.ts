@@ -301,12 +301,23 @@ const returns = (node: ts.Node): boolean =>
 
 const copying =
   /^(?:assign|definePropert(?:y|ies)|setPrototypeOf|structuredClone|Reflect|Proxy|__proto__|__define[GS]etter__)$/;
-/** Whether code of a file may store in fields that it does not name. `position` tells if a calculated key is a number. */
-function copiesFields(file: ts.SourceFile, position: (key: ts.Expression) => boolean) {
+/** Every relative path that a file writes, since `import`, `require` and functions made from it can load each of them. */
+function relativeNames(file: ts.SourceFile) {
+  const names = new Set<string>();
+  const visit = (node: ts.Node): void => {
+    if (ts.isStringLiteralLike(node) && relativePath(node.text)) names.add(node.text);
+    ts.forEachChild(node, visit);
+  };
+  visit(file);
+  return names;
+}
+
+/** Whether code of a file may store in `key`, or in fields that it does not name. `position` tells if a calculated key is a number. */
+function copiesFields(file: ts.SourceFile, key: string, position: (key: ts.Expression) => boolean) {
   const visit = (node: ts.Node): boolean =>
     ((ts.isIdentifier(node) || ts.isStringLiteralLike(node)) && copying.test(node.text)) ||
     // `constructor(public k: K) {}` stores the argument.
-    (ts.isParameter(node) && ts.isParameterPropertyDeclaration(node, node.parent)) ||
+    (ts.isParameter(node) && ts.isParameterPropertyDeclaration(node, node.parent) && node.name.getText() === key) ||
     (ts.isElementAccessExpression(node) &&
       (changed(node) || (ts.isIdentifier(node.expression) && node.expression.text === 'Object')) &&
       !ts.isStringLiteralLike(node.argumentExpression) &&
@@ -1043,7 +1054,7 @@ export class Methods {
             const form = resolve(file.fileName) + '.js';
             const names = generated?.has(form) ? this.consult(() => this.load(form)) : file;
             return (
-              !copiesFields(file, (index) => this.isIndex(index)) &&
+              !copiesFields(file, key, (index) => this.isIndex(index)) &&
               fieldChanges(file).every(({ key: name, node }) => name !== key || this.makes(node, names))
             );
           });
@@ -1102,9 +1113,8 @@ export class Methods {
     for (const path of this.checked?.inputs ?? []) add(resolve(path));
     // The loop also reaches the files that it adds.
     for (const file of files.values())
-      for (const { fileName } of ts.preProcessFile(file.text, true, true).importedFiles)
-        for (const path of relativePath(fileName) ? sourceCandidates(resolve(dirname(file.fileName), fileName)) : [])
-          add(path);
+      for (const name of relativeNames(file))
+        for (const path of sourceCandidates(resolve(dirname(file.fileName), name))) add(path);
     return (this.all = { files: [...files.values()], complete });
   }
   private all?: { files: ts.SourceFile[]; complete: boolean };
