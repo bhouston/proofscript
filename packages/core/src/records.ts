@@ -310,6 +310,8 @@ export function members(type: ts.TypeNode, checker: ts.TypeChecker): Members | u
   }
   // A generic interface needs type arguments, which were rejected above.
   if (ts.isInterfaceDeclaration(declaration)) return interfaceMembers(type, symbol);
+  // An alias that only leads back to itself has the flag of any. TypeScript does not report one in a package.
+  if (checker.getTypeFromTypeNode(type).flags & ts.TypeFlags.Any) return;
   // A generic alias needs type arguments, which were rejected above.
   if (ts.isTypeAliasDeclaration(declaration)) return members(declaration.type, checker);
   if (ts.isClassDeclaration(declaration)) {
