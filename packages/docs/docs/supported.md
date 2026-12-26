@@ -589,10 +589,13 @@ export function width(s: Shape): bigint {
 }
 ```
 
-- The other forms are `const unhandled: never = s`, `s satisfies never`, and `assertNever(s)` without `return` or after `throw`. They work in a `switch`, after an `if` and anywhere else a statement can be.
+- The other forms are `const unhandled: never = s`, `s satisfies never`, `return s`, and `assertNever(s)` without `return`, after `throw` or as the value of a variable. They work in a `switch`, after an `if` and anywhere else a statement can be.
+- `assertNever(s)` can be a branch of a conditional, as in `s.kind === 'square' ? s.side : s.kind === 'circle' ? 2n * s.radius : assertNever(s)`.
+- A message can contain the value, as in ``throw new Error(`Unexpected ${s satisfies never}`)`` and `throw new Error(JSON.stringify(s))`.
 - If the statement can run, for example because of a cast, the check reports `Type invariant failed: never`. If it cannot, the rest of its block is not checked.
 - Nothing can call a function with a parameter of type `never`, so it is counted as [not checked](#code-that-is-not-checked) and cannot have a contract.
-- As a part of an expression, as in `a ? b : assertNever(s)`, the call is rejected.
+- The call is rejected in a contract and on the right side of `&&`, `||` and `??`.
+- The function needs a parameter of type `never`. A function such as `fail(message: string): never` is rejected.
 
 ### Functions that throw
 
