@@ -147,9 +147,12 @@ for (const x of l.items);`;
   expect(await check(list('this.items = [];', code))).toEqual({ verified: ['L.n'], message: undefined });
 });
 
-test('accepts an array, null and a value of unknown type in an array field', async () => {
-  const code = 'function fill(data, value) { data.items = [1]; data.items = value; new L().items = null; }';
+test('accepts an array and a value of unknown type in an array field, and rejects null', async () => {
+  const code = 'function fill(data, value) { data.items = [1]; data.items = value; }';
   expect(await check(list('this.items = [];', code))).toEqual({ verified: ['L.n'], message: undefined });
+  const { verified, message } = await check(list('this.items = [];', 'new L().items = null;'));
+  expect(verified).toEqual([]);
+  expect(message).toContain("Type 'null' is not assignable to type 'any[]'");
 });
 
 const text = `/** @param {int} n

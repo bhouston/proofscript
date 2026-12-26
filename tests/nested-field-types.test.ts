@@ -335,8 +335,6 @@ test.each([
   ['parameter', '\n/** @param {Array<number>} v */\nset(v) { this.a = v; }', 'v'],
   ['readonly array', '\n/** @param {ReadonlyArray<number>} v */\nset(v) { this.a = v; }', 'v'],
   ['typed array', '\n/** @param {Float32Array} v */\nset(v) { this.a = v; }', 'v'],
-  ['object', '\n/** @param {Object} v */\nset(v) { this.a = v; }', 'v'],
-  ['alias', '\n/** @param {P} v */\nset(v) { this.a = v; }', 'v'],
   ['outer parameter', '\n/** @param {string} v */\nset(v) { const f = () => { this.a = v; }; f(); }', 'v'],
   ['default', 'set(v = [1, 2]) { this.a = v; }', 'v'],
   [
@@ -376,6 +374,17 @@ test.each([
 });
 
 test.each([
+  ['object', '\n/** @param {Object} v */\nset(v) { this.a = v; }'],
+  ['alias', '\n/** @param {P} v */\nset(v) { this.a = v; }'],
+  ['async function', 'set() { this.a = later(); }'],
+])('takes the type error of TypeScript for a value: %s', async (_, members) => {
+  const more = '/** @typedef {{x: number}} P */\nasync function later() { return 1; }\n';
+  const code = cls('\n/** @type {number} */\na = 0;\n' + members) + more;
+  const message = expect.stringContaining('Field a is given a value of another type');
+  expect(await check(code)).toMatchObject({ verified: [], messages: [message] });
+});
+
+test.each([
   ['untyped', 'set(v) { this.a = v; }'],
   ['any', 'set(v) { this.a = /** @type {any} */ (v); }'],
   ['number cast', 'set(v) { this.a = /** @type {number} */ (v); }'],
@@ -398,7 +407,7 @@ test.each([
   ['a store through an unknown object', '\n/** @param {string} v */\nset(b, v) { b.a = v; }'],
   ['a cycle', 'set() { this.a = this.a; let w = this.a; w = w; this.a = w; }'],
 ])('accepts a stored value: %s', async (_, members) => {
-  const more = other + '/** @typedef {number} N */\nconst last = 0;\n';
+  const more = other + '/** @typedef {number} N */\nconst Once = 1;\nconst Repeat = 2;\n';
   expect(await check(quick(cls(zero + members) + more))).toMatchObject({ verified: ['A.m'], messages: [] });
 });
 
@@ -503,7 +512,6 @@ test.each([
   ['a difference', 'set(v) { this.a -= v; }'],
   ['a mention', 'set() { this.a; }'],
   ['wrapper type', '\n/** @param {Number} v */\nset(v) { this.a = v; }'],
-  ['async function', 'set() { this.a = later(); }'],
   ['function without a type', 'set() { this.a = bare(); }'],
   ['missing import', 'set() { this.a = gone(); }'],
   ['missing method', 'set() { this.a = this.gone(); }'],
@@ -517,9 +525,7 @@ test.each([
   ['field of a nested class', 'set() { this.a = 0; { class Q { f() { return this.x; } } } }'],
   ['descriptor without a value', `set() { Object.defineProperties(this, { a: { writable: true } }); }`],
 ])('accepts a stored value that fits or is unknown: %s', async (_, members) => {
-  const more =
-    other +
-    'async function later() { return 1; }\nfunction bare() { return 1; }\nclass E { x; }\nconst L = class { x = 1; };\n';
+  const more = other + 'function bare() { return 1; }\nclass E { x; }\nconst L = class { x = 1; };\n';
   const code = "import { gone } from './gone.js';\n" + quick(cls(zero + members)) + more;
   expect(await check(code)).toMatchObject({ verified: ['A.m'], messages: [] });
 });
@@ -627,7 +633,6 @@ test.each([
 test.each([
   ['instance', holder('new One()')],
   ['instance of a derived class', holder('new Two()')],
-  ['null first', holder('null', 'set() { this.one = new One(); }')],
   ['declared parameter', holder('new One()', '\n/** @param {One} o */\nset(o) { this.one = o; }')],
   ['untyped parameter', holder('v')],
   [
@@ -649,6 +654,10 @@ test.each([
   expect(await check(code)).toEqual({ verified: ['H.read'], messages: [] });
 });
 
+const notModeled = (key: string, type: string) =>
+  `Field ${key} has the type ${type}, which is not modeled as a number. ` +
+  'If it lists numeric constants, import their names with `import` or `@import`';
+
 // A number is comparable with zero or NaN. A string or an object can be neither.
 test.each([
   ["type E = 'x' | 'y'; type F = 'z';", false],
@@ -669,7 +678,7 @@ export class A {
 }`;
   const { verified, messages } = await check(code, false, 'ts', { 'other.ts': "export type E = 'x' | 'y';" });
   expect(verified).toEqual(valid ? ['A.m'] : []);
-  if (!valid) expect(messages).toContain('Field e has the type E | F, which is not modeled as a number');
+  if (!valid) expect(messages).toContain(notModeled('e', 'E | F'));
 });
 
 test('does not compare an alias that can be a number by identity', async () => {

@@ -10,7 +10,6 @@ animation/KeyframeTrack.js#KeyframeTrack.getValueSize
 animation/PropertyMixer.js#PropertyMixer._lerp
 animation/PropertyMixer.js#PropertyMixer._lerpAdditive
 audio/Audio.js#Audio.getDetune
-audio/Audio.js#Audio.getPlaybackRate
 audio/Audio.js#Audio.getVolume
 audio/Audio.js#Audio.onEnded
 audio/Audio.js#Audio.setLoopEnd
@@ -612,6 +611,7 @@ utils.js#arrayMax
 utils.js#arrayMin
 utils.js#arrayNeedsUint32
 rejected: animation/AnimationAction.js#AnimationAction.startAt
+rejected: audio/Audio.js#Audio.getPlaybackRate
 rejected: nodes/core/Node.js#Node.getHash
 rejected: nodes/tsl/TSLCore.js#FnNode.isCacheable
 rejected: nodes/tsl/TSLCore.js#ShaderNodeInternal.isCacheable
