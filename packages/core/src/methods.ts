@@ -1278,7 +1278,7 @@ export class Methods {
     const elements = members.flatMap((type) => (typeof type === 'string' ? [] : (elementType(type) ?? [])));
     for (const { text, origins } of this.held(cls, key)) {
       // Without a declared type, null says that there is no array yet.
-      const clash = origins.find((origin) => this.clashes(members, origin) && (declared || !absentOnly(origin)));
+      const clash = origins.find((origin) => this.clashes(members, origin) && (declared ?? !absentOnly(origin)));
       if (clash)
         return (
           `${field} holds ${text}, which ` +
