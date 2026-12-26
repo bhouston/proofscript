@@ -1905,6 +1905,10 @@ class Execution {
               if (comparison) return bool(comparison);
             }
           }
+          // x % 1 === 0 is a test of x, which needs no subtraction.
+          const [rest, other] = a.zeroCondition ? [a, b] : [b, a];
+          if (rest.zeroCondition && (e.op === '===' || e.op === '!==') && fp.constant(other.z) === 0)
+            return bool(e.op === '===' ? rest.zeroCondition : rest.zeroCondition.not());
           const own = equalsSource(e.op, a, b);
           if (own) return bool(own);
           // Structural equality lets the solver propagate literal inputs.

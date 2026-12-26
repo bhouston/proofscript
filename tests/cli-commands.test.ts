@@ -1,6 +1,6 @@
 import { createRequire } from 'node:module';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { format } from 'node:util';
 import { expect, test, vi } from 'vitest';
 import { commandLine, extendMatchers, scratchDirectory } from 'vitest-command-line';
@@ -81,6 +81,39 @@ test('writes guarded modules and declarations only after verification', async ()
   expect(readFileSync(join(out, 'samples.js'), 'utf8')).toContain('TypeError');
   expect(readFileSync(join(out, 'samples.d.ts'), 'utf8')).toContain('sample');
   expect(await run('examples/native/clamp.rts')).toSucceed();
+});
+
+test('writes nothing if two sources have the same output', async () => {
+  await using dir = scratchDirectory();
+  await dir.create();
+  const save = (name: string, text: string) => {
+    mkdirSync(dirname(join(dir.path, name)), { recursive: true });
+    writeFileSync(join(dir.path, name), text);
+    return join(dir.path, name);
+  };
+  const out = join(dir.path, 'out');
+  const run = (...files: string[]) => cli.run(['build', '--outDir', out, ...files]);
+  const one = 'export function one(): int ensures result === 1; { return 1; }';
+  const type = save('a/point.rts', 'export type Point = { readonly x: int };');
+  const same = save('b/point.rts', one);
+  const use = save(
+    'use.rts',
+    `import type { Point } from './a/point.rts';
+export function x(p: Point): int ensures result === p.x; { return p.x; }`,
+  );
+  // The second build reaches one of the files only through an import.
+  for (const files of [
+    [type, same],
+    [use, same],
+  ]) {
+    const result = await run(...files);
+    expect(result.exitCode).toBe(2);
+    for (const text of [type, same, 'both compile to point.js']) expect(result.stderr).toContain(text);
+    expect(existsSync(out)).toBe(false);
+  }
+  const { stdout } = await run(use);
+  for (const name of ['use', 'point'])
+    expect(stdout).toContain(`Wrote ${join(out, name + '.js')} and ${join(out, name + '.d.ts')}`);
 });
 
 test('writes replayable failures once, without overwriting a test', async () => {

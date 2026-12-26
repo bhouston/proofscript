@@ -355,8 +355,11 @@ export function binary(
   if (op !== '===' && op !== '!==' && (op === '&&' || op === '||') !== (sort === 'boolean')) {
     fail(node, `Invalid operands for ${op}`);
   }
-  if (op === '%' && numeric(sort) && sort !== 'number')
-    fail(node, `Unsupported ${a.sort === 'float64' || b.sort === 'float64' ? 'float64' : 'float32'} remainder`);
+  const byOne = a.sort !== 'number' && b.expr.kind === 'literal' && b.expr.value === 1;
+  if (op === '%' && numeric(sort) && sort !== 'number' && !byOne) {
+    const type = a.sort === 'float64' || b.sort === 'float64' ? 'float64' : 'float32';
+    fail(node, `Unsupported ${type} remainder. Only the literal 1 can divide a floating-point number, as in x % 1`);
+  }
   if (op === '/' && sort === 'number' && !mixed) fail(node, 'Unsupported division or remainder on numbers. Use bigint');
   if (sort === 'float32' || (op === '/' && sort === 'number')) sort = 'float64';
   const left = convert(a, sort, leftNode, fail),

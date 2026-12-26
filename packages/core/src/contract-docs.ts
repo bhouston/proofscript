@@ -4,7 +4,7 @@ import { nilOf, type Policy } from './declared-sorts.js';
 import type { Location } from './ir.js';
 import { resolveSymbol } from './module-scope.js';
 import { conversions } from './scalar.js';
-import { proofOnly, refinement, type Parsed } from './syntax.js';
+import { isNative, proofOnly, refinement, type Parsed } from './syntax.js';
 import { location } from './unsupported.js';
 
 // Contracts of compiled functions as JSDoc. The text has the meaning of the
@@ -75,6 +75,12 @@ export function contractDocs(source: ts.SourceFile, checker: ts.TypeChecker, inp
       if (child.kind === ts.SyntaxKind.NumberKeyword && safeInteger) return 'int';
       if (ts.isTypeLiteralNode(child)) return record(child.members);
       if (!ts.isTypeReferenceNode(child) || !ts.isIdentifier(child.typeName)) return;
+      // The definition replaces the name, also if it is in another .rts file.
+      const type = resolveSymbol(child.typeName, checker)?.declarations?.find(
+        (d) => (ts.isInterfaceDeclaration(d) || ts.isTypeAliasDeclaration(d)) && isNative(d.getSourceFile()),
+      );
+      if (type && ts.isInterfaceDeclaration(type)) return record(type.members);
+      if (type && ts.isTypeAliasDeclaration(type)) return typeText(type.type, safeInteger, open);
       const symbol = checker.getSymbolAtLocation(child.typeName);
       // A constant or function can share the name of the type.
       const binding = symbol?.declarations?.find((d) => d !== symbol.valueDeclaration);
@@ -86,10 +92,6 @@ export function contractDocs(source: ts.SourceFile, checker: ts.TypeChecker, inp
         const args = child.typeArguments ? `<${child.typeArguments.map((a) => typeText(a, false)).join(', ')}>` : '';
         return `import('${module}').${name}${args}`;
       }
-      if (binding && ts.isInterfaceDeclaration(binding) && binding.getSourceFile() === source)
-        return record(binding.members);
-      if (binding && ts.isTypeAliasDeclaration(binding) && binding.getSourceFile() === source)
-        return typeText(binding.type, safeInteger, open);
     });
   }
 
@@ -193,9 +195,10 @@ export function contractDocs(source: ts.SourceFile, checker: ts.TypeChecker, inp
     // A refined type is its base type and a clause for the predicate.
     function refined(type: ts.TypeNode | undefined, tag: string, value: string, at: ts.Node) {
       if (!type || !ts.isTypeReferenceNode(type) || !ts.isIdentifier(type.typeName)) return;
-      const name = refinement(source, type.typeName.text);
+      const alias = resolveSymbol(type.typeName, checker)?.declarations?.find(ts.isTypeAliasDeclaration);
+      const name = alias && refinement(alias.getSourceFile(), alias.name.text);
       if (!name) return;
-      const spec = source.statements.find((s) => ts.isFunctionDeclaration(s) && s.name?.text === name);
+      const spec = alias.getSourceFile().statements.find((s) => ts.isFunctionDeclaration(s) && s.name?.text === name);
       const text = inline(spec as ts.FunctionDeclaration, [converted(value, type, location(at))], location(at));
       // The predicate says nothing about an optional parameter that is left out.
       const optional = ts.isParameter(at) && at.questionToken && !at.initializer;
