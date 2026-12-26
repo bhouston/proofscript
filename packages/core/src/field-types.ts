@@ -1,6 +1,6 @@
 import ts from 'typescript';
 import { bindingName, lostSignature, lostStatementType } from './jsdoc-numeric.js';
-import { memberKey, moduleWrites, reflected, storing } from './module-writes.js';
+import { isPattern, memberKey, moduleWrites, reflected, storing } from './module-writes.js';
 import { bindingsOf, namesOf } from './scopes.js';
 import { declaredType } from './string-tokens.js';
 
@@ -12,17 +12,7 @@ export function unwrapped(givenNode: ts.Expression) {
 
 // Where a file may state the type of a field: a class field, an assignment, a
 // bare `this.key;` or an entry of a property list. `object` holds the field.
-export type TypedPlace = {
-  node: ts.Node;
-  object: ts.Expression | ts.ClassLikeDeclaration;
-  /** A target in a pattern or of a loop. */
-  pattern?: true;
-  /** The value, if it is an argument of a method such as `push`. */
-  value?: ts.Expression;
-};
-/** The name under which the places of a field have the stores in its elements, as in `this.a[0] = v`. */
-export const elementsOf = (key: string) => key + '[]';
-
+export type TypedPlace = { node: ts.Node; object: ts.Expression | ts.ClassLikeDeclaration };
 const typedPlaces = new WeakMap<ts.SourceFile, Map<string, TypedPlace[]>>();
 
 export function placesOf(file: ts.SourceFile) {
@@ -30,42 +20,22 @@ export function placesOf(file: ts.SourceFile) {
   if (cached) return cached;
   const places = new Map<string, TypedPlace[]>();
   typedPlaces.set(file, places);
-  const add = (name: string | undefined, node: ts.Node, object: TypedPlace['object'], more?: Partial<TypedPlace>) => {
+  const add = (name: string | undefined, node: ts.Node, object: TypedPlace['object']) => {
     if (name === undefined) return;
-    const place = { node, object, ...more };
     const list = places.get(name);
-    if (list) list.push(place);
-    else places.set(name, [place]);
+    if (list) list.push({ node, object });
+    else places.set(name, [{ node, object }]);
   };
-  const access = (target: ts.Expression, more?: Partial<TypedPlace>) => {
+  const access = (target: ts.Expression) => {
     const node = unwrapped(target);
-    const own = field(node);
-    if (own) return add(own.name, target, own.object, more);
-    const array = ts.isElementAccessExpression(node) && field(unwrapped(node.expression));
-    if (array) add(elementsOf(array.name), target, array.object, more);
-  };
-  const assigned = (target: ts.Expression): void => {
-    const node = unwrapped(target);
-    if (ts.isArrayLiteralExpression(node)) node.elements.forEach(assigned);
-    else if (ts.isObjectLiteralExpression(node))
-      for (const p of node.properties) if (ts.isPropertyAssignment(p)) assigned(p.initializer);
-    // The value of a default is a place of its own.
-    if (modifies(node)) assigned(node.left);
-    else access(node, { pattern: true });
+    if (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node))
+      add(accessKey(node), target, node.expression);
   };
   const visit = (node: ts.Node): void => {
     if (ts.isPropertyDeclaration(node) && !(ts.getCombinedModifierFlags(node) & ts.ModifierFlags.Static))
       add(memberKey(node.name), node, node.parent);
-    if (modifies(node)) (isPattern(node.left) ? assigned : access)(node.left);
-    if (updates(node)) access(node.operand);
-    if ((ts.isForOfStatement(node) || ts.isForInStatement(node)) && !ts.isVariableDeclarationList(node.initializer))
-      assigned(node.initializer);
+    if (modifies(node)) access(node.left);
     if (ts.isExpressionStatement(node)) access(node.expression);
-    if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)) {
-      const { expression, name } = node.expression;
-      const array = ['push', 'unshift'].includes(name.text) && field(unwrapped(expression));
-      if (array) for (const value of node.arguments) add(elementsOf(array.name), value, array.object, { value });
-    }
     const call = reflected(node);
     if (ts.isCallExpression(node) && call) {
       const [object, ...rest] = node.arguments;
@@ -81,14 +51,45 @@ export function placesOf(file: ts.SourceFile) {
   return places;
 }
 
-const field = (node: ts.Expression) =>
+const accessKey = (node: ts.PropertyAccessExpression | ts.ElementAccessExpression) =>
   ts.isPropertyAccessExpression(node)
-    ? { name: node.name.text, object: node.expression }
-    : ts.isElementAccessExpression(node) && ts.isStringLiteralLike(node.argumentExpression)
-      ? { name: node.argumentExpression.text, object: node.expression }
+    ? node.name.text
+    : ts.isStringLiteralLike(node.argumentExpression)
+      ? node.argumentExpression.text
       : undefined;
 
-const isPattern = (node: ts.Expression) => ts.isArrayLiteralExpression(node) || ts.isObjectLiteralExpression(node);
+const changers = new Set(['push', 'unshift', 'splice', 'fill']);
+
+/** Whether the code changes a variable or a field where it names it, or an element of the array in it. */
+export function changed(node: ts.Expression): boolean {
+  const { parent } = node;
+  if (ts.isParenthesizedExpression(parent) || (ts.isElementAccessExpression(parent) && parent.expression === node))
+    return changed(parent);
+  return (
+    isPattern(node) ||
+    (modifies(parent) && parent.left === node) ||
+    ((ts.isPrefixUnaryExpression(parent) || ts.isPostfixUnaryExpression(parent)) &&
+      [ts.SyntaxKind.PlusPlusToken, ts.SyntaxKind.MinusMinusToken].includes(parent.operator)) ||
+    ts.isDeleteExpression(parent) ||
+    (ts.isPropertyAccessExpression(parent) &&
+      changers.has(parent.name.text) &&
+      ts.isCallExpression(parent.parent) &&
+      parent.parent.expression === parent)
+  );
+}
+
+/** Where a file changes a field in any way, with the object that holds the field. */
+export function changesOf(file: ts.SourceFile, key: string): TypedPlace[] {
+  const found: TypedPlace[] = [];
+  const visit = (node: ts.Node): void => {
+    if (ts.isPropertyDeclaration(node) && memberKey(node.name) === key) found.push({ node, object: node.parent });
+    if ((ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) && accessKey(node) === key)
+      if (changed(node)) found.push({ node, object: node.expression });
+    ts.forEachChild(node, visit);
+  };
+  visit(file);
+  return found;
+}
 
 // The type that a comment gives the field at a place. The comment may precede
 // any expression that starts there, or the whole statement.
@@ -111,7 +112,7 @@ export function unionMembers(type: ts.TypeNode): Member[] {
   if (ts.isJSDocOptionalType(type)) return [...unionMembers(type.type), 'undefined'];
   if (ts.isJSDocNonNullableType(type)) return unionMembers(type.type);
   if (type.kind === ts.SyntaxKind.UndefinedKeyword || type.kind === ts.SyntaxKind.VoidKeyword) return ['undefined'];
-  return [ts.isLiteralTypeNode(type) && type.literal.kind === ts.SyntaxKind.NullKeyword ? 'null' : type];
+  return [type.getText() === 'null' ? 'null' : type];
 }
 
 /** A type that says nothing about a value. */
@@ -123,7 +124,7 @@ export const anyType = (type: ts.TypeNode) =>
 
 export function elementType(type: ts.TypeNode) {
   if (ts.isArrayTypeNode(type)) return type.elementType;
-  if (ts.isTypeReferenceNode(type) && ts.isIdentifier(type.typeName) && type.typeName.text === 'Array')
+  if (ts.isTypeReferenceNode(type) && type.typeName.getText() === 'Array')
     return type.typeArguments?.length === 1 ? type.typeArguments[0] : undefined;
 }
 
@@ -134,18 +135,8 @@ function modifies(node: ts.Node): node is ts.BinaryExpression {
   return kind >= ts.SyntaxKind.FirstAssignment && kind <= ts.SyntaxKind.LastAssignment;
 }
 
-function updates(node: ts.Node): node is ts.PrefixUnaryExpression | ts.PostfixUnaryExpression {
-  const { PlusPlusToken, MinusMinusToken } = ts.SyntaxKind;
-  return (
-    (ts.isPrefixUnaryExpression(node) || ts.isPostfixUnaryExpression(node)) &&
-    [PlusPlusToken, MinusMinusToken].includes(node.operator)
-  );
-}
-
-// The expression that a place stores in its field, if it is written there. An operator such as `+=` or `++` stores its
-// own result.
-export function placeValue({ node, pattern, value: argument }: TypedPlace): ts.Expression | undefined {
-  if (pattern || argument) return argument;
+// The expression that a place stores in its field, if it is written there.
+export function placeValue({ node }: TypedPlace): ts.Expression | undefined {
   if (ts.isPropertyDeclaration(node)) return node.initializer;
   if (ts.isCallExpression(node)) {
     const value = node.arguments[2];
@@ -156,9 +147,10 @@ export function placeValue({ node, pattern, value: argument }: TypedPlace): ts.E
   }
   if (ts.isShorthandPropertyAssignment(node)) return node.name;
   const { parent } = node;
-  if (updates(parent)) return parent;
   if (!modifies(parent) || parent.left !== node) return;
-  return storing.has(parent.operatorToken.getText()) ? parent.right : parent;
+  // Every other operator stores a number.
+  const operator = parent.operatorToken.getText();
+  return storing.has(operator) || operator === '+=' ? parent.right : undefined;
 }
 
 function describedValue(descriptor: ts.Expression): ts.Expression | undefined {

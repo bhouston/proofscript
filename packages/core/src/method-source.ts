@@ -14,30 +14,39 @@ interface MethodSource {
    * import has the type `any`, and nobody reports the type errors, so no proof may rely on a type.
    */
   checker: ts.TypeChecker;
-  /** A node by its kind and its place in the file, without the contracts. */
-  nodes: () => ReadonlyMap<string, ts.Node>;
+  /** What does not fit where the code stores it, in the order of the file. */
+  misfits: () => readonly Misfit[];
 }
 
-const place = (kind: ts.SyntaxKind, start: number, end: number) => [kind, start, end].join(' ');
+/** A type error that says that a value does not fit, at a place in the file without the contracts. */
+export interface Misfit {
+  start: number;
+  end: number;
+  message: string;
+  /** The value of an assignment fits if it is not null, or if it is one of the literals of the type. */
+  provable: boolean;
+}
 
-/** The type of what a pattern or a loop assigns to a target. */
-function assignedType(target: ts.Node, checker: ts.TypeChecker): ts.Type | undefined {
-  const { parent } = target;
-  if (ts.isForInStatement(parent)) return checker.getStringType();
-  if (ts.isForOfStatement(parent)) return checker.getTypeAtLocation(parent.expression).getNumberIndexType();
-  if (ts.isBinaryExpression(parent) && (ts.isArrayLiteralExpression(target) || ts.isObjectLiteralExpression(target)))
-    return checker.getTypeAtLocation(parent.right);
-  // In parentheses, or with a default.
-  if (ts.isParenthesizedExpression(parent) || ts.isBinaryExpression(parent)) return assignedType(parent, checker);
-  const pattern = ts.isPropertyAssignment(parent) ? parent.parent : parent;
-  const type = assignedType(pattern, checker);
-  if (ts.isArrayLiteralExpression(pattern)) {
-    const element = type?.getProperty(String(pattern.elements.indexOf(target as ts.Expression)));
-    return element ? checker.getTypeOfSymbol(element) : type?.getNumberIndexType();
-  }
-  if (!ts.isPropertyAssignment(parent) || ts.isComputedPropertyName(parent.name)) return;
-  const property = type?.getProperty(parent.name.text);
-  return property && checker.getTypeOfSymbol(property);
+// Errors about an unknown name or module do not count, because the program has only one file.
+const misfitCodes = new Set([2322, 2345, 2356, 2362, 2363, 2365, 2405, 2447, 2559, 2739, 2740, 2741, 2769, 2790, 2820]);
+
+/** Whether the solver can prove that the value of an assignment to the node at a place fits. */
+function provable(source: ts.SourceFile, start: number, end: number, checker: ts.TypeChecker): boolean {
+  const visit = (node: ts.Node): boolean => {
+    if (node.pos > start || node.end < end) return false;
+    if (
+      !ts.isBinaryExpression(node) ||
+      node.operatorToken.kind !== ts.SyntaxKind.EqualsToken ||
+      node.left.getStart() !== start ||
+      node.left.end !== end
+    )
+      return !!ts.forEachChild(node, visit);
+    const type = checker.getTypeAtLocation(node.right);
+    const rest = (type.isUnion() ? type.types : [type]).filter(({ flags }) => !(flags & ts.TypeFlags.Null));
+    const target = checker.getBaseTypeOfLiteralType(checker.getTypeAtLocation(node.left));
+    return rest.length > 0 && rest.every((member) => checker.isTypeAssignableTo(member, target));
+  };
+  return visit(source);
 }
 
 /** The files of the classes, read before the program of the run exists. */
@@ -45,8 +54,6 @@ export class MethodSources {
   private readonly files = new WeakMap<ts.SourceFile, MethodSource>();
   /** Library types that the rejected methods use. */
   readonly unmodeled = new Set<string>();
-  /** Why objects may inherit more than the language says, if other code of the program changes a prototype. */
-  inherited?: string;
   private readonly copies = new WeakMap<ts.SourceFile, MethodSource>();
   private readonly shared = new Map<string, ts.SourceFile | undefined>();
 
@@ -66,25 +73,22 @@ export class MethodSources {
     if (own) for (const type of libraryTypes(node, own.checker)) this.unmodeled.add(type);
   }
 
-  /**
-   * The type that TypeScript finds for an expression, or for what a pattern or a loop assigns to a target. It shows that
-   * a value does not fit, and never that it does.
-   */
-  typeOf(node: ts.Expression, target: boolean): ts.TypeNode | undefined {
-    const { checker, nodes } = this.read(node.getSourceFile());
-    const copy = nodes().get(place(node.kind, node.getStart(), node.end));
-    const type = copy && (target ? assignedType(copy, checker) : checker.getTypeAtLocation(copy));
-    return type && checker.typeToTypeNode(type, undefined, ts.NodeBuilderFlags.NoTruncation);
-  }
-
   read(file: ts.SourceFile): MethodSource {
     const known = this.files.get(file);
     if (known) return known;
     const { host, options, shared } = this;
-    const { text, origin } = methodContracts(file);
+    const { text: contracts, origin } = methodContracts(file);
+    // TypeScript reads `Array<number, string>` as an array of numbers, and does not check a store in a `@readonly` field.
+    const text = contracts.replace(/\/\*\*[^]*?\*\//g, (comment) =>
+      comment
+        .replace(/\bArray<[^<>{}]*,[^<>{}]*>/g, (type) => '*'.padEnd(type.length))
+        .replace(/@readonly\b/g, '@readOnly'),
+    );
     const source = withNumericTypes(
       ts.createSourceFile(file.fileName, text, ts.ScriptTarget.ES2022, true, ts.ScriptKind.JS),
     );
+    // A comment such as `@ts-ignore` must not hide an error from `misfits`.
+    Object.assign(source, { commentDirectives: undefined, checkJsDirective: undefined });
     const { parseDiagnostics } = source as ts.SourceFile & { parseDiagnostics: readonly ts.Diagnostic[] };
     if (parseDiagnostics.length) throw new Error('Cannot read the methods of ' + file.fileName);
     locate(source, (offset) => {
@@ -110,21 +114,18 @@ export class MethodSources {
       resolveTypeReferenceDirectiveReferences: (references) =>
         references.map(() => ({ resolvedTypeReferenceDirective: undefined })),
     });
-    let nodes: Map<string, ts.Node> | undefined;
-    const collect = (node: ts.Node) => {
-      nodes!.set(place(node.kind, origin(node.getStart()), origin(node.end)), node);
-      ts.forEachChild(node, collect);
-    };
-    const found: MethodSource = {
+    const checker = program.getTypeChecker();
+    let misfits: Misfit[] | undefined;
+    const found = {
       source,
-      checker: program.getTypeChecker(),
-      nodes() {
-        if (!nodes) {
-          nodes = new Map();
-          collect(source);
-        }
-        return nodes;
-      },
+      checker,
+      misfits: () =>
+        (misfits ??= program.getSemanticDiagnostics(source).flatMap(({ code, start, length, messageText }) => {
+          if (!misfitCodes.has(code) || start === undefined) return [];
+          const end = start + length!;
+          const message = typeof messageText === 'string' ? messageText : messageText.messageText;
+          return { start: origin(start), end: origin(end), message, provable: provable(source, start, end, checker) };
+        })),
     };
     this.files.set(file, found);
     this.copies.set(source, found);

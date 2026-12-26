@@ -2,6 +2,8 @@ import ts from 'typescript';
 import { knownNumericType } from './jsdoc-numeric.js';
 import { contractClass, inert, isStaticMember } from './methods.js';
 import { memberKey, moduleWrites } from './module-writes.js';
+import { resolveSymbol } from './module-scope.js';
+import { mayDerive } from './patches.js';
 import { enumValue } from './refused-features.js';
 
 // The isolated method checker reads JavaScript with JSDoc types. Rewrite the
@@ -124,13 +126,25 @@ function context(source: ts.SourceFile, program: ts.SourceFile, checker: ts.Type
   }
   if (unresolved.size) text += 'import { ' + [...unresolved].join(', ') + " } from 'unresolved';\n";
   text += derived(source);
-  // Restate the writes of the omitted code in a form the checker reads. They do not reach the global object, which
-  // `moduleWrites` checks first.
-  const { bindings, properties, accessors } = moduleWrites(source);
-  const key = (name: string) => (name === '*' ? 'exports.key' : JSON.stringify(name));
+  // Restate the writes of the omitted code in a form the checker reads.
+  const { bindings, properties, accessors, redefined } = moduleWrites(source);
+  const keptClasses = program.statements.filter(ts.isClassDeclaration).filter((c) => c.name && kept.has(c.name.text));
   const writes = [
-    ...[...accessors].map((name) => 'Object.defineProperty(exports, ' + key(name) + ', exports.key)'),
-    ...[...properties].map((name) => 'exports[' + key(name) + '] = 0'),
+    ...[...accessors].map((name) => 'Object.defineProperty(exports, ' + JSON.stringify(name) + ', exports.key)'),
+    ...[...redefined].map((name) => 'Object.defineProperty(exports, ' + JSON.stringify(name) + ', { value: 0 })'),
+    ...[...properties].map((name) => 'exports[' + JSON.stringify(name) + '] = 0'),
+    ...moduleWrites(program).classes.flatMap(({ name, key, accessors }) => {
+      const cls = resolveSymbol(name, checker)?.valueDeclaration;
+      return keptClasses
+        .filter((c) =>
+          cls ? cls === c || (ts.isClassLike(cls) && mayDerive(cls, c, checker)) : c.name!.text === name.text,
+        )
+        .map(({ name: found }) =>
+          key === undefined
+            ? `Object.${accessors ? 'setPrototypeOf' : 'assign'}(${found!.text}, exports.key)`
+            : `Object.defineProperty(${found!.text}.prototype, ${JSON.stringify(key)}, ${accessors ? 'exports.key' : '{ value: 0 }'})`,
+        );
+    }),
     ...[...bindings].filter((name) => kept.has(name)).map((name) => name + ' = 0'),
   ];
   return text + writes.map((line) => line + ';\n').join('');

@@ -4,7 +4,7 @@ We started with [Three.js 3927a1f](https://github.com/mrdoob/three.js/tree/3927a
 
 ## Summary
 
-RattleScript verifies **520 of 3,909 eligible declarations (13.3%)**. This includes 369 of 541 math functions and methods (68.2%), 118 of 3,178 functions and methods outside math (3.7%) and 33 of 190 accessors. Constructors and static members are excluded from the 3,909.
+RattleScript verifies **611 of 3,909 eligible declarations (15.6%)**. This includes 369 of 541 math functions and methods (68.2%), 209 of 3,178 functions and methods outside math (6.6%) and 33 of 190 accessors. Constructors and static members are excluded from the 3,909.
 
 These numbers depend on the following:
 

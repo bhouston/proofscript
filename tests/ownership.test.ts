@@ -129,7 +129,7 @@ test('compose actual fork Vector3 writes through a nested sphere center', async 
     export class Sphere {
       constructor(){
         /** @type {Vector3} */
-        this.center=new Vector3();
+        this.center=null;
       }
     }`;
   const text = `import {Vector3} from './Vector3.js';
@@ -137,7 +137,7 @@ test('compose actual fork Vector3 writes through a nested sphere center', async 
   class Box{
     constructor(){
       /** @type {Vector3} */
-      this.min=new Vector3();
+      this.min=null;
     }
     /** @param {Sphere} target
      * @requires this.min !== target.center

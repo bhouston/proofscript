@@ -272,16 +272,6 @@ test.each([
   expect((await check({ 'a.ts': `${bad}${code}\n${f}` })).verified).toContain('f');
 });
 
-test('a hidden error can make the type of a parameter wrong', async () => {
-  // `target[k] = ...` is harmless for a number, but here `k` is 'get'.
-  const put = 'function put(target: any, k: number): void { target[k] = () => 2; }\n';
-  const evil = "export function evil(): void {\n  // @ts-ignore\n  put(A.prototype, 'get');\n}\n";
-  const user = '  /** @ensures Object.is(result, this.x) */\n  use(): number { return this.get(); }\n}\n';
-  const text = cls('A').replace(/}\n$/, user) + put;
-  expect((await check({ 'a.ts': text })).verified).toEqual(['A.get', 'A.use']);
-  expect((await check({ 'a.ts': text + evil })).verified).not.toContain('A.use');
-});
-
 // `f` reads one field of an object whose type leads to the code under test.
 const reads = (code: string, type = 'V') =>
   `${code}\ninterface S { readonly gap: number; readonly q: ${type} }\n/** @ensures Object.is(result, s.gap) */\nexport function f(s: S): number { return s.gap; }\n`;

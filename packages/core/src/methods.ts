@@ -1,8 +1,9 @@
-import type { MethodSources } from './method-source.js';
+import type { MethodSources, Misfit } from './method-source.js';
 import { jsdocNumericName, lostSignature, rejectLostType } from './jsdoc-numeric.js';
 import {
+  changes,
+  classBinding,
   intrinsics,
-  mayWrite,
   memberKey,
   moduleWrites,
   instanceClass,
@@ -16,9 +17,10 @@ import { hasContractTag } from './contract-expression.js';
 import { declaredType, stringFields } from './string-tokens.js';
 import {
   anyType,
-  elementsOf,
   type Member,
   castType,
+  changed,
+  changesOf,
   elementType,
   foreignName,
   placesOf,
@@ -30,7 +32,7 @@ import {
   unwrapped,
   type TypedPlace,
 } from './field-types.js';
-import { bindingOf, bindingsOf, isGlobal } from './scopes.js';
+import { bindingOf, bindingsOf, isGlobal, namesOf } from './scopes.js';
 import { extensionOf, javascriptFile } from './extensions.js';
 import { nullableDomain } from './null-guard.js';
 import { integerDomain } from './numeric-refinement.js';
@@ -170,13 +172,11 @@ function duplicate(cls: ts.ClassDeclaration, member: ts.MethodDeclaration | ts.A
   );
 }
 
-function describeWrite(source: ts.SourceFile, names: ReadonlySet<string>, key: string) {
-  const file = source.fileName
+const shortName = ({ fileName }: ts.SourceFile) =>
+  fileName
     .split('/')
     .at(-1)!
     .replace(/(\.(?:[cm]?ts|tsx))\.js$/, '$1');
-  return file + ' writes ' + (names.has(key) ? 'a property ' + key : 'a property whose name is known only at run time');
-}
 
 // Whether an expression is the member `key` of the receiver, however it is spelled.
 function isOwnField(givenNode: ts.Expression, key: string) {
@@ -199,15 +199,6 @@ const isAbsent = (node: ts.Expression) =>
 
 /** Whether a name is that of a built-in, but denotes something else. */
 const renames = (name: ts.Identifier) => intrinsics.has(name.text) && !isGlobal(name);
-
-// Whether the code around a value uses the same expression elsewhere, so that it may compare it with null.
-function usedElsewhere(node: ts.Expression) {
-  const text = node.getText();
-  const uses = (other: ts.Node): boolean =>
-    (other !== node && other.kind === node.kind && other.getText() === text) || !!ts.forEachChild(other, uses);
-  const { body } = (ts.findAncestor(node, ts.isFunctionLike) ?? {}) as { body?: ts.Node };
-  return !!body && uses(body);
-}
 
 // Every value that a class gives its own field `key`.
 function storedValues(cls: ts.ClassDeclaration, key: string) {
@@ -271,15 +262,8 @@ function enclosingParameter(name: ts.Identifier) {
 }
 
 // Where a value comes from. `type` is what a comment declares, `cls` the class
-// of an instance and `literal` an expression that shows its own kind. A source without any of these is unknown. If only
-// TypeScript knows the type, it is `inferred`, and the value may still be an object that other code puts there.
-type Origin = { types?: Member[]; cls?: ts.ClassLikeDeclaration; literal?: ts.Expression; inferred?: true };
-
-const isLiteralType = (type: Member) => typeof type !== 'string' && ts.isLiteralTypeNode(type);
-
-// A value that is certainly null or undefined.
-const absentOnly = ({ types, literal }: Origin) =>
-  types ? types.length > 0 && types.every((type) => typeof type === 'string') : !!literal && isAbsent(literal);
+// of an instance and `literal` an expression that shows its own kind. A source without any of these is unknown.
+type Origin = { types?: Member[]; cls?: ts.ClassLikeDeclaration; literal?: ts.Expression };
 
 const typed = (type: ts.TypeNode): Origin => (anyType(type) ? {} : { types: unionMembers(type) });
 
@@ -295,7 +279,6 @@ function arms(node: ts.Expression): ts.Expression[] | undefined {
 }
 
 const syntax = ts.SyntaxKind;
-const keyword = (kind: ts.KeywordTypeSyntaxKind) => ts.factory.createKeywordTypeNode(kind);
 const literalKinds = new Map<ts.SyntaxKind, string>([
   [syntax.NumberKeyword, 'number'],
   [syntax.NumericLiteral, 'number'],
@@ -322,38 +305,11 @@ function builtin(name: string) {
   return name.replace(/^Readonly/, '').replace(/^\w+Error$/, 'Error');
 }
 
-const divides = (node: ts.Expression) => ts.isBinaryExpression(node) && /^\/=?$/.test(node.operatorToken.getText());
-
-// The members of a declared type that need no check before a store. One without null or undefined may precede it.
-const certain = (types: Member[]) => types.filter((type) => typeof type !== 'string' || types.length === 1);
-
-// Whether a type admits a string or a number, as far as the literal or the numeric type of the value tells.
-function admits(declared: Member, value: Member | ts.Expression): boolean {
-  if (typeof declared === 'string' || typeof value === 'string') return true;
-  const literal = ts.isLiteralTypeNode(value) ? value.literal : value;
-  if (ts.isLiteralTypeNode(declared) && ts.isStringLiteral(declared.literal))
-    return ts.isStringLiteralLike(literal) && literal.text === declared.literal.text;
-  const domain = integerDomain(jsdocNumericName(declared));
-  if (!domain) return true;
-  const own = ts.isTypeNode(value) ? jsdocNumericName(value) : undefined;
-  if (own) {
-    const inner = integerDomain(own);
-    return !!inner && domain.min <= inner.min && inner.max <= domain.max;
-  }
-  // Only a quotient is a number that need not be an integer.
-  if (!ts.isTypeNode(literal) && divides(literal)) return false;
-  const negative = ts.isPrefixUnaryExpression(literal) && literal.operator === syntax.MinusToken;
-  const digits = negative ? literal.operand : literal;
-  if (!ts.isNumericLiteral(digits)) return true;
-  const number = Number(digits.text) * (negative ? -1 : 1);
-  return Number.isInteger(number) && domain.min <= number && number <= domain.max;
-}
-
 // The kind of value that a literal is, in the words of `kindOf`.
 function literalKind(node: ts.Expression) {
   if (ts.isIdentifier(node)) return node.text === 'undefined' ? 'undefined' : undefined;
   if (ts.isNewExpression(node) && ts.isIdentifier(node.expression)) return builtin(node.expression.text);
-  if (ts.isBinaryExpression(node)) return divides(node) ? 'number' : 'boolean';
+  if (ts.isBinaryExpression(node)) return 'boolean';
   if (ts.isPrefixUnaryExpression(node) && node.operator === ts.SyntaxKind.ExclamationToken) return 'boolean';
   return literalKinds.get(node.kind);
 }
@@ -403,7 +359,7 @@ function returnsInstance(cls: ts.ClassDeclaration, constructor: ts.ConstructorDe
       !target.modifiers?.length &&
       !target.asteriskToken &&
       !!target.body &&
-      !mayWrite(moduleWrites(cls.getSourceFile()).properties, name.text) &&
+      !moduleWrites(cls.getSourceFile()).properties.has(name.text) &&
       returnsOnly(target.body, isThis)
     );
   });
@@ -787,7 +743,7 @@ export class Methods {
       inherited &&
       (this.derived(cls, () => true) ||
         cls.members.some((m) => m.name && couldBe(m.name, key)) ||
-        [...this.writers(this.chain(cls))].some(({ properties }) => mayWrite(properties, key)))
+        [...this.writers(this.chain(cls))].some(({ properties }) => properties.has(key)))
     )
       throw new Error('Cannot tell which class ' + type.name + '.' + key + ' is');
     return found;
@@ -824,8 +780,60 @@ export class Methods {
     const own = new Set([...chain].map((c) => c.getSourceFile()));
     for (const file of own) yield { file, ...moduleWrites(file) };
     for (const file of this.roots)
-      if (!own.has(file))
-        yield { file, accessors: moduleWrites(file).accessors, properties: moduleWrites(file).foreign };
+      if (!own.has(file)) yield { file, ...moduleWrites(file), properties: moduleWrites(file).foreign };
+  }
+
+  // What replaces the member `key` of a class, which is given with its base classes.
+  private replacement(chain: ts.ClassDeclaration[], key: string, kind: 'properties' | 'accessors' | 'redefined') {
+    for (const { file, ...writes } of this.writers(chain)) {
+      if (writes[kind].has(key)) return `${shortName(file)} writes a property ${key}`;
+      const changed = writes.classes.find((c) => changes(c, key, kind) && this.mayName(c.name, chain));
+      if (changed?.key) return `${shortName(file)} writes a property ${key}`;
+      if (changed) return `${shortName(file)} changes members of ${changed.name.text} without naming them`;
+    }
+  }
+
+  // Whether a name in a file may be that of one of these classes, or of a class derived from the first one.
+  private mayName(name: ts.MemberName | ts.LiteralExpression, chain: ts.ClassDeclaration[]) {
+    const file = name.getSourceFile();
+    // A module can be read twice, so a node is no key.
+    const place = (cls: ts.ClassLikeDeclaration) => resolve(cls.getSourceFile().fileName) + ':' + cls.pos;
+    const places = chain.map(place);
+    const binding = classBinding(name);
+    let cls: ts.ClassLikeDeclaration | undefined;
+    if (binding && ts.isClassLike(binding)) cls = binding;
+    else {
+      const { parent } = name;
+      const object = ts.isPropertyAccessExpression(parent) || ts.isElementAccessExpression(parent) ? parent : undefined;
+      const module =
+        object?.expression !== name &&
+        object &&
+        ts.isIdentifier(object.expression) &&
+        bindingOf(object.expression)?.parent;
+      const from = binding ?? (module && ts.isNamespaceImport(module) ? module : undefined);
+      if (!from) return chain.some((c) => c.name?.text === name.text);
+      const { moduleSpecifier } = ts.findAncestor(from, ts.isImportDeclaration)!;
+      const { text } = moduleSpecifier as ts.StringLiteral;
+      // The classes of a package do not derive from those of the program.
+      if (!/^\.\.?\//.test(text)) return false;
+      const exported = ts.isImportSpecifier(from)
+        ? (from.propertyName ?? from.name).text
+        : ts.isImportClause(from)
+          ? 'default'
+          : name.text;
+      try {
+        cls = this.consult(() =>
+          exportedDeclaration(this.load(resolve(dirname(file.fileName), text)), exported, ts.isClassDeclaration),
+        );
+      } catch {}
+    }
+    // An export under another name, or one of a third module, may be any class.
+    if (!cls || places.includes(place(cls))) return true;
+    try {
+      return this.consult(() => [...this.chain(cls as ts.ClassDeclaration)].some((c) => place(c) === places[0]));
+    } catch {
+      return true;
+    }
   }
 
   // Whether a class in the same file or a checked file derives from `cls` and
@@ -865,11 +873,9 @@ export class Methods {
     const label = (cls.name?.text ?? 'class') + '.' + key;
     const accessor = !ts.isMethodDeclaration(member);
     if (duplicate(cls, member)) throw new Error('Duplicate or potentially shadowed method in isolated class');
-    for (const { file, ...writes } of this.writers(this.chain(receiver))) {
-      // Assigning to an accessor calls its setter and does not replace it.
-      const names = accessor ? writes.accessors : writes.properties;
-      if (mayWrite(names, key)) throw new Error(label + ' may be replaced: ' + describeWrite(file, names, key));
-    }
+    // Assigning to an accessor calls its setter and does not replace it.
+    const replaced = this.replacement([...this.chain(receiver)], key, accessor ? 'redefined' : 'properties');
+    if (replaced) throw new Error(label + ' may be replaced: ' + replaced);
     let inherited = receiver !== cls;
     for (const c of this.chain(receiver)) {
       if (c === cls) inherited = false;
@@ -909,9 +915,8 @@ export class Methods {
     const label = type.name + '.' + key;
     let field = false;
     const accessors: ts.AccessorDeclaration[] = [];
-    for (const { file, ...writes } of this.writers(this.chain(cls)))
-      if (mayWrite(writes.accessors, key))
-        throw new Error(label + ' may be redefined as an accessor: ' + describeWrite(file, writes.accessors, key));
+    const redefined = this.replacement([...this.chain(cls)], key, 'accessors');
+    if (redefined) throw new Error(label + ' may be redefined as an accessor: ' + redefined);
     for (const c of this.chain(cls)) {
       for (const m of c.members) {
         if (!m.name || isStaticMember(m) || !couldBe(m.name, key)) continue;
@@ -1096,8 +1101,7 @@ export class Methods {
   }
 
   // A field read as a number must not be declared as something else. A union
-  // of names may list numeric constants, as in `@type {(Once|Repeat)}`. Such
-  // names are taken to be numbers unless one of them is a class.
+  // of names may list numeric constants, as in `@type {(Once|Repeat)}`.
   checkNumber(type: ClassRef | undefined, key: string) {
     const node = type && this.fieldTypeNode(type, key);
     const cls = type && this.classDeclaration(type);
@@ -1109,6 +1113,8 @@ export class Methods {
     if (!cls) return;
     this.consult(() => this.checkStored(cls, key, node));
     if (node) return;
+    const problem = this.consult(() => this.misfit(cls, key));
+    if (problem) throw new Error(problem);
     // Without a declared type, the field must hold some value.
     const chain = [...this.chain(cls)];
     const values = chain.flatMap((c) => storedValues(c, key));
@@ -1127,24 +1133,25 @@ export class Methods {
   // Without a declared type, a value that looks like something else counts too.
   private checkStored(cls: ts.ClassDeclaration, key: string, node: ts.TypeNode | undefined) {
     const own = node ? [] : [...this.chain(cls)].flatMap((c) => storedValues(c, key));
-    const held = this.held(cls, key);
+    const held = this.places(cls, key)
+      .filter((place) => this.mayHold(place.object, cls) === true)
+      .flatMap((place) => placeValue(place) ?? []);
     const wrong = ({ types, cls: instance, literal }: Origin) =>
-      types ? !certain(types).every((t) => this.numeric(t)) : !!instance || (!!literal && !isNumeric(literal));
-    const value =
-      own.find((v) => notNumber(v) || this.origins(v).some(wrong))?.getText() ??
-      held.find(({ value, origins }) => (!node && value && notNumber(value)) || origins.some(wrong))?.text;
+      types
+        ? !types.every((t) => typeParameter(t) || this.numeric(t))
+        : !!instance || (!!literal && !isNumeric(literal));
+    const value = [...own, ...held].find((v) => (!node && notNumber(v)) || this.origins(v).some(wrong));
     if (value)
       throw new Error(
         node
-          ? `Field ${key} is declared as ${node.getText()} but holds ${value}, which has another type. Declare one type`
-          : `Field ${key} holds ${value}, which is not a number. Declare its type`,
+          ? `Field ${key} is declared as ${node.getText()} but holds ${value.getText()}, which has another type. Declare one type`
+          : `Field ${key} holds ${value.getText()}, which is not a number. Declare its type`,
       );
   }
 
   // A layout contract states the container of a field. The class must not say
   // that the field holds another one: a store into it could round the value.
-  // Set `numbers` if its elements are read as numbers.
-  checkContainer(type: ClassRef | undefined, key: string, expected: 'Array' | 'Float64Array', numbers = false) {
+  checkContainer(type: ClassRef | undefined, key: string, expected: 'Array' | 'Float64Array') {
     if (!type || type.record || type.element) return;
     const cls = this.classDeclaration(type);
     if (!cls) return;
@@ -1154,8 +1161,8 @@ export class Methods {
       if (found && found !== expected)
         throw new Error('Field ' + key + ' holds ' + found + ', but the contract needs ' + expected);
     // The declared type of a field is compared with every store where the field is found.
-    const member = numbers ? ts.factory.createArrayTypeNode(keyword(syntax.NumberKeyword)) : expected;
-    const problem = !declared && this.consult(() => this.findDisagreement(cls, key, undefined, [member]));
+    const problem =
+      !declared && this.consult(() => this.findDisagreement(cls, key, undefined, [expected]) ?? this.misfit(cls, key));
     if (problem) throw new Error(problem);
   }
 
@@ -1241,7 +1248,9 @@ export class Methods {
   private disagreement(cls: ts.ClassDeclaration, key: string, declared: ts.TypeNode | undefined) {
     const id = cls.getSourceFile().fileName + ' ' + cls.pos + ' ' + key;
     if (this.problems.has(id)) return this.problems.get(id);
-    const problem = this.consult(() => this.findDisagreement(cls, key, declared));
+    const problem = this.consult(
+      () => this.findDisagreement(cls, key, declared) ?? (declared && this.misfit(cls, key)),
+    );
     if (!this.resolving.size) this.problems.set(id, problem);
     return problem;
   }
@@ -1272,43 +1281,43 @@ export class Methods {
             (at || 'Declare the type there or on a class field')
           );
       }
-    }
-    if (!members) return;
-    const field = `Field ${key} is ${declared ? 'declared as ' + declared.getText() : 'an array'} but`;
-    const elements = members.flatMap((type) => (typeof type === 'string' ? [] : (elementType(type) ?? [])));
-    for (const { text, origins } of this.held(cls, key)) {
-      // Without a declared type, null says that there is no array yet.
-      const clash = origins.find((origin) => this.clashes(members, origin) && (declared ?? !absentOnly(origin)));
-      if (clash)
+      // A value stored through an unknown receiver is assumed to fit, since `data.color = this.color.getHex()` commonly
+      // fills a plain object.
+      if (!members || held !== true) continue;
+      const value = placeValue(place);
+      const clash = value && this.origins(value).find((origin) => this.clashes(members, origin));
+      if (clash || (value && !hasContract(node) && members.every((type) => excludes(type, value))))
         return (
-          `${field} holds ${text}, which ` +
-          (clash.types || absentOnly(clash) || !this.namesClass(members)
+          `Field ${key} is ${declared ? 'declared as ' + declared.getText() : 'an array'} but holds ${value.getText()}, which ` +
+          (!clash || clash.types || !this.namesClass(members)
             ? 'has another type. Declare one type'
             : 'is not an instance of that class. Store one made with new. If plain objects are meant, declare an interface')
         );
     }
-    for (const { text, origins } of elements.length ? this.held(cls, elementsOf(key)) : [])
-      if (origins.some((origin) => elements.every((type) => this.clashes(unionMembers(type), origin))))
-        return `${field} has the element ${text}, which has another type. Declare one type`;
   }
 
-  // The values that the checked code stores in a field of a class. A store through an unknown receiver is assumed to
-  // fit, since `data.color = this.color.getHex()` commonly fills a plain object.
-  private held(cls: ts.ClassDeclaration, key: string) {
-    return this.places(cls, key)
-      .filter(({ object }) => this.mayHold(object, cls) === true)
-      .map((place) => {
-        const value = placeValue(place);
-        const target = place.pattern ? this.evident(place.node as ts.Expression, true) : [];
-        const origins = value ? this.origins(value) : target;
-        if (value) origins.push(...this.absent(value, origins));
-        return { value, origins, text: value?.getText() ?? 'what a pattern or a loop assigns' };
-      });
+  // A type error of TypeScript in code that stores a value in the field, or in a variable that such code uses.
+  private misfit(cls: ts.ClassDeclaration, key: string) {
+    for (const file of this.filesOf(cls)) {
+      const misfits = this.checked?.read(file).misfits() ?? [];
+      if (!misfits.length) continue;
+      for (const { node, object } of changesOf(file, key)) {
+        const wrong = misfits.filter(misfitIn(node));
+        // The solver knows the contract, as in `@requires value !== null`.
+        const [first] = hasContract(node) ? wrong.filter(({ provable }) => !provable) : wrong;
+        if (!first || this.mayHold(object, cls) !== true) continue;
+        const line = file.getLineAndCharacterOfPosition(node.getStart()).line + 1;
+        return `Field ${key} is given a value of another type in line ${line}: ${first.message}`;
+      }
+    }
+  }
+
+  private filesOf(cls: ts.ClassDeclaration) {
+    return new Set([...this.lineage(cls).map((c) => c.getSourceFile()), ...this.roots]);
   }
 
   private places(cls: ts.ClassDeclaration, key: string) {
-    const files = new Set([...this.lineage(cls).map((c) => c.getSourceFile()), ...this.roots]);
-    return [...files].flatMap((file) => placesOf(file).get(key) ?? []);
+    return [...this.filesOf(cls)].flatMap((file) => placesOf(file).get(key) ?? []);
   }
 
   // How to settle that the class of a receiver is unknown.
@@ -1338,8 +1347,8 @@ export class Methods {
   // classes, or undefined if they are unknown.
   private classesOf(object: ts.Expression): ts.ClassLikeDeclaration[] | undefined {
     const all: ts.ClassLikeDeclaration[] = [];
-    for (const { types, cls, literal, inferred } of this.origins(object)) {
-      const found = inferred ? undefined : cls ? [cls] : types ? this.typeClasses(types) : literal && [];
+    for (const { types, cls, literal } of this.origins(object)) {
+      const found = cls ? [cls] : types ? this.typeClasses(types) : literal && [];
       if (!found) return;
       all.push(...found);
     }
@@ -1363,8 +1372,7 @@ export class Methods {
     const kind = literalKinds.get(ts.isLiteralTypeNode(type) ? type.literal.kind : type.kind);
     if (kind) return kind;
     if (elementType(type)) return 'Array';
-    // A type that TypeScript inferred has no parent, and the file need not know its name.
-    if (!ts.isTypeReferenceNode(type) || !ts.isIdentifier(type.typeName) || !type.parent) return;
+    if (!ts.isTypeReferenceNode(type) || !ts.isIdentifier(type.typeName)) return;
     return this.kindOfName({ file: type.getSourceFile(), name: type.typeName.text });
   }
 
@@ -1390,9 +1398,18 @@ export class Methods {
     return types.some((type) => typeof this.kindOf(type) === 'object');
   }
 
+  /** Whether a type names a class or a built-in object, such as an array. */
+  private namesObject(types: Member[]) {
+    return types.some((type) => {
+      const kind = this.kindOf(type);
+      return !!kind && !(typeof kind === 'string' && primitive.has(kind));
+    });
+  }
+
   // Whether the declared type or the class of a value is certainly outside the
   // declared type of its field. A literal is no instance of a class, even if it
-  // has the same members.
+  // has the same members. Projections judge null and undefined in a field for an
+  // object where they read the field.
   private clashes(declared: Member[], { types, cls, literal }: Origin): boolean {
     const kinds = declared.map((m) => this.kindOf(m));
     if (!kinds.every(Boolean)) return false;
@@ -1402,20 +1419,16 @@ export class Methods {
         typeof k === 'string' || typeof kind === 'string' ? k === kind : this.related(kind, k as ts.ClassDeclaration),
       );
     if (cls) return outside(cls);
-    const refused = (kind: ts.ClassDeclaration | string | undefined, value: Member | ts.Expression) =>
-      outside(kind) || (kinds.includes(kind) && !declared.some((m, i) => kinds[i] === kind && admits(m, value)));
+    if (literal) return !(isAbsent(literal) && this.namesObject(declared)) && outside(literalKind(literal) ?? 'object');
     const element = (type: Member) => (typeof type === 'string' ? undefined : elementType(type));
     const elements = declared.map(element).filter((type) => !!type);
-    const misplaced = (items: Origin[]) =>
-      elements.length > 0 && items.some((item) => elements.every((e) => this.clashes(unionMembers(e), item)));
-    if (literal)
-      return (
-        refused(literalKind(literal) ?? 'object', literal) ||
-        (ts.isArrayLiteralExpression(literal) && literal.elements.some((e) => misplaced(this.origins(e))))
-      );
-    return certain(types ?? []).some((type) => {
+    return !!types?.some((type) => {
       const own = element(type);
-      return refused(this.kindOf(type), type) || (!!own && misplaced([{ types: unionMembers(own) }]));
+      const items = own && { types: unionMembers(own) };
+      return (
+        (typeof type !== 'string' && outside(this.kindOf(type))) ||
+        (!!items && elements.length > 0 && elements.every((e) => this.clashes(unionMembers(e), items)))
+      );
     });
   }
 
@@ -1426,6 +1439,7 @@ export class Methods {
     if (kind) return kind === 'number';
     if (!ts.isTypeReferenceNode(type) || type.typeArguments) return false;
     const ref = namedType(type);
+    if (typeParameter(type)) return members === 'some';
     return !!ref && this.numericName(ref, members, seen);
   }
 
@@ -1456,87 +1470,44 @@ export class Methods {
   // Whether a name that is no class and no type of its file is a numeric constant or a numeric type. A module that the
   // file imports can show that, also if it is another name that the file imports from there.
   private shownNumber({ file, name }: ClassRef, type: ts.TypeNode | undefined, seen: readonly ts.Node[]): boolean {
-    const shows = (module: ts.Expression, exported: string) => {
-      if (!ts.isStringLiteral(module) || !relativeModule.test(module.text)) return false;
-      const path = resolve(dirname(file.fileName), module.text);
-      if (this.known(() => this.exportedNumber(path, exported, new Set([file.fileName])))) return true;
-      const target = this.known(() => this.load(path));
-      return (
-        !!target &&
-        !!typedef({ file: target, name: exported }) &&
-        this.numericName({ file: target, name: exported }, 'every', seen)
+    const shows = (from: ts.SourceFile, module: ts.Expression | undefined, name: string, paths: string[]): boolean => {
+      if (!module || !ts.isStringLiteral(module) || !relativeModule.test(module.text)) return false;
+      const path = resolve(dirname(from.fileName), module.text);
+      const target = paths.includes(path) ? undefined : this.known(() => this.load(path));
+      if (!target) return false;
+      const ref = { file: target, name };
+      if (typedef(ref)) return this.numericName(ref, 'every', seen);
+      if (this.known(() => this.exportedNumber(path, name, new Set([from.fileName])))) return true;
+      return target.statements.some(
+        (s) => ts.isExportDeclaration(s) && !s.exportClause && shows(target, s.moduleSpecifier, name, [...paths, path]),
       );
     };
     return this.consult(() => {
       if (type) {
         const { argument, qualifier } = ts.isImportTypeNode(type) ? type : {};
-        const module = argument && ts.isLiteralTypeNode(argument) ? argument.literal : undefined;
-        return !!module && !!qualifier && shows(module as ts.Expression, qualifier.getText());
+        const module = argument && ts.isLiteralTypeNode(argument) ? (argument.literal as ts.Expression) : undefined;
+        return !!qualifier && shows(file, module, qualifier.getText(), []);
       }
-      if (this.known(() => this.moduleNumber(file, name, new Set([file.fileName]), new Set()))) return true;
-      if (file.statements.some((s) => isEnumValue(s) && (s as ts.ModuleDeclaration).name.text === name)) return true;
+      if (file.statements.some((s) => ts.isModuleDeclaration(s) && s.name.text === name && isEnumValue(s))) return true;
       const imports = [...file.statements.filter(ts.isImportDeclaration), ...importTags(file)].map((node) => {
         const bindings = node.importClause?.namedBindings;
         const names = bindings && ts.isNamedImports(bindings) ? [...bindings.elements] : [];
         return { module: node.moduleSpecifier, item: names.find((item) => item.name.text === name) };
       });
       const own = imports.find(({ item }) => item);
-      if (own) return shows(own.module, (own.item!.propertyName ?? own.item!.name).text);
+      if (own) return shows(file, own.module, (own.item!.propertyName ?? own.item!.name).text, []);
+      if (this.known(() => this.moduleNumber(file, name, new Set([file.fileName]), new Set()))) return true;
       return (
         !this.imported({ file, name }) &&
         !this.bound({ file, name }) &&
-        imports.some(({ module }) => shows(module, name))
+        imports.some(({ module }) => shows(file, module, name, []))
       );
     });
   }
 
-  // What TypeScript finds out about a value, or about the one that a pattern or a loop assigns to a target. It knows
-  // the names of the file, so this says nothing about an object with a named type.
-  private evident(node: ts.Expression, target = false): Origin[] {
-    const type = this.checked?.typeOf(node, target);
-    if (!type) return [{}];
-    return unionMembers(type).map((member) => {
-      if (typeof member !== 'string' && ts.isTypeLiteralNode(member) && member.members.length)
-        return { literal: ts.factory.createObjectLiteralExpression() };
-      return this.kindOf(member) ? { types: [member] } : {};
-    });
-  }
-
-  // Where the values that an expression may produce come from.
-  private origins(node: ts.Expression, seen?: ReadonlySet<ts.Node>): Origin[] {
-    const sources = this.sourcesOf(node, seen);
-    if (ts.isIdentifier(node) && sources.some(({ types }) => types)) {
-      // A check of a variable may leave only literals, as in `if (mode === 'a') this.mode = mode`.
-      const shown = this.evident(node);
-      if (shown.every(({ types }) => types?.every(isLiteralType))) return shown;
-    }
-    return sources.flatMap((origin) => {
-      const { types, cls, literal } = origin;
-      if (!types) {
-        if (cls || literal) return origin;
-        // A field without a declared type may be set elsewhere before it is read.
-        const field = ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node);
-        return this.evident(node).map((own) => ({ ...(field && absentOnly(own) ? {} : own), inferred: true }));
-      }
-      if (types.every((type) => this.kindOf(type))) return origin;
-      return [origin, ...this.evident(node).filter((own) => own.types ?? own.literal)];
-    });
-  }
-
-  // The null and undefined of a declared type that a stored value may still be. A check may have excluded them, which
-  // TypeScript knows, unless the type has a name of another file.
-  private absent(value: ts.Expression, origins: Origin[]): Origin[] {
-    const nothing = origins.flatMap(({ types }) => types?.filter((type) => typeof type === 'string') ?? []);
-    if (!nothing.length) return [];
-    const found = this.evident(value);
-    if (found.every((own) => own.types ?? own.literal)) return found.filter(absentOnly);
-    const parent = ts.isIdentifier(value) ? bindingOf(value)?.parent : undefined;
-    const direct = !arms(value) && (!parent || ts.isParameter(parent)) && !usedElsewhere(value);
-    return direct ? nothing.map((type) => ({ types: [type] })) : [];
-  }
-
-  // `seen` stops at a value that depends on itself.
-  private sourcesOf(node: ts.Expression, givenSeen: ReadonlySet<ts.Node> = new Set()): Origin[] {
+  // Where the values that an expression may produce come from. `seen` stops at
+  // a value that depends on itself.
+  private origins(node: ts.Expression, givenSeen: ReadonlySet<ts.Node> = new Set()): Origin[] {
     let seen = givenSeen;
     const cast = castType(node);
     if (cast && !anyType(cast)) return [typed(cast)];
@@ -1560,19 +1531,7 @@ export class Methods {
     if (ts.isNewExpression(node)) return [this.created(node)];
     if (ts.isCallExpression(node)) return this.callOrigins(node, seen);
     if (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) return this.fieldOrigins(node, seen);
-    if (ts.isBinaryExpression(node) && /^\+=?$/.test(node.operatorToken.getText())) {
-      const kinds = [node.left, node.right]
-        .flatMap((side) => this.origins(side, seen))
-        .flatMap(({ types, literal }) =>
-          types ? types.map((type) => this.kindOf(type)) : [literal && literalKind(literal)],
-        );
-      const sum = kinds.includes('string')
-        ? syntax.StringKeyword
-        : kinds.every((kind) => ['number', 'boolean', 'null', 'undefined'].includes(kind as string)) &&
-          syntax.NumberKeyword;
-      if (sum) return [{ types: [keyword(sum)] }];
-    }
-    return [notNumber(node) || ts.isNumericLiteral(node) || divides(node) ? { literal: node } : {}];
+    return [notNumber(node) || ts.isNumericLiteral(node) ? { literal: node } : {}];
   }
 
   // The values of the left side that a logical operator lets through.
@@ -1618,8 +1577,6 @@ export class Methods {
     if (type) {
       // A default takes the place of undefined.
       const types = unionMembers(type).filter((member) => member !== 'undefined' || !parent.initializer);
-      const optional = ts.isParameter(parent) && ts.getJSDocParameterTags(parent).some((tag) => tag.isBracketed);
-      if (optional && !parent.initializer) types.push('undefined');
       return [ts.isVariableDeclaration(parent) ? typed(type) : { types }];
     }
     rejectLostValueType(name);
@@ -1707,8 +1664,8 @@ export class Methods {
 
   private owners(object: ts.Expression, seen: ReadonlySet<ts.Node>) {
     const all: ts.ClassLikeDeclaration[] = [];
-    for (const { types, cls, inferred } of this.origins(object, seen)) {
-      const found = inferred ? undefined : cls ? [cls] : types && this.typeClasses(types);
+    for (const { types, cls } of this.origins(object, seen)) {
+      const found = cls ? [cls] : types && this.typeClasses(types);
       if (!found) return;
       all.push(...found);
     }
@@ -1732,10 +1689,6 @@ export class Methods {
       return this.origins(node.expression, seen).flatMap(({ types }) =>
         (types ?? ['null' as const]).map((type) => {
           const element = typeof type === 'string' ? undefined : elementType(type);
-          // TypeScript reads `Array<number, string>` as an array of numbers.
-          const tuple =
-            typeof type !== 'string' && ts.isTypeReferenceNode(type) && (type.typeArguments?.length ?? 0) > 1;
-          if (tuple && this.kindOf(type) === 'Array') return { types: [], inferred: true };
           return element ? typed(element) : {};
         }),
       );
@@ -1880,6 +1833,48 @@ export class Methods {
   }
 }
 
+// Whether a type is a parameter that a `@template` tag around it declares.
+function typeParameter(type: Member) {
+  const declares = (tag: ts.JSDocTag) =>
+    ts.isJSDocTemplateTag(tag) && tag.typeParameters.some(({ name }) => name.text === (type as ts.TypeNode).getText());
+  return typeof type !== 'string' && !!ts.findAncestor(type, (node) => ts.getJSDocTags(node).some(declares));
+}
+
+// Whether the solver checks the stores in the class member or function around a node.
+function hasContract(node: ts.Node) {
+  const member = ts.findAncestor(node, (n) => ts.isClassElement(n) || ts.isFunctionDeclaration(n));
+  return !!member && hasContractTag(member);
+}
+
+// Whether a numeric literal is outside an integer type.
+function excludes(type: Member, value: ts.Expression) {
+  const domain = typeof type === 'string' ? undefined : integerDomain(jsdocNumericName(type));
+  const negative = ts.isPrefixUnaryExpression(value) && value.operator === ts.SyntaxKind.MinusToken;
+  const literal = negative ? value.operand : value;
+  if (!ts.isNumericLiteral(literal)) return false;
+  const number = Number(literal.text) * (negative ? -1 : 1);
+  return !!domain && !(Number.isInteger(number) && domain.min <= number && number <= domain.max);
+}
+
+// Finds the errors in the code around a store, or where a variable that this code uses gets a wrong value.
+function misfitIn(node: ts.Node) {
+  let whole = node;
+  while (!ts.isStatement(whole.parent) && !ts.isFunctionLike(whole.parent) && !ts.isClassLike(whole.parent))
+    whole = whole.parent;
+  const ranges = [whole];
+  if (ts.isForOfStatement(whole.parent)) ranges.push(whole.parent.expression);
+  const visit = (inner: ts.Node): void => {
+    const binding = ts.isIdentifier(inner) && bindingOf(inner);
+    if (binding)
+      for (const use of namesOf(inner.getSourceFile()).get(inner.text)!)
+        if (use === binding || (bindingOf(use) === binding && changed(use)))
+          ranges.push(ts.isParameter(use.parent) ? use.parent : use);
+    ts.forEachChild(inner, visit);
+  };
+  visit(whole);
+  return ({ start, end }: Misfit) => ranges.some((range) => range.getStart() <= start && end <= range.end);
+}
+
 function numericExpression(node: ts.Expression | undefined): string {
   if (!node) throw new Error('Expected a closed numeric import');
   if (ts.isNumericLiteral(node)) return node.getText();
@@ -1887,7 +1882,7 @@ function numericExpression(node: ts.Expression | undefined): string {
   if (ts.isParenthesizedExpression(node)) return numericExpression(node.expression);
   if (ts.isPrefixUnaryExpression(node) && node.operator === ts.SyntaxKind.MinusToken)
     return '(-' + numericExpression(node.operand) + ')';
-  if (ts.isBinaryExpression(node) && ['+', '-', '*', '/'].includes(node.operatorToken.getText()))
+  if (ts.isBinaryExpression(node) && ['+', '-', '*', '/', '<<', '|'].includes(node.operatorToken.getText()))
     return (
       '(' +
       numericExpression(node.left) +

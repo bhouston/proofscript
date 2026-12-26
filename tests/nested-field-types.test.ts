@@ -335,8 +335,6 @@ test.each([
   ['parameter', '\n/** @param {Array<number>} v */\nset(v) { this.a = v; }', 'v'],
   ['readonly array', '\n/** @param {ReadonlyArray<number>} v */\nset(v) { this.a = v; }', 'v'],
   ['typed array', '\n/** @param {Float32Array} v */\nset(v) { this.a = v; }', 'v'],
-  ['object', '\n/** @param {Object} v */\nset(v) { this.a = v; }', 'v'],
-  ['alias', '\n/** @param {P} v */\nset(v) { this.a = v; }', 'v'],
   ['outer parameter', '\n/** @param {string} v */\nset(v) { const f = () => { this.a = v; }; f(); }', 'v'],
   ['default', 'set(v = [1, 2]) { this.a = v; }', 'v'],
   [
@@ -362,7 +360,7 @@ test.each([
   ['new local', 'set() { const w = new B(); this.a = w; }', 'w'],
   ['alias of this', `set(v) { const self = this; self.a = ${typedArray} (v); }`, '(v)'],
   ['parameter of the class', `\n/** @param {A} b */\nset(b, v) { b.a = ${typedArray} (v); }`, '(v)'],
-  ['addition', '\n/** @param {string} v */\nset(v) { this.a += v; }', 'this.a += v'],
+  ['addition', '\n/** @param {string} v */\nset(v) { this.a += v; }', 'v'],
   ['Object.assign', '\n/** @param {string} v */\nset(v) { Object.assign(this, { a: v }); }', 'v'],
 ])('does not store a value of another type in a number: %s', async (_, members, value) => {
   const start = members.startsWith('constructor') ? 'a = 0;\n' : zero;
@@ -373,6 +371,17 @@ test.each([
     const code = cls((type || start) + (type && start === zero ? 'constructor() {}\n' : '') + members) + more;
     expect(await check(code)).toMatchObject({ verified: [], messages: [holds(value, !!type)] });
   }
+});
+
+test.each([
+  ['object', '\n/** @param {Object} v */\nset(v) { this.a = v; }'],
+  ['alias', '\n/** @param {P} v */\nset(v) { this.a = v; }'],
+  ['async function', 'set() { this.a = later(); }'],
+])('takes the type error of TypeScript for a value: %s', async (_, members) => {
+  const more = '/** @typedef {{x: number}} P */\nasync function later() { return 1; }\n';
+  const code = cls('\n/** @type {number} */\na = 0;\n' + members) + more;
+  const message = expect.stringContaining('Field a is given a value of another type');
+  expect(await check(code)).toMatchObject({ verified: [], messages: [message] });
 });
 
 test.each([
@@ -503,7 +512,6 @@ test.each([
   ['a difference', 'set(v) { this.a -= v; }'],
   ['a mention', 'set() { this.a; }'],
   ['wrapper type', '\n/** @param {Number} v */\nset(v) { this.a = v; }'],
-  ['async function', 'set() { this.a = later(); }'],
   ['function without a type', 'set() { this.a = bare(); }'],
   ['missing import', 'set() { this.a = gone(); }'],
   ['missing method', 'set() { this.a = this.gone(); }'],
@@ -517,9 +525,7 @@ test.each([
   ['field of a nested class', 'set() { this.a = 0; { class Q { f() { return this.x; } } } }'],
   ['descriptor without a value', `set() { Object.defineProperties(this, { a: { writable: true } }); }`],
 ])('accepts a stored value that fits or is unknown: %s', async (_, members) => {
-  const more =
-    other +
-    'async function later() { return 1; }\nfunction bare() { return 1; }\nclass E { x; }\nconst L = class { x = 1; };\n';
+  const more = other + 'function bare() { return 1; }\nclass E { x; }\nconst L = class { x = 1; };\n';
   const code = "import { gone } from './gone.js';\n" + quick(cls(zero + members)) + more;
   expect(await check(code)).toMatchObject({ verified: ['A.m'], messages: [] });
 });

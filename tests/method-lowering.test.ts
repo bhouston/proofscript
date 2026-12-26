@@ -874,7 +874,12 @@ test.each([
   ['a write of this', same, 'this = other; return this;', 'Expected a field'],
   ['a replaced const', same, 'const o = this; o = other; return this;', 'Expected a let local'],
   ['a replaced parameter', same, 'other = this; return this;', 'Expected a let local'],
-  ['a number and an object', same, 'this.scale = 1 + other; return this;', 'Expected float64, got object'],
+  [
+    'a number and an object',
+    same,
+    'this.scale = 1 + other; return this;',
+    'Field scale is given a value of another type',
+  ],
   ['a negated object', same, 'this.scale = -other; return this;', 'Objects support only === and !=='],
   ['an optional call', same, 'this.rescale?.(1); return this;', 'Unsupported call'],
   ['an unknown function', same, 'this.scale = Math.half(k); return this;', 'Unsupported library method Math.half'],
@@ -886,7 +891,7 @@ test.each([
     'a value of another class',
     same,
     'this.link = this.elements; return this;',
-    'Field link is declared as Pair|null but holds',
+    'Field link is given a value of another type',
   ],
   ['a returned null', same, 'return null;', 'Expected the declared class'],
   ['a write of a const', same, 'const c = 1; c = 2; return this;', 'Assignment only supported for let locals'],
@@ -909,7 +914,7 @@ test.each([
     'a read of a local without a value',
     same,
     'let c; this.scale = c; return this;',
-    'Field scale holds c, which is not',
+    'Field scale is given a value of another type',
   ],
   ['a local that needs itself', same, 'let c; c = c + 1; return this;', 'Unknown or unsupported variable'],
   ['an update of a local without a value', same, 'let c; c += 1; return this;', 'Assignment only supported for let'],
@@ -1120,7 +1125,7 @@ let changing = 5;
     ['this.x = S;', 'Expected a closed numeric import'],
     ['this.x = changing;', "Unknown or unsupported variable 'changing'"],
     ['this.x = list[1];', 'Expected float64, got undefined'],
-    ['this.x = list.at(0);', 'Field x holds p.x, which is not a number'],
+    ['this.x = list.at(0);', 'The code list.at in line'],
     ['five = 6;', 'Assignment only supported for let locals'],
     ['K = 6;', 'Assignment only supported for let locals'],
   ])('rejects %s', async (body, message) => {
@@ -2672,6 +2677,8 @@ describe('a chained assignment', () => {
       'this.count = o.count = o.count + 1; return true;',
       'Postcondition failed',
     ],
+    ['a numeric type on the right', '@ensures true', 'this.count = this.byte = 256; return true;', 'uint8'],
+    ['a numeric type on the left', '@ensures true', 'this.byte = this.count = 256; return true;', 'uint8'],
   ])('rejects: %s', async (_, rule, body, message) => {
     expect(JSON.stringify(await check(source(rule, body), 'Cart.run'))).toContain(message);
   });
@@ -2715,13 +2722,7 @@ describe('a field that is counted up or down', () => {
     );
   });
   test.each([
-    [
-      'a string becomes a number',
-      'this.label++; return true;',
-      'Field label is declared as string but holds this.label++',
-    ],
-    ['a numeric type on the right', 'this.count = this.byte = 256; return true;', 'uint8 but holds 256'],
-    ['a numeric type on the left', 'this.byte = this.count = 256; return true;', 'uint8 but holds this.count = 256'],
+    ['a string becomes a number', 'this.label++; return true;', 'Field label is given a value of another type'],
     ['the value of an update', 'return this.count++ > 0;', 'Unsupported ++ as a value'],
     ['an accessor', 'this.price--; return true;', 'Accessor Cart.price cannot be written'],
   ])('stays unsupported: %s', async (_, body, message) => {
@@ -2916,6 +2917,11 @@ class Counter {
   indirect() {
     this.add(1);
   }
+  /** @return {void}
+   * @ensures true */
+  unlink() {
+    this.next = this.link;
+  }
   /**
    * @param {int} k
    * @return {boolean}
@@ -3083,21 +3089,24 @@ describe('a loop that writes fields', () => {
       `let c = this; ${times('', 'c = c.link;')}`,
       'The object can be null',
     ],
+    // Without these checks, a field would hold a value that its type excludes.
+    [
+      'null in a field of another type without a loop',
+      '@ensures true',
+      'this.next = this.link;',
+      'The value can be null',
+    ],
+    ['null in a field of another type', '@ensures true', times('', 'this.next = this.link;'), 'The value can be null'],
+    [
+      'such a write before the loop',
+      '@ensures true',
+      `this.next = this.link; ${times('', 'this.next = this;')}`,
+      'The value can be null',
+    ],
+    ['such a write in a called method', '@ensures true', times('', 'this.unlink();'), 'The value can be null'],
   ])('rejects %s', async (_, contract, body, message) => {
     const failure = await check(counter(contract, body + ' return this;'), 'Counter.run');
     expect(failure).toMatchObject({ message });
-  });
-
-  // Otherwise a field would hold a value that its type excludes.
-  test.each([
-    ['without a loop', 'this.next = this.link;', ''],
-    ['in a loop', times('', 'this.next = this.link;'), ''],
-    ['before the loop', `this.next = this.link; ${times('', 'this.next = this;')}`, ''],
-    ['in another method', times('', 'this.unlink();'), '/** @return {void} */ unlink() { this.next = this.link; }'],
-  ])('rejects null in a field of another type %s', async (_, body, members) => {
-    await expect(check(counter('@ensures true', body + ' return this;', members), 'Counter.run')).rejects.toThrow(
-      'Field next is declared as Counter but holds this.link',
-    );
   });
 
   test('a counterexample has the fields at the start of the iteration', async () => {

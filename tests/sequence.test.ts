@@ -200,7 +200,6 @@ test.each([
 const failed = 'Postcondition failed';
 const broken = 'The constructor of Queue does not establish the class invariant';
 const called = 'Precondition failed calling Lists.add';
-const undeclared = 'Field xs is an array but has the element {v:1}, which has another type. Declare one type';
 const uint32 = 'Type invariant failed: uint32';
 const ordinary = 'Type invariant failed: writableRanges';
 test.each([
@@ -230,7 +229,7 @@ test.each([
     'The field #contents can have no value at entry',
   ],
   ['holes in a new array', [...room, '@ensures true'], 'this.xs = []; this.xs.length = 1; this.add();', called],
-  ['an array that is not declared', ['@ensures true'], 'this.xs.push({v:1});', undeclared],
+  ['an array that is not declared', ['@ensures true'], 'this.xs.push({v:1});', 'Expected an object with a known class'],
 ])('finds the error with %s', async (_, tags, body, message) => {
   const report = await check(marked(lists(tags, 'run()', body, add)));
   expect(report.verified).not.toContain('Lists.run');

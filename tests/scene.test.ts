@@ -132,5 +132,5 @@ test.each([
   expect(code).not.toBe(source);
   const report = await check(code);
   expect(report.verified).toEqual([]);
-  expect(report.diagnostics[0]?.message).toMatch(/^A @fixed |^Field x holds x, which is not a number/);
+  expect(report.diagnostics[0]?.message).toMatch(/^A @fixed |^Field x is given a value of another type/);
 });
