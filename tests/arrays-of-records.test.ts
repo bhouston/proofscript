@@ -644,7 +644,7 @@ test.each([
 });
 
 const element = 'Expected an element of an array of objects. To return a new object';
-const array = 'Expected an array of objects by name, filter or slice on one, or a call that returns one';
+const array = 'Expected an array of objects by name, filter or slice on one, a call that returns one, or []';
 test.each([
   ['S', 'return { a: 1, b: 2 };', element],
   ['S', 'return p;', element],
@@ -652,6 +652,11 @@ test.each([
   ['{ readonly x: int }', 'return items[0].pos;', 'Return a fresh object literal'],
   ['Pos', 'return items[0].pos;', element],
   ['readonly S[]', 'return [xs[0]];', array],
+  ['readonly S[] | undefined', 'return [];', 'Expected bigint, number, boolean or string beside undefined'],
+  ['Many<S>', 'return xs;', 'An alias with type parameters is unsupported here'],
+  ['{ readonly a: int; readonly b: int } | undefined', 'return { a: 1, b: 2 };', '{ readonly ok: false }'],
+  ['{ readonly a: int; readonly b: int } | null', 'return null;', 'a bare false ok tag'],
+  ['int', 'return xs.filter((x) => x.a > 1).slice(1).length;', 'Give this array a name'],
   ['readonly S[]', 'return [...xs];', array],
   ['readonly S[]', 'return xs.map((x) => x);', array],
   ['S | null', 'return xs.length > 0 ? xs[0] : null;', 'Expected bigint, number, boolean or string beside null'],
@@ -668,10 +673,98 @@ test.each([
   const report = await check(`interface Pos { readonly x: int }
 interface Wide { readonly a: int; readonly extra?: int }
 interface G { get x(): int; readonly y: int }
+type Many<T> = readonly T[];
 function last(xs: readonly S[]): S | undefined { return xs.length > 0 ? xs[xs.length - 1] : undefined; }
 export function f(xs: readonly S[], items: readonly Item[], getters: readonly G[], p: S): ${result} { ${body} }`);
   expect(report.verified).not.toContain('f');
   expect(report.diagnostics.map((d) => d.message).join('\n')).toContain(message);
+});
+
+/** The name of each function says whether its contract is true. */
+test('a function that returns elements can declare the type in other ways or leave it out', async () => {
+  const maybe = '{ readonly a: int; readonly b: int } | undefined';
+  const cases: [name: string, declared: string, type: string, ensures: string, body: string][] = [
+    ['right0', 'Many', 'Many', 'r.every((x) => x.a > 1)', 'return xs.filter((x) => x.a > 1);'],
+    ['wrong0', 'Many', 'Many', 'r.every((x) => x.a > 2)', 'return xs.filter((x) => x.a > 1);'],
+    ['right1', 'Match', 'Match', 'r === undefined || r.a > 1', 'return xs.find((x) => x.a > 1);'],
+    ['wrong1', 'Match', 'Match', 'r !== undefined', 'return xs.find((x) => x.a > 1);'],
+    ['right2', maybe, maybe, 'r === undefined || r.a > 1', 'return xs.find((x) => x.a > 1);'],
+    ['wrong2', maybe, maybe, 'r === undefined || r.a > 2', 'return xs.find((x) => x.a > 1);'],
+    ['right3', '', 'Match', 'r === undefined || r.a > 1', 'return xs.find((x) => x.a > 1);'],
+    ['wrong3', '', 'Match', 'r === undefined || r.a > 2', 'return xs.find((x) => x.a > 1);'],
+    ['right4', '', 'Many', 'r.length <= xs.length', 'return xs.slice(1);'],
+    ['wrong4', '', 'Many', 'r.length < xs.length', 'return xs.slice(1);'],
+    ['right5', '', 'S', 'r === xs[0]', "if (xs.length === 0) throw new Error('empty'); return xs[0];"],
+    ['wrong5', '', 'S', 'r === xs[0]', "if (xs.length < 2) throw new Error('short'); return xs[1];"],
+    ['right6', 'Many', 'Many', 'r.length <= xs.length', 'if (xs.length > 3) return []; return xs;'],
+    ['wrong6', 'Many', 'Many', 'r.length === xs.length', 'return xs.length > 3 ? [] : xs;'],
+  ];
+  const source = cases.map(
+    ([name, declared, type, after, body]) =>
+      `export function ${name}(xs: readonly S[])${declared && ': ' + declared} { ensures((r: ${type}) => ${after}); ${body} }`,
+  );
+  const report = await check(
+    `type Many = readonly S[];\ntype Match = (S) | undefined;\n${source.join('\n')}
+export function size(xs: readonly S[]): int { ensures((r: int) => r <= xs.length); const ys = right4(xs); return ys.length; }`,
+  );
+  expect(report.verified.filter((name) => /^(right|wrong|size)/.test(name)).toSorted()).toEqual([
+    ...cases.map(([name]) => name).filter((name) => name.startsWith('right')),
+    'size',
+  ]);
+  expect(new Set(report.diagnostics.map((d) => d.message))).toEqual(new Set(['Postcondition failed']));
+});
+
+test('filter, slice and map can run on an array without a name', async () => {
+  const xs = 'xs: readonly S[]';
+  const ns = 'ns: readonly int[]';
+  const cases: [name: string, params: string, result: string, ensures: string, body: string][] = [
+    [
+      'right0',
+      xs,
+      'readonly S[]',
+      'r.length <= 3 && r.every((x) => x.a > 1)',
+      'return xs.filter((x) => x.a > 1).slice(0, 3);',
+    ],
+    ['wrong0', xs, 'readonly S[]', 'r.length <= 2', 'return xs.filter((x) => x.a > 1).slice(0, 3);'],
+    ['right1', xs, 'S | undefined', 'r === xs[2]', 'const ys = xs.slice(1).slice(1); return ys[0];'],
+    ['wrong1', xs, 'S | undefined', 'r === xs[1]', 'const ys = (xs.slice(1)).slice(1); return ys[0];'],
+    ['right2', xs, 'readonly int[]', 'r.every((a) => a > 1)', 'return xs.filter((x) => x.a > 1).map((x) => x.a);'],
+    ['wrong2', xs, 'readonly int[]', 'r.length === xs.length', 'return xs.filter((x) => x.a > 1).map((x) => x.a);'],
+    ['right3', ns, 'int', 'r <= 2', 'const ks = ns.filter((n) => n > 1).map((n) => -n).slice(0, 2); return ks.length;'],
+    ['wrong3', ns, 'int', 'r <= 1', 'const ks = ns.filter((n) => n > 1).map((n) => -n).slice(0, 2); return ks.length;'],
+    ['right4', ns, 'readonly int[]', 'r.every((n, i) => n > i)', 'return ns.slice(0, 1).filter((n, i) => n > i);'],
+    ['wrong4', ns, 'readonly int[]', 'r.every((n, i) => n > i)', 'return ns.slice(1).filter((n, i) => n >= i);'],
+  ];
+  const source = cases.map(
+    ([name, params, result, after, body]) =>
+      `export function ${name}(${params}): ${result} { ensures((r: ${result}) => ${after}); ${body} }`,
+  );
+  const report = await check(source.join('\n'));
+  expect(report.verified.filter((name) => /^(right|wrong)/.test(name))).toEqual(
+    cases.map(([name]) => name).filter((name) => name.startsWith('right')),
+  );
+  expect(new Set(report.diagnostics.map((d) => d.message))).toEqual(new Set(['Postcondition failed']));
+});
+
+test('a checked export runs slice in a precondition', async () => {
+  const result = await compile(
+    [
+      save(`${prelude}
+export function rest(xs: readonly S[], n: int): boolean {
+  requires(xs.slice(1).length > 1 && xs.slice(0, n).length === 2);
+  return true;
+}`),
+    ],
+    { checkedExports: true },
+  );
+  expect(result.diagnostics).toEqual([]);
+  const { rest } = await load(
+    result.outputs[0].javascript.replace(/^import .*$/m, 'const requires = () => {}, ensures = requires;'),
+  );
+  const x = { a: 1, b: 2 };
+  expect(rest([x, x, x], 2)).toBe(true);
+  expect(() => rest([x, x], 2)).toThrow('precondition failed');
+  expect(() => rest([x, x, x], 1)).toThrow('precondition failed');
 });
 
 test('JSDoc contracts work in both modes, and class methods reject the type', async () => {

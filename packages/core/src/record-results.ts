@@ -1,9 +1,9 @@
 import ts from 'typescript';
-import type { Policy } from './declared-sorts.js';
+import { aliased, arrayType, nilOf, type Policy } from './declared-sorts.js';
 import { elementSort, identities, nullable, sortParts } from './ir.js';
 import type { ArraySort, Expr, Fn, Shape, Stmt } from './ir.js';
 import type { Scope } from './loop-inference.js';
-import { iterate, sliced } from './lower-arrays.js';
+import { arrayValue, iterate, sliced, type Naming } from './lower-arrays.js';
 import {
   bindPath,
   checkFields,
@@ -28,20 +28,45 @@ type RecordResult = NonNullable<Fn['recordResult']>;
 
 /** The result type of a function that gives an element of an array of records, or an array of them. */
 export function recordResult(
-  given: ts.TypeNode | undefined,
+  node: ts.SignatureDeclaration,
+  result: ts.Type,
   checker: ts.TypeChecker,
   policy: Policy,
 ): RecordResult | undefined {
-  const elements = elementShape(given, checker, policy);
+  const type = node.type ?? ts.getJSDocReturnType(node);
+  if (!type) return inferredResult(node, result, checker, policy);
+  const elements = elementShape(type, checker, policy);
   if (elements) return { sort: elements, array: true };
-  let type = given;
-  while (type && ts.isParenthesizedTypeNode(type)) type = type.type;
-  const parts = type && ts.isUnionTypeNode(type) ? type.types : [];
+  let union: ts.TypeNode | undefined = type;
+  while (union && !ts.isUnionTypeNode(union))
+    union = ts.isParenthesizedTypeNode(union) ? union.type : aliased(union, checker);
+  const parts = union?.types ?? [];
   const others = parts.filter((part) => part.kind !== ts.SyntaxKind.UndefinedKeyword);
   const optional = others.length === 1 && parts.length === 2;
-  const element = optional ? others[0] : type;
+  let element = optional ? others[0]! : type;
+  while (ts.isParenthesizedTypeNode(element)) element = element.type;
   const shape = recordShape(element, checker, policy);
-  return shape && { sort: elementFields(shape, element!), ...(optional && { optional }) };
+  return shape && { sort: elementFields(shape, element), ...(optional && { optional }) };
+}
+
+/** The result type that TypeScript infers, where the elements of an array parameter have it. */
+function inferredResult(
+  node: ts.SignatureDeclaration,
+  result: ts.Type,
+  checker: ts.TypeChecker,
+  policy: Policy,
+): RecordResult | undefined {
+  const { null: no, undefined: optional } = nilOf(result);
+  const value = checker.getNonNullableType(result);
+  const array = checker.isArrayType(value);
+  const element = array ? checker.getTypeArguments(value as ts.TypeReference)[0] : value;
+  if (no || (array && optional)) return;
+  for (const param of node.parameters) {
+    const type = param.type ?? ts.getJSDocType(param);
+    const own = arrayType(type, checker)?.element;
+    const sort = own && checker.getTypeFromTypeNode(own) === element && elementShape(type, checker, policy);
+    if (sort) return { sort, ...(array ? { array } : optional && { optional }) };
+  }
 }
 
 /** The way to the fields of a result that has this name. One element is the only one of an array. */
@@ -65,7 +90,8 @@ function picked(
   choose: (all: string) => Expr,
 ): Stmt[] {
   const loc = location(node);
-  const [all, at] = ['#all' + node.pos, '#at' + node.pos];
+  // The calls of a chain start at one place.
+  const [all, at] = ['#all' + node.end, '#at' + node.end];
   const [element, position] = [lowering.freshCallbackBinding(), lowering.freshCallbackBinding()];
   const made: Stmt[] = [];
   const add = (own: string, elements: ArraySort, expr: Expr) => {
@@ -105,17 +131,38 @@ function created(
     return { path: resultPath(name, result, call, scope), made };
   }
   if (!ts.isPropertyAccessExpression(call.expression)) return;
-  const { expression: object, name: method } = call.expression;
-  if (!['filter', 'slice'].includes(method.text) || !ts.isIdentifier(object)) return;
-  const records = recordPath(lowering, object, scope, executable);
-  if (!records?.array) return;
+  const { expression, name: method } = call.expression;
+  if (!['filter', 'slice'].includes(method.text)) return;
+  const object = strip(expression);
+  // An array without a name gets one.
+  const source = created(lowering, object, '#part' + object.end, scope);
+  const records = source?.path ?? (ts.isIdentifier(object) && recordPath(lowering, object, scope, executable));
+  if (!records || !records.array) return;
   if (ts.isOptionalChain(call)) fail(call, 'Optional chaining is unsupported');
   const made = picked(records, name, call, scope, lowering, (all) =>
     method.text === 'slice'
       ? sliced(lowering, call, all, scope, executable)
       : iterate(lowering, call, scope, executable, all, 'number[]', 'filter', undefined, records).expr,
   );
-  return { path: { name, sort: records.sort, array: true }, made };
+  return { path: { name, sort: records.sort, array: true }, made: [...(source?.made ?? []), ...made] };
+}
+
+/** Names for the arrays of a chain, such as `xs.filter(...)` in `xs.filter(...).slice(1)`. They go in `before`. */
+export function chained(lowering: Lowering, scope: Scope, before: Stmt[]): Naming {
+  const naming: Naming = (node) => {
+    const name = '#part' + node.end;
+    const records = created(lowering, node, name, scope);
+    if (records?.path.array) {
+      before.push(...records.made);
+      return { name: firstField(records.path).name, records: records.path };
+    }
+    const array = arrayValue(lowering, node, scope, executable, undefined, false, naming);
+    if (!array) return;
+    scope.set(name, array.sort);
+    before.push({ kind: 'const', name, expr: array.expr, loc: location(node) });
+    return { name };
+  };
+  return naming;
 }
 
 /** A const for a new array of records or for the result of a call. */
@@ -133,7 +180,7 @@ export function createdLocal(lowering: Lowering, d: ts.VariableDeclaration, scop
   ];
 }
 
-/** `return undefined`, for a function that can give no element. */
+/** `return undefined`, for a function that can give no element, or `return []`. */
 export const noElement = ({ sort }: RecordResult, loc: Stmt['loc']): Stmt => ({
   kind: 'return',
   loc,
@@ -154,6 +201,7 @@ export function returnedRecords(lowering: Lowering, given: ts.Expression, scope:
   }
   const tag = !lowering.declaration.type && ts.getJSDocReturnTag(lowering.declaration);
   if (tag && ts.isObjectLiteralExpression(node)) fail(tag, literalResult);
+  if (result.array && ts.isArrayLiteralExpression(node) && !node.elements.length) return [noElement(result, loc)];
   if (result.optional && ts.isIdentifier(node) && checker.isUndefinedSymbol(checker.getSymbolAtLocation(node)!))
     return [noElement(result, loc)];
   const name = `#returned${node.pos}`;
@@ -164,8 +212,11 @@ export function returnedRecords(lowering: Lowering, given: ts.Expression, scope:
     return fail(
       node,
       result.array
-        ? 'Expected an array of objects by name, filter or slice on one, or a call that returns one'
-        : 'Expected an element of an array of objects. To return a new object, declare the return type inline with readonly fields, as in { readonly x: number }',
+        ? 'Expected an array of objects by name, filter or slice on one, a call that returns one, or []'
+        : 'Expected an element of an array of objects. To return a new object, declare the return type inline with readonly fields, as in ' +
+            (result.optional
+              ? '{ readonly ok: true; readonly x: number } | { readonly ok: false }'
+              : '{ readonly x: number }'),
     );
   const { array, index } = path;
   if (!array) {

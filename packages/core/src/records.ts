@@ -102,6 +102,8 @@ export function recordFields(
   const tagged = ts.isUnionTypeNode(type);
   const arms = tagged ? type.types : [type];
   if (!arms.some(ts.isTypeLiteralNode)) return;
+  // An element of an array, or none. See `recordResult`.
+  if (tagged && arms.some((arm) => arm.kind === ts.SyntaxKind.UndefinedKeyword)) return;
   if (tagged && arms.length !== 2) fail(type, 'Expected two record variants');
   const fields: Field[] = [];
   const tags = new Set<boolean>();
