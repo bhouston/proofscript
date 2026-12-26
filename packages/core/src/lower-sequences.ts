@@ -30,8 +30,11 @@ export const lengthField = fields.length;
 type Key = keyof typeof fields;
 export type Slot = (key: Key, declared: Omit<HeapField, 'name'>) => void;
 
-/** The paths of the fields that the preconditions in a body declare as arrays of records and as their capacities. */
-export function sequencePaths(body: ts.Block, checker: ts.TypeChecker) {
+/**
+ * The paths of the fields that the preconditions in a body declare as arrays of records and as their capacities.
+ * `stored` gives the path of the field behind a getter.
+ */
+export function sequencePaths(body: ts.Block, checker: ts.TypeChecker, stored: (path: string) => string) {
   const arrays = new Set<string>();
   const capacities = new Set<string>();
   // Only a condition that always holds declares something.
@@ -41,8 +44,8 @@ export function sequencePaths(body: ts.Block, checker: ts.TypeChecker) {
       [node.left, node.right].forEach(visit);
     if (!node || !ts.isCallExpression(node) || !declarations.includes(marker(checker, node)!)) return;
     const [array, capacity] = node.arguments;
-    if (array) arrays.add(array.getText());
-    if (capacity) capacities.add(capacity.getText());
+    if (array) arrays.add(stored(array.getText()));
+    if (capacity) capacities.add(stored(capacity.getText()));
   };
   for (const node of body.statements)
     if (ts.isExpressionStatement(node) && ts.isCallExpression(node.expression))
