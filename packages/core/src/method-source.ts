@@ -21,8 +21,6 @@ export class MethodSources {
   private readonly files = new WeakMap<ts.SourceFile, MethodSource>();
   /** Library types that the rejected methods use. */
   readonly unmodeled = new Set<string>();
-  /** Why objects may inherit more than the language says, if other code of the program changes a prototype. */
-  inherited?: string;
   private readonly copies = new WeakMap<ts.SourceFile, MethodSource>();
   private readonly shared = new Map<string, ts.SourceFile | undefined>();
 

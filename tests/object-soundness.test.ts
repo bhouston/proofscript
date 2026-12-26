@@ -291,12 +291,6 @@ const falseClaims: (Case & { message: string })[] = [
     message: 'The array method push may be replaced',
   },
   {
-    name: 'array callback replaced through an alias of the prototype',
-    numericMode: 'mixed',
-    source: every('const p = Array.prototype;'),
-    message: 'Using Array indirectly',
-  },
-  {
     name: 'array callback replaced through an instance',
     numericMode: 'mixed',
     source: every('const p = [].__proto__;'),

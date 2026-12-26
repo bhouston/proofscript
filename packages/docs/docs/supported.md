@@ -29,7 +29,7 @@ The difference matters. A default check fails if any function in the file is uns
 | `--gen-tests`                         | Exported functions                                                   | Exported class methods                                                     |
 | Solver time per query                 | 3 seconds                                                            | 10 seconds                                                                 |
 
-`--isolated` looks for code elsewhere in the file that replaces a built-in or a method, but [assumes that some unusual forms do not occur](verification.md#changes-that-the-search-does-not-find).
+Both modes reject code that [names a built-in, a prototype or a method and changes it](verification.md#changes-to-built-ins-prototypes-and-methods), and assume that nothing else changes one.
 
 ## Code that is not checked
 
@@ -46,12 +46,11 @@ A contract on such code is always an error. In a `.rts` file, every declaration 
 
 These problems reject every function of the file, and of the files that it is connected to by imports: TypeScript errors, contract tags with a mistake, unsupported imports, CommonJS, [`eval`](unsupported.md#eval-and-function) and [`with`](unsupported.md#with). One run lists them together with the other unsupported statements, and the report counts the functions that were not checked.
 
-Code that is not checked can still change what a proof relies on, so RattleScript looks for direct changes in it, and in every file that runs with it:
+Code that is not checked can still change what a proof relies on. RattleScript looks for statements that name what they change, in this code and in the files that imports connect to it:
 
-- If it may replace a built-in object, as `Math.max = f`, `Object.assign(Math, mine)` or `const m = Math` can, functions that use a built-in object are errors. So are they if it takes a constructor from a value, as in `x.constructor.assign(a, b)`. `new x.constructor(x)`, `x.constructor.name`, comparisons, `switch (x.constructor)` and members that no built-in constructor has, as in `x.constructor.toJSON(x)`, are accepted, also through a `const` in a function.
-- If it writes a property called `every`, functions that read or call a member of that name are errors.
-- If it passes on a built-in constructor, a prototype or the global object, as `mixin(Array, mine)`, `extend(window, mine)` and `Object.getPrototypeOf(x)` can, writes in every file count. Functions that use a built-in object, or read a field that a record can leave out, are errors if some file writes a key that is known only at run time, or a member such as `exec` that built-in objects have. `xs.map(Number)`, `x instanceof Map` and `new Map()` pass nothing on.
-- If it passes on or stores a class with contracts or its prototype, as `mixin(Counter, [Loud])` and `container.register(Counter)` do, the methods of that class are errors. So are the methods of a class with contracts in a file that uses methods or getters of a class that is changed or passed on in this way. Creating objects, `instanceof`, `extends`, `Object.freeze(Counter)`, calls of static methods and exports are accepted.
+- If it changes a built-in object, as `Math.max = f` and `Object.assign(Math, mine)` do, functions that use a built-in object are errors.
+- If it writes a property called `every`, functions that read or call a built-in member of that name are errors.
+- If it changes a class, as `Counter.prototype.next = f` and `Object.assign(Counter.prototype, methods)` do, the methods of that class are errors. So are the methods of a class with contracts in a file that uses methods or getters of the changed class.
 - If it has a subclass that overrides a method, as in `class Loud extends Counter { get() { return -7; } }`, checked methods that call `get` on a `Counter` are errors. A subclass that only adds other members is accepted.
 - If it gives a checked function another value, as in `(clamp as any) = other`, that function is an error.
 
@@ -59,7 +58,7 @@ Code that is not checked can still change what a proof relies on, so RattleScrip
 clamp.ts:12:10  Math may be replaced by code that is not checked, at patch.ts:3. Shadowed intrinsics are unsupported. This may replace Math or one of its members
 ```
 
-This search cannot find every change. [Changes that the search does not find](verification.md#changes-that-the-search-does-not-find) lists the code that it misses.
+Every other change is assumed not to happen. [Changes to built-ins, prototypes and methods](verification.md#changes-to-built-ins-prototypes-and-methods) has the complete list.
 
 ## Imports and exports
 
