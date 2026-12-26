@@ -6,6 +6,7 @@ import { returnType } from './accessors.js';
 import { componentSwitch } from './component-switch.js';
 import {
   arraySort,
+  arrayType,
   declared as declaredSort,
   numericDefaults,
   parameterSort,
@@ -22,7 +23,7 @@ import type { Expr, Fn, HeapField, Param, Sort, Stmt } from './ir.js';
 import { standardCalls } from './isolated.js';
 // oxlint-disable-next-line import/no-cycle -- the verifier stages call each other; breaking the cycle needs a redesign
 import { invariantMethod } from './jsdoc.js';
-import { jsdocNumericName, rejectLostType } from './jsdoc-numeric.js';
+import { jsdocNumericName, numericAnnotationName, rejectLostType } from './jsdoc-numeric.js';
 import type { Scope } from './loop-inference.js';
 import { refuseFeatures } from './refused-features.js';
 import {
@@ -252,6 +253,8 @@ function lowerWith(
   const globals: NonNullable<Fn['globals']> = [];
   const scratch = new Scratch();
   const expandedGetters = new Set<ts.Node>();
+  /** The numeric types of array elements, which an alias can name outside the method. */
+  const elementTypes = new Set<string>();
   /** The callees that need not be the standard methods with their names. */
   const own = new Set<ts.Node>();
   /** The fields that a write gives another object, so a path through one need not lead to the object at entry. */
@@ -304,6 +307,39 @@ function lowerWith(
       ...(invariantClass && { class: invariantClass }),
       ...(methods.mayBeNumber(type) && { unsure: true }),
     };
+  }
+
+  /** What the type of a parameter says, or that of the result. A readonly array is a sequence, which is no object. */
+  function annotated(method: Callable, param?: ts.ParameterDeclaration) {
+    const node = param ? ts.getJSDocType(param) : returnType(method);
+    if (!node) return;
+    const { declaration, checker } = withContract(sources, method);
+    const copy = param ? declaration.parameters[method.parameters.indexOf(param)]! : declaration;
+    const array = arrayType(param ? ts.getJSDocType(copy) : returnType(copy), checker);
+    if (!array) {
+      const declared = declaredType(node);
+      const problem = some(node, ts.isImportTypeNode)
+        ? 'Types of other files are unsupported here. Write the type out, or import a class with `@import`'
+        : undefined;
+      return { declared, supported: !!declared || plain(node), problem };
+    }
+    const { type, element, readonly } = array;
+    const declared = readonly ? undefined : declaredType(type);
+    // The names in the copy are those of the file.
+    if (declared?.elements) declared.elements.file = node.getSourceFile();
+    const text = element.getText();
+    // The copy imports the numeric types, and a name of the file itself is no such type.
+    const numeric = !!(numericAnnotationName(element, checker) ?? jsdocNumericName(element));
+    if (numeric) elementTypes.add(text);
+    const scalar = numeric || scalars.has(element.kind);
+    const objects =
+      readonly || ts.isArrayTypeNode(type)
+        ? 'For objects of a class C, write Array<C>'
+        : 'Objects need a class that can be found';
+    const problem = scalar
+      ? `Declare array results as readonly ${text}[]`
+      : `Arrays of ${text} are unsupported here. The elements can be numbers, strings, booleans, bigints or of a numeric type such as uint8. ${objects}`;
+    return { declared, supported: !!declared || (scalar && (readonly || !!param)), problem };
   }
 
   /** Lower the invariants of a class. Returns its name in them, or undefined if it has none. */
@@ -454,7 +490,7 @@ function lowerWith(
     some(declaration.body!, (node) => ts.isReturnStatement(node) && !!(value = node.expression));
     if (value!.kind === ts.SyntaxKind.ThisKeyword) return { sort: 'object', type };
     const parameter = method.parameters.find(({ name }) => name.getText() === value!.getText());
-    if (parameter) return declaredType(ts.getJSDocType(parameter)) ?? number;
+    if (parameter) return annotated(method, parameter)?.declared ?? number;
     const known = objectOf(value!, type, method);
     if (known) return known;
     const { flags, symbol } = checker.getTypeAtLocation(value!);
@@ -473,7 +509,7 @@ function lowerWith(
       return objectOf(value.right, type, method);
     if (ts.isConditionalExpression(value)) return objectOf(value.whenTrue, type, method);
     const parameter = method.parameters.find(({ name }) => name.getText() === value.getText());
-    if (parameter) return declaredType(ts.getJSDocType(parameter));
+    if (parameter) return annotated(method, parameter)?.declared;
     if (ts.isIdentifier(value)) {
       const first = firstValue(method.body!, value.text);
       if (!first || active.has(first)) return;
@@ -486,7 +522,7 @@ function lowerWith(
     if (callee !== value && ts.isIdentifier(callee)) {
       const cls = { file: value.getSourceFile(), name: callee.text };
       const { fn } = methods.helper(cls);
-      return returnType(fn) ? declaredType(returnType(fn)) : resultOf(cls, fn, ...original(fn));
+      return returnType(fn) ? annotated(fn)?.declared : resultOf(cls, fn, ...original(fn));
     }
     if (!ts.isPropertyAccessExpression(callee)) return;
     const owner = objectOf(callee.expression, type, method)?.type;
@@ -512,7 +548,7 @@ function lowerWith(
       return got;
     }
     const target = methods.method(owner, callee.name.text, true);
-    return returnType(target) ? declaredType(returnType(target)) : resultOf(owner, target, ...original(target));
+    return returnType(target) ? annotated(target)?.declared : resultOf(owner, target, ...original(target));
   }
 
   function original(method: Callable) {
@@ -564,14 +600,12 @@ function lowerWith(
           : // The method returns the second view.
             views.inputs.size > 0 && ({ sort: 'object', view: true } as const)
         : undefined;
+    const typed = constructs ? undefined : annotated(method);
     const result: Declared | undefined = constructs
       ? { sort: 'object', type }
-      : implied ||
-        (returnType(method) || returnsVoid
-          ? declaredType(returnType(method))
-          : resultOf(type, method, declaration, checker));
-    const unsupported = result?.nullable || !((result ?? returnsVoid) || plain(returnType(method)!));
-    if (!returnsVoid && unsupported) return fail(method, 'Expected a supported @return type');
+      : implied || (returnType(method) || returnsVoid ? typed?.declared : resultOf(type, method, declaration, checker));
+    const unsupported = result?.nullable || !((result ?? returnsVoid) || typed?.supported);
+    if (!returnsVoid && unsupported) return fail(method, typed?.problem ?? 'Expected a supported @return type');
     const typedLocal = (node: ts.Node) =>
       ts.isVariableDeclaration(node) && !!ts.getJSDocType(node) && !plain(ts.getJSDocType(node)!);
     if (some(method.body!, typedLocal)) fail(method, 'Expected plain types of locals');
@@ -581,10 +615,10 @@ function lowerWith(
     const objects = new Map<string, ObjectType>();
     const accesses: Access[] = [];
     for (const [i, param] of method.parameters.entries()) {
-      const annotation = ts.getJSDocType(param);
-      const declared = declaredType(annotation);
-      if (!annotation || declared?.nullable || !(declared || plain(annotation)))
-        fail(param, 'Expected a parameter with a supported JSDoc type');
+      const given = annotated(method, param);
+      const declared = given?.declared;
+      if (!given?.supported || declared?.nullable)
+        fail(param, given?.problem ?? 'Expected a parameter with a supported JSDoc type');
       // An omitted string is a field of the receiver.
       const fallback = param.initializer;
       const fields = ts.isMethodDeclaration(method) ? methods.stringFields(type) : undefined;
@@ -1210,7 +1244,7 @@ function lowerWith(
         if (omitted && calls && some(arg, (n) => ts.isIdentifier(n)))
           fail(node, 'Unsupported default after another call');
         paths.set(name, value.object?.path);
-        const type = declaredType(ts.getJSDocType(target.parameters[i]!));
+        const type = annotated(target, target.parameters[i]!)?.declared;
         const expr = assigned(value, { ...type, sort }, arg);
         values.set(name, { sort, expr });
         return expr;
@@ -1603,7 +1637,7 @@ function lowerWith(
       fail(method, 'Expected a method postcondition');
     // The two files must agree on the numeric types.
     for (const [i, param] of method.parameters.entries()) {
-      const refinement = declaredType(ts.getJSDocType(param))?.refinement;
+      const refinement = annotated(method, param)?.declared?.refinement;
       if (refinement && params[i + Number(isMethod)]!.refinement !== refinement)
         fail(param, 'Expected the declared numeric type');
     }
@@ -1679,23 +1713,24 @@ function lowerWith(
     if (path === fresh) continue;
     else if (path && !path.startsWith(fresh)) accesses.add(path, key, kind);
     else accesses.unsupported();
+  const texts = lowered.map(({ method }) => {
+    let text = method.getFullText();
+    // The name of a class in the type of a parameter or result means that class, also if a library has the name.
+    for (const node of [...method.parameters.map((param) => ts.getJSDocType(param)), ts.getJSDocReturnType(method)])
+      if (node)
+        some(node, (at) => {
+          const known = ts.isTypeNode(at) && !jsdocNumericName(at) && namedType(at);
+          if (known && !known.element && !known.generic && methods.classDeclaration(known)) {
+            const start = at.getStart() - method.getFullStart();
+            text = text.slice(0, start) + 'C'.padEnd(at.getWidth()) + text.slice(start + at.getWidth());
+          }
+          return false;
+        });
+    return ts.isFunctionDeclaration(method) ? text : `class C {${text}}`;
+  });
   return {
     declaration: root,
-    texts: lowered.map(({ method }) => {
-      let text = method.getFullText();
-      // The name of a class in the type of a parameter or result means that class, also if a library has the name.
-      for (const node of [...method.parameters.map((param) => ts.getJSDocType(param)), ts.getJSDocReturnType(method)])
-        if (node)
-          some(node, (at) => {
-            const known = ts.isTypeNode(at) && !jsdocNumericName(at) && namedType(at);
-            if (known && !known.element && !known.generic && methods.classDeclaration(known)) {
-              const start = at.getStart() - method.getFullStart();
-              text = text.slice(0, start) + 'C'.padEnd(at.getWidth()) + text.slice(start + at.getWidth());
-            }
-            return false;
-          });
-      return ts.isFunctionDeclaration(method) ? text : `class C {${text}}`;
-    }),
+    texts: [...texts, ...[...elementTypes].map((type) => `/** @type {${type}} */`)],
     functions: bodies.map(({ fn }) => fn),
     callees: [...bodies.map(({ method }) => method), ...expandedGetters],
     returnsVoid: ts.isConstructorDeclaration(root) || isVoid(root),

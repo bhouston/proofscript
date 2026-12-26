@@ -956,7 +956,12 @@ export class Methods {
         throw new Error(
           `${type.hidden} is a type parameter or a type of an inner scope here, so ${key} may be an accessor. Use the type of a class instead`,
         );
-      if (type && (type.generic || this.imported(type) || this.bound(type))) throw new Error(problem);
+      if (type && (type.generic || this.imported(type) || this.bound(type)))
+        throw new Error(
+          key === 'length' && !type.generic
+            ? `${problem}. If ${type.name} is an array type, write it out, such as readonly number[]`
+            : problem,
+        );
       this.undeclared(type, key);
       if (type && !declaresData(type, key))
         throw new Error(problem + '. Import the class with `import` or `@import`, or list the fields in a `@typedef`');
