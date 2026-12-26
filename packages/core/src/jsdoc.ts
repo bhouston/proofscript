@@ -15,6 +15,7 @@ import {
   strayTag,
   tagExpression,
   type BodyComment,
+  hasContractTag,
 } from './contract-expression.js';
 import ts from 'typescript';
 import { typescriptFile } from './extensions.js';
@@ -23,7 +24,7 @@ import { isolate } from './isolated.js';
 import type { Diagnostic } from './ir.js';
 import { boundNames } from './jsdoc-numeric.js';
 import type { MethodSources } from './method-source.js';
-import { classInvariants, hasContractTag } from './methods.js';
+import { classInvariants } from './methods.js';
 import { errorChecks } from './error-budget.js';
 import { sequenceRelations } from './lower-sequences.js';
 import { viewRelations } from './lower-views.js';
