@@ -312,9 +312,11 @@ const runs = (node: ts.Statement) =>
   !ts.isImportDeclaration(node) &&
   !ts.isExportDeclaration(node);
 
-// `x` and `y` in the type `typeof x.y`.
+// `x` and `y` in the types `typeof x.y` and `typeof import('./a.js').x.y`.
 function inTypeQuery({ parent }: ts.Node): boolean {
-  return ts.isTypeQueryNode(parent) || (ts.isQualifiedName(parent) && inTypeQuery(parent));
+  return (
+    ts.isTypeQueryNode(parent) || ts.isImportTypeNode(parent) || (ts.isQualifiedName(parent) && inTypeQuery(parent))
+  );
 }
 
 /** The property that a name in an object pattern reads, as in `const { width } = view`. */

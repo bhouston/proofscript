@@ -110,6 +110,9 @@ export const safe = list[0] ?? 0n;`;
     made: ['typeof made', 'x.x!'],
     alias: ['Cell', 'x!'],
     imported: ["import('./types.js').View", 'x.x!'],
+    query: ["typeof import('./types.js').got", 'x!'],
+    member: ["typeof import('./types.js').wrap.v", 'x!'],
+    call: ["ReturnType<typeof import('./types.js').get>", 'x!'],
     here: ['typeof here.a', 'x!'],
   };
   const code = `${types}
