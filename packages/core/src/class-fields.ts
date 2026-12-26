@@ -1,0 +1,184 @@
+import ts from 'typescript';
+import { nilOf } from './declared-sorts.js';
+import { platformFile } from './library.js';
+import { memberKey } from './module-writes.js';
+import { resolveSymbol } from './module-scope.js';
+import { derivedClasses, mayDerive } from './patches.js';
+import { baseClasses } from './untrusted.js';
+
+// A function that takes an instance of a class reads its fields, like those of an object of an interface. A field has
+// to be plain data in every object of the class: no other class puts an accessor there, and every new object has it.
+
+/** A field of a class, which JavaScript declares by an assignment to `this`. */
+export type ClassField = ts.PropertyDeclaration | ts.ParameterDeclaration | ts.BinaryExpression;
+
+export const isClassField = (node: ts.Node): node is ClassField =>
+  ts.isPropertyDeclaration(node) || ts.isParameter(node) || ts.isBinaryExpression(node);
+
+/** The name of a member of an object type or class. */
+export function memberName(node: ts.TypeElement | ts.ClassElement | ClassField): ts.Node | undefined {
+  if (!ts.isBinaryExpression(node)) return node.name;
+  return ts.isPropertyAccessExpression(node.left) ? node.left.name : undefined;
+}
+
+const programs = new WeakMap<ts.TypeChecker, ts.Program>();
+/** Give the files of a program, in which any class can derive from another. */
+export const registerClasses = (program: ts.Program) => programs.set(program.getTypeChecker(), program);
+
+const derived = new WeakMap<ts.Program, ts.ClassLikeDeclaration[]>();
+function subclasses(cls: ts.ClassDeclaration, checker: ts.TypeChecker) {
+  const program = programs.get(checker);
+  if (!program) return;
+  if (!derived.has(program))
+    derived.set(
+      program,
+      program
+        .getSourceFiles()
+        .filter((file) => !platformFile(file))
+        .flatMap(derivedClasses),
+    );
+  return derived
+    .get(program)!
+    .filter((other) => other !== cls && (mayDerive(other, cls, checker) || baseClasses(other, checker).has(cls)));
+}
+
+const nameOf = (cls: ts.ClassLikeDeclaration) => cls.name?.text ?? 'a class without a name';
+const has = (node: ts.Node, kind: ts.SyntaxKind) =>
+  ts.canHaveModifiers(node) && !!node.modifiers?.some((m) => m.kind === kind);
+const decorated = (node: ts.Node) => ts.canHaveDecorators(node) && !!ts.getDecorators(node)?.length;
+const ambient = (node: ts.Node) =>
+  node.getSourceFile().isDeclarationFile ||
+  !!(ts.getCombinedModifierFlags(node as ts.Declaration) & ts.ModifierFlags.Ambient);
+
+/** Whether a member of an object has a name. A computed name can be any, unless it is a symbol. */
+function named(member: ts.ClassElement, key: string, checker: ts.TypeChecker) {
+  const { name } = member;
+  if (!name || has(member, ts.SyntaxKind.StaticKeyword)) return false;
+  if (ts.isComputedPropertyName(name))
+    if (checker.getTypeAtLocation(name.expression).flags & ts.TypeFlags.ESSymbolLike) return false;
+  return (memberKey(name) ?? key) === key;
+}
+
+/** Whether a `return` can end the constructor in a statement. */
+const returns = (node: ts.Node, value: boolean): boolean =>
+  !ts.isFunctionLike(node) &&
+  !ts.isClassLike(node) &&
+  ((ts.isReturnStatement(node) && (!value || !!node.expression)) ||
+    !!ts.forEachChild(node, (child) => returns(child, value) || undefined));
+
+const constructorOf = (cls: ts.ClassLikeDeclaration) =>
+  cls.members.find((m): m is ts.ConstructorDeclaration => ts.isConstructorDeclaration(m) && !!m.body);
+
+/** Why the objects that `new` makes can be other ones than the class describes. */
+function replaced(cls: ts.ClassLikeDeclaration): string | undefined {
+  if (decorated(cls)) return `${nameOf(cls)} has a decorator, which can replace the class`;
+  const body = constructorOf(cls)?.body;
+  if (body && returns(body, true)) return `The constructor of ${nameOf(cls)} returns a value, which can be any object`;
+}
+
+/** Whether the constructor always assigns `this.key`, in a statement of its own. */
+function assigned(cls: ts.ClassLikeDeclaration, key: string): boolean {
+  for (const statement of constructorOf(cls)?.body?.statements ?? []) {
+    if (returns(statement, false)) return false;
+    let value = ts.isExpressionStatement(statement) ? statement.expression : undefined;
+    while (value && ts.isBinaryExpression(value) && value.operatorToken.kind === ts.SyntaxKind.EqualsToken) {
+      const { left } = value;
+      if (ts.isPropertyAccessExpression(left) && left.expression.kind === ts.SyntaxKind.ThisKeyword)
+        if (left.name.text === key) return true;
+      value = value.right;
+    }
+  }
+  return false;
+}
+
+/** Why a declaration does not show that every new object has the field as plain data. */
+function unset(field: ClassField, cls: ts.ClassLikeDeclaration, key: string, type: ts.Type): string | undefined {
+  if (ts.isParameter(field))
+    return `${key} is a parameter property, which is unsupported in checked code. Declare the field ${key}, and assign it in the constructor`;
+  if (ts.isPropertyDeclaration(field)) {
+    if (has(field, ts.SyntaxKind.AccessorKeyword)) return `${key} is an accessor, so reading it runs code`;
+    if (decorated(field)) return `${key} has a decorator, which can turn it into an accessor`;
+    if (has(field, ts.SyntaxKind.AbstractKeyword))
+      return `${key} is abstract, so a subclass can declare it as a getter`;
+    if (ambient(cls)) return;
+    if (has(field, ts.SyntaxKind.DeclareKeyword) || field.exclamationToken)
+      return `Nothing checks that ${nameOf(cls)} sets ${key}. Declare it without ${field.exclamationToken ? '!' : 'declare'}, and give it an initializer`;
+    if (field.initializer) return;
+  }
+  if (key in Object.prototype) return `Every object has a member ${key}, so this field needs an initializer`;
+  if (nilOf(type).undefined || assigned(cls, key)) return;
+  return `${key} can be undefined in a new ${nameOf(cls)}. Give it an initializer, assign it in the constructor outside of if, or add undefined to its type`;
+}
+
+/** The base class, `null` for a class without one that can be read, and undefined for one that cannot be told. */
+function baseClass(cls: ts.ClassLikeDeclaration, checker: ts.TypeChecker) {
+  const base = cls.heritageClauses?.find((c) => c.token === ts.SyntaxKind.ExtendsKeyword)?.types[0];
+  if (!base) return null;
+  const { expression } = base;
+  const symbol =
+    ts.isIdentifier(expression) || ts.isPropertyAccessExpression(expression)
+      ? resolveSymbol(expression, checker)
+      : undefined;
+  const declarations = symbol?.declarations ?? [];
+  if (declarations.length && declarations.every((d) => platformFile(d.getSourceFile()))) return null;
+  const [found] = declarations.filter(ts.isClassDeclaration);
+  return declarations.length === 1 ? found : undefined;
+}
+
+/** A class and those that it derives from, up to one that is built in or cannot be told. */
+export function classChain(cls: ts.ClassDeclaration, checker: ts.TypeChecker): ts.ClassDeclaration[] {
+  const chain: ts.ClassDeclaration[] = [];
+  // A class that derives from itself is an error of TypeScript.
+  for (let at: ts.ClassDeclaration | null | undefined = cls; at && !chain.includes(at); at = baseClass(at, checker))
+    chain.push(at);
+  return chain;
+}
+
+/** Why a function cannot read the instances of a class at all. */
+export function classProblem(cls: ts.ClassDeclaration, checker: ts.TypeChecker): string | undefined {
+  for (const at of classChain(cls, checker)) {
+    const problem = replaced(at);
+    if (problem) return problem;
+    if (checker.getTypeAtLocation(at).symbol.declarations?.length !== 1)
+      return `${nameOf(at)} has more than one declaration, so its fields cannot be told`;
+    if (baseClass(at, checker) === undefined)
+      return `The base class of ${nameOf(at)} cannot be told, so it can have any member`;
+  }
+}
+
+/** Why a function cannot read a field of a class. */
+export function fieldProblem(field: ClassField, type: ts.Type, checker: ts.TypeChecker): string | undefined {
+  const cls = ts.findAncestor(field, ts.isClassLike);
+  const key = memberName(field)?.getText();
+  if (!cls || !ts.isClassDeclaration(cls) || key === undefined) return 'Expected a field of a class declaration';
+  const problem = unset(field, cls, key, type);
+  if (problem) return problem;
+  const taken = (at: ts.ClassLikeDeclaration) =>
+    at.members.some((m) => !ts.isPropertyDeclaration(m) && named(m, key, checker))
+      ? `${nameOf(at)} has a method or accessor ${key}, so reading it can run code`
+      : undefined;
+  const chain = classChain(cls, checker);
+  for (const at of chain) {
+    const found = taken(at);
+    if (found) return found;
+  }
+  const builtIn = chain.at(-1)!.heritageClauses?.find((c) => c.token === ts.SyntaxKind.ExtendsKeyword)?.types[0];
+  if (builtIn && checker.getTypeAtLocation(builtIn).getProperty(key))
+    return `${key} is also a property of ${builtIn.getText()}, which can be a getter`;
+  const others = subclasses(cls, checker);
+  if (!others) return 'The subclasses of this class are unknown here';
+  for (const other of others) {
+    const found = replaced(other) ?? taken(other);
+    if (found) return found;
+    for (const own of other.members) {
+      if (!ts.isPropertyDeclaration(own) || !named(own, key, checker)) continue;
+      // Neither leaves any code.
+      if (has(own, ts.SyntaxKind.DeclareKeyword) || has(own, ts.SyntaxKind.AbstractKeyword)) continue;
+      const given = checker.getTypeAtLocation(own);
+      const why =
+        unset(own, other, key, given) ??
+        (checker.isTypeAssignableTo(given, type) ? undefined : `${nameOf(other)} gives ${key} another type`);
+      if (why) return why;
+    }
+  }
+}
