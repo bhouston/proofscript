@@ -87,7 +87,7 @@ The replacement can also be a function such as `(match) => open + match + close`
 
 ### Parts of a split
 
-Code can read these from the result of a split, directly or through a `const`:
+A split has an exact result for these reads, directly or through a `const`:
 
 ```ts
 /** @ensures result === '' || line.includes('=') */
@@ -111,7 +111,32 @@ export function fileName(path: string): string {
 
 The number of parts is exact for a string separator, and up to three parts for a regular expression. The solver connects it to the parts only for the first matches: two for a string separator, three for a regular expression. So after `const p = s.split(',')`, the test `p.length > 3` does not prove that `p[3]` exists, but `p[3] !== undefined` does. A failed contract about more parts of a regular expression can show an impossible model.
 
-An empty separator gives the code units, so `''.split('')` has no parts. Other uses of the array, such as a loop, `map`, `join`, destructuring, a variable index or a limit argument, are unsupported.
+An empty separator gives the code units, so `''.split('')` has no parts.
+
+`const [name, value = ''] = line.split('=')` reads the parts one by one. A name without a default can be `undefined`, except the first one. The pattern takes no `...rest`. Use `slice` for that.
+
+The whole array works like any other [array of strings](rts.md#check-array-callbacks): in `for...of`, with an index that is a variable, in `every`, `some`, `find`, `filter`, `map`, `slice`, `includes` and `indexOf`, as an argument and as a result. Give it a name first, except in `for (const word of line.split(' '))`, a `return`, a spread and a chain that is returned or stored in a `const`, such as `return line.split(',').filter((part) => part !== '')`:
+
+```ts
+/** @ensures result.every((part) => !part.includes(',')) && result.length >= 1 */
+export function cells(line: string): readonly string[] {
+  return line.split(',');
+}
+
+/** @ensures !result.includes('/') && path.includes(result) */
+export function firstName(path: string): string {
+  const parts = path.split('/');
+  for (const part of parts) if (part !== '') return part;
+  return '';
+}
+```
+
+Of a part at a variable index, RattleScript knows that:
+
+- it occurs in the string, and does not contain the separator. For a regular expression this needs a single character class, as in `/[\\/]/` or `/\s+/`.
+- it is the same as the read with a literal index for the first three parts, and as the last part where the table has it.
+
+It does not know how the parts add up to the string. A failed contract about other parts can show an impossible model. `join`, a limit argument and a separator that is not a literal are unsupported. For the first parts, use `slice(0, n)` on the array.
 
 `s.split('?')[1]` is `undefined` if `s` has no `?`, although TypeScript gives it the type `string`. Code can test for that with a condition, `!`, `===` or `??`:
 

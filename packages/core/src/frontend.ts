@@ -19,7 +19,7 @@ import { genericStep } from './callback-context.js';
 // oxlint-disable-next-line import/no-cycle -- the verifier stages call each other; breaking the cycle needs a redesign
 import { commonJs, commonJsUnsupported, standardCalls } from './isolated.js';
 import { contractClass, inert } from './methods.js';
-import { classLiterals, literalForClass } from './class-types.js';
+import { classStandIns, standInForClass } from './class-types.js';
 import { changes, moduleWrites, replacesDeclarations, type ModuleWrites } from './module-writes.js';
 import { assignments, builtinUse, mayReplace, usedClasses, derivedClasses, mayDerive, overrides } from './patches.js';
 import {
@@ -1734,7 +1734,7 @@ export function lower(
   // The check of a class reads its own file, so look for the writes of the others here.
   const patchedClasses: string[] = [];
   const subclasses = needed.length ? [...all].flatMap(derivedClasses) : [];
-  const literals = needed.length ? [...all].flatMap((file) => classLiterals(file, checker)) : [];
+  const standIns = needed.length ? [...all].flatMap((file) => classStandIns(file, checker)) : [];
   // Whether what a file writes can replace a member of a class, or of one derived from it.
   const replaces = (
     writes: ModuleWrites,
@@ -1799,8 +1799,8 @@ export function lower(
             field.at,
           );
       }
-      const literal = literalForClass(literals, members, checker);
-      if (literal) reject(cls, literal.message, literal.node);
+      const standIn = standInForClass(standIns, members, checker);
+      if (standIn) reject(cls, standIn.message, standIn.node);
       // Its own check reports what is wrong with its file.
       if (!use && unknown && unknown !== written.get(own))
         reject(cls, `A built-in object that the methods use ${mayReplace(unknown)}`);

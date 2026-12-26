@@ -1,5 +1,5 @@
 import ts from 'typescript';
-import { isAny, scalarUnion } from './declared-sorts.js';
+import { isAny, onlyNil, scalarUnion } from './declared-sorts.js';
 import {
   arrayOf,
   elementSort,
@@ -118,7 +118,8 @@ export function optionalPath(
   if (field) return { ...fieldOf(parent, field), ...(missable && { optional: parent }) };
   refuseKey(node, parent.sort, key);
   const symbol = checker.getSymbolAtLocation(ts.isPropertyAccessExpression(node) ? node.name : node.argumentExpression);
-  if (parent.index && symbol && scalarUnion(checker.getTypeOfSymbol(symbol))) return fail(node, mixedElement);
+  const type = symbol && checker.getTypeOfSymbol(symbol);
+  if (parent.index && type && (scalarUnion(type) || onlyNil(type))) return fail(node, mixedElement);
   const other = 'In a union, give this field the same scalar type in each member that has it, or another name in each';
   return missing(node, symbol, checker, parent.sort.some((f) => f.tag) ? other : undefined);
 }
@@ -144,7 +145,7 @@ export const read = (name: string, index: Expr | undefined, loc: Location): Expr
   index ? { kind: 'index', name, index, loc } : { kind: 'var', name, loc };
 
 const onlyIf = (name: string, when: When) =>
-  isNullable(when.sort) ? canBe(when.tag, when.sort) : `${name} exists only if ${when.tag} is ${tagValues(when)}`;
+  isNullable(when.sort) ? canBe(when.tag, when.sort) : `${name} can be read only if ${when.tag} is ${tagValues(when)}`;
 
 const canBe = (name: string, sort: Sort) => {
   const nil = sortParts(sort);
@@ -353,9 +354,10 @@ export function bindPath(lowering: Lowering, name: ts.BindingName, path: RecordP
  * second name of a whole parameter.
  */
 export function recordLocal(lowering: Lowering, d: ts.VariableDeclaration, scope: Scope): Stmt[] | undefined {
-  const path = recordPath(lowering, d.initializer!, scope, executable);
+  const path = optionalPath(lowering, d.initializer!, scope, executable);
   const pattern = ts.isObjectBindingPattern(d.name);
   if (!path || typeof path.sort === 'string' || !(path.index || pattern)) return;
+  if (path.optional) fail(d.initializer!, optionalScalar);
   if ((d.parent.flags & ts.NodeFlags.BlockScoped) !== ts.NodeFlags.Const)
     fail(
       d,
@@ -582,8 +584,13 @@ export function recordArgument(
   const scalar = (source: RecordPath, name: string, sort: Sort, when?: When): Expr => {
     const field = typeof source.sort === 'string' ? undefined : source.sort.find((f) => f.name === name);
     const tag = when && scalar(source, when.tag, when.sort);
-    // A field that takes several kinds of values has the requirement that this is one of them.
-    const same = (own: Sort) => sort === 'unknown' || sortParts(own).base === sortParts(sort).base;
+    // A field that takes several kinds of values has the requirement that this is one of them. A field that has several
+    // is proved to have the kind of the parameter.
+    const { base } = sortParts(sort);
+    const same = (own: Sort) =>
+      sort === 'unknown' ||
+      sortParts(own).base === base ||
+      (own === 'unknown' && ['bigint', 'boolean', 'float64', 'string'].includes(base!));
     if (!field || typeof field.sort !== 'string' || !same(field.sort)) {
       if (tag) return unused(name, sort, when, tag);
       // Its type can leave out an optional field that the object has.

@@ -34,7 +34,7 @@ import {
   untrustedStatements,
   type Untrusted,
 } from './untrusted.js';
-import { classLiterals, literalForClass, sourceProgram } from './class-types.js';
+import { classStandIns, standInForClass, sourceProgram } from './class-types.js';
 import { usedClasses } from './patches.js';
 import { location } from './unsupported.js';
 import type { Diagnostic } from './ir.js';
@@ -208,12 +208,12 @@ function rewriteProgram(
     written ??= sourceProgram(inputs.files, options, sourceHost);
     const source = written.getSourceFile(path)!;
     const checker = written.getTypeChecker();
-    const literals = classLiterals(source, checker);
-    if (!literals.length) return;
+    const standIns = classStandIns(source, checker);
+    if (!standIns.length) return;
     const files = written.getSourceFiles().filter((file) => !file.isDeclarationFile);
     for (const node of source.statements) {
       if (!ts.isClassDeclaration(node) || !hasContractTag(node)) continue;
-      const found = literalForClass(literals, usedClasses(node, checker, files).members, checker);
+      const found = standInForClass(standIns, usedClasses(node, checker, files).members, checker);
       if (found) return { ...location(found.node), message: found.message };
     }
   };

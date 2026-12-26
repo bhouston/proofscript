@@ -118,7 +118,7 @@ import {
 } from 'z3-solver';
 import { parseRegex, regexTerm } from './regex.js';
 import { casedTest, literalPattern, type Cased } from './string-functions.js';
-import { exactReplacement, stringOperation, type StringTerm } from './strings.js';
+import { exactReplacement, splitParts, stringOperation, type StringTerm } from './strings.js';
 import { Heap, type FieldMap } from './heap.js';
 import { numericRefinement } from './numeric-refinement.js';
 import { admitted, instantiate, isValue, NullableElements, special, strictlyEqual } from './generics.js';
@@ -461,8 +461,9 @@ function select(
     };
   if (a.sort === 'unknown' && b.sort === 'unknown') {
     const views = { ...b.views, ...a.views };
-    // Where only one side has a view, nothing reads it on the other side.
-    for (const [tag, view] of Object.entries(views))
+    // Where only one side has a view, nothing reads it on the other side. It keeps what is known of it, such as that a
+    // number is an integer.
+    for (const [tag, view] of Object.entries(a.views))
       if (b.views[tag]) views[tag] = select<Term>(ctx, test, view, b.views[tag], loc);
     const identity = a.identity && b.identity ? ctx.If(test, a.identity, b.identity) : (a.identity ?? b.identity);
     return { sort: 'unknown', tag: ctx.If(test, a.tag, b.tag), views, ...(identity && { identity }) };
@@ -1206,6 +1207,7 @@ class Execution {
       e.kind === 'join' ||
       e.kind === 'slice' ||
       e.kind === 'pick' ||
+      e.kind === 'parts' ||
       (e.kind === 'iterate' && (e.method === 'map' || e.method === 'filter')) ||
       (e.kind === 'call' && !!this.functions.find((f) => f.name === e.name)?.arrayResult)
     );
@@ -1222,6 +1224,15 @@ class Execution {
       case 'pick': {
         const [from, at] = [this.array(e.name, env)!, this.array(e.at, env)!];
         return { length: at.length, sort: from.sort, read: (index) => from.read((at.read(index) as Term).z as Arith) };
+      }
+      case 'parts': {
+        const { z } = this.expr(e.operand, env, path) as StringTerm;
+        // Only facts about the parts are known, so a counterexample can be impossible.
+        this.fresh++;
+        const array = splitParts(this.ctx, z, e, (assume) => this.queries.push({ assume }));
+        // No JavaScript engine has a string with more parts than an array can hold.
+        this.queries.push({ assume: path.implies(array.length.le(maxLength)) });
+        return array;
       }
       case 'elements': {
         const sort = elementSort(e.sort);
@@ -2478,6 +2489,7 @@ class Execution {
       case 'join':
       case 'slice':
       case 'pick':
+      case 'parts':
         throw new Unsupported(loc, 'Arrays support only .length and indexed reads');
       case 'size':
         return { sort: 'number', z: (env.get(e.name) as Coll).z };

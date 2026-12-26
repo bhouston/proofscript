@@ -38,6 +38,7 @@ function auto(g: Gap): number { return g === 'auto' ? 0 : g; }
 function start(x: string | number = 4): string | number { return x; }
 /** @ensures x !== undefined || result === 0 */
 function maybe(x?: string | number): number { return x === undefined ? 0 : 1; }
+function same<T>(x: T): T { return x; }
 /** @ensures typeof p.gap !== 'number' || Object.is(result, p.gap)
  * @ensures typeof p.gap === 'number' || Object.is(result, p.size) */
 function gapOf(p: Props): number { return typeof p.gap === 'number' ? p.gap : p.size; }
@@ -150,6 +151,54 @@ test.each([
   ['v: Value', 'number', 'return valueOf(v);', "v.kind !== 'none' || result === 0"],
   ['', 'number', "return valueOf({ kind: 'n', value: 3 });", 'result === 3'],
   ['', 'number', "return valueOf({ kind: 'none' });", 'result === 0'],
+  // An integer stays one beside a value of another type.
+  ['s: string', "number | 'auto'", "return s === '' ? 'auto' : s.length;", "result === 'auto' || result >= 1"],
+  ['s: string', 'string | number', 'return s.length || s;', "typeof result === 'string' || result >= 1"],
+  [
+    'xs: readonly number[], x: number',
+    "number | 'none'",
+    "const i = xs.indexOf(x); return i < 0 ? 'none' : i;",
+    "result === 'none' || result >= 0",
+  ],
+  [
+    's: string',
+    'string | number',
+    "let v: string | number = 'a'; if (s !== '') v = s.length; return v;",
+    "typeof result === 'string' || result >= 1",
+  ],
+  [
+    's: string, t: string',
+    'string | number',
+    "if (s !== '') return s.length; if (t === '') return 'x'; return t.length;",
+    "typeof result === 'string' || result >= 1",
+  ],
+  // The text of a value whose other types a test has left out.
+  [
+    'x: string | bigint | null',
+    'string',
+    "if (typeof x === 'bigint') return 'n'; return `${x}`;",
+    "typeof x === 'bigint' || result === (x === null ? 'null' : x)",
+  ],
+  [
+    'x: string | number | null',
+    'string',
+    "if (typeof x === 'number') return 'n'; let s = 'a'; s += x; return s + String(x);",
+    "x !== null || result === 'anullnull'",
+  ],
+  // A Map with a fallback of another type.
+  [
+    'm: ReadonlyMap<string, number>',
+    "number | 'n'",
+    "return m.get('a') ?? 'n';",
+    "m.has('a') ? Object.is(result, m.get('a')) : result === 'n'",
+  ],
+  ['m: ReadonlyMap<string, bigint>', 'bigint | null', "return m.get('a') ?? null;", "m.has('a') || result === null"],
+  [
+    'm: ReadonlyMap<string, bigint>, u: unknown',
+    'unknown',
+    "return m.get('a') ?? u;",
+    "!m.has('a') || typeof result === 'bigint'",
+  ],
   [
     'e: Entry',
     "'a' | 'b' | number",
@@ -241,6 +290,26 @@ test.each([
   ['u: unknown', 'string', 'return String(u);', text],
   ['u: any', 'number', 'if (u !== 1) throw new Error(`no ${u}`); return 1;', text],
   ['x: string | number | undefined', 'string | number', 'return x!;', 'x can be null or undefined'],
+  // Text of a declared type needs a test first, and a wrong type of the text is refuted.
+  [
+    'x: string | null',
+    'string',
+    'return `${x}`;',
+    'Conversion of string|null to string is unsupported. Compare it with null or undefined first',
+  ],
+  ['x: string | number | null', 'string', "if (typeof x === 'string') return x; return `${x}`;", number],
+  [
+    'x: string | number',
+    'string | number',
+    'return same(x);',
+    'A value of type unknown or any, or of a union such as string | number, cannot be an argument for a type parameter. Test its type first, or declare the parameter of the function as unknown',
+  ],
+  [
+    'm: ReadonlyMap<string, bigint>, u: any',
+    'bigint',
+    "return m.get('a') ?? u;",
+    expect.stringContaining('Expected bigint'),
+  ],
 ])('refuses f(%s): %s { %s }', async (params, result, body, message) => {
   const { verified, messages } = await check(f(params, result, body));
   expect(verified).not.toContain('f');
@@ -272,7 +341,7 @@ test.each([
     'ps: readonly Props[]',
     'boolean',
     'return ps.length > 0 && ps[0].gap === 1;',
-    'A field with different scalar types, such as string | number, is unsupported in an array of objects',
+    'A field with different scalar types, such as string | number, or with only null or undefined is unsupported in an array of objects',
   ],
   ['', '{ readonly a: string | number }', 'return { a: 1 };', 'Expected a scalar field type'],
   [
@@ -294,7 +363,7 @@ test.each([
     'In a union, give this field the same scalar type',
   ],
   [
-    "v: { kind: 'a'; v?: number } | { kind: 'b'; v: string }",
+    "v: { kind: 'a'; v: int } | { kind: 'b'; v: string } | { kind: 'c'; v: null }",
     'number',
     "return v.kind === 'b' ? v.v.length : 0;",
     'In a union, give this field the same scalar type',
@@ -312,6 +381,45 @@ test('an array of objects still has its other fields', async () => {
   );
   expect(messages).toEqual([]);
   expect(verified).toContain('f');
+});
+
+test('an optional read gives a scalar, not an object', async () => {
+  const text = (body: string) => `interface Item { readonly id: number; readonly box: { readonly size: number } }
+export function f(items: readonly Item[], id: number): boolean { ${body} }`;
+  for (const body of [
+    'const box = items.find((it) => it.id === id)?.box; return box === undefined;',
+    'const { size } = items.find((it) => it.id === id)?.box ?? { size: 1 }; return size === 1;',
+  ])
+    expect((await check(text(body))).verified).toEqual([]);
+  expect(await check(text('const box = items.find((it) => it.id === id)?.box; return box === undefined;'))).toEqual({
+    verified: [],
+    messages: ['Only a scalar field can be read with ?., as in item?.price. Test the object first'],
+  });
+});
+
+test('adds a string to a value whose other types a test has left out', async () => {
+  const text = (ensures: string) => `/** @ensures ${ensures} */
+export function f(x: string | number | null | undefined): string { if (typeof x === 'number') return 'n'; return 'a' + x; }`;
+  const right = "(x !== undefined || result === 'aundefined') && (x !== null || result === 'anull')";
+  expect(await check(text(`${right} && (typeof x !== 'string' || result === 'a' + x)`))).toEqual({
+    verified: ['f'],
+    messages: [],
+  });
+  expect(await check(text("x !== 'q' || result !== 'aq'"))).toEqual({
+    verified: [],
+    messages: ['Postcondition failed'],
+  });
+});
+
+test('an invariant keeps the type of a local that a loop assigns', async () => {
+  const text = (invariant: string) => `export function f(xs: readonly number[]): number {
+  let v: string | number = 0;
+  ${invariant}
+  for (const x of xs) v = x;
+  return v;
+}`;
+  expect(await check(text("/** @invariant typeof v === 'number' */"))).toEqual({ verified: ['f'], messages: [] });
+  expect(await check(text(''))).toEqual({ verified: [], messages: ['v can be something other than number'] });
 });
 
 test('a class method cannot take one', async () => {
@@ -455,7 +563,7 @@ export class N { readonly kind = 'n'; value: number; constructor(v: number) { th
 export class S { readonly kind = 's'; value: string; constructor(v: string) { this.value = v; } }
 /** @ensures v.kind !== 'n' || Object.is(result, v.value) */
 export function valueOf(v: N | S): number { return v.kind === 'n' ? v.value : v.value.length; }
-interface Item { readonly id: number; readonly gap: string | number; readonly size: number; readonly name?: string }
+interface Item { readonly id: number; readonly gap: string | number; readonly size: number; readonly name?: string; readonly none: null }
 `;
 const find = 'items.find((it) => it.id === id)';
 const found = 'items.some((it) => it.id === id)';
@@ -489,6 +597,13 @@ test.each([
   ],
   [
     'items: readonly Item[], id: number',
+    'number',
+    `const size = ${find}?.size; return size === undefined ? 0 : size;`,
+    `${found} || result === 0`,
+    'result !== 0',
+  ],
+  [
+    'items: readonly Item[], id: number',
     'string | number | null',
     `const hit = ${find}; return hit ? (hit.name ?? hit.size) : null;`,
     `${found} || result === null`,
@@ -515,7 +630,8 @@ test.each([
   expect(await check(text(bad))).toEqual({ verified: ['gapOf', 'valueOf'], messages: ['Postcondition failed'] });
 });
 
-const element = 'A field with different scalar types, such as string | number, is unsupported in an array of objects';
+const element =
+  'A field with different scalar types, such as string | number, or with only null or undefined is unsupported in an array of objects';
 test('a returned or compared element has no value for a field with different types', async () => {
   const functions = `${classes}
 /** @ensures result === undefined || result.size > 1 */
@@ -549,6 +665,8 @@ test.each([
   [`return ${find}?.gap === 1;`, element],
   ['return items.some((it) => it.gap === 1);', element],
   ['const big = items.filter((it) => it.size > 1); return big.length > 0 && big[0].gap === 1;', element],
+  [`const gap = ${find}?.gap; return gap === 1;`, element],
+  [`return items.length > 0 && items[0].none === null;`, element],
   [`const hit = ${find}; return hit ? gapOf(hit) > 0 : false;`, 'The type of the argument needs a field gap'],
 ])('an element has no value for a field with different types: %s', async (body, message) => {
   const { verified, messages } = await check(
@@ -556,4 +674,100 @@ test.each([
   );
   expect(verified).toEqual(['gapOf', 'valueOf']);
   expect(messages).toEqual([expect.stringContaining(message)]);
+});
+
+// A field with only null or undefined, or with one of several types, in the other forms of a record.
+const nested = `type P = { x: null; y?: undefined; u: string | number; n: number };
+type Keys = { [key: string]: null };
+type Item = { id: number; size: number };
+/** @ensures p === null || result */
+function isNull(p: { x: null } | null): boolean { return p === null || p.x === null; }
+/** @ensures result === p.v.length */
+function long(p: { v: string }): number { return p.v.length; }
+/** @ensures result === undefined || result.size > 1 */
+function big(items: readonly Item[]): Item | undefined { return items.find((it) => it.size > 1); }
+`;
+test.each([
+  // A record that can be missing.
+  ['p: P | null', 'boolean', 'return p === null || p.x === null;', 'result'],
+  ['p?: P', 'null | number | undefined', 'return p?.x;', 'p === undefined ? result === undefined : result === null'],
+  ['p?: P', 'boolean', 'return p?.y === undefined;', 'result'],
+  ['p: P | null', 'string | number', "return p?.u ?? 'none';", "p !== null || result === 'none'"],
+  ['p: P | null', 'number | undefined', 'const n = p?.n; return n;', 'p !== null || result === undefined'],
+  ['p: P', 'boolean', 'return isNull(p) && isNull({ x: null });', 'result'],
+  // The key of an index signature.
+  ['m: Keys', 'boolean', 'return m.a === null;', 'm.a === null ? result : m.a === undefined && !result'],
+  ['m: { [key: string]: null; x: null }', 'boolean', 'return isNull(m);', 'result'],
+  [
+    'm: Record<string, string | number>',
+    'string | number',
+    "return m.a ?? 'none';",
+    "m.a !== undefined || result === 'none'",
+  ],
+  [
+    'm: Record<string, string | number>',
+    'number',
+    "return typeof m.a === 'string' ? long({ v: m.a }) : -1;",
+    "typeof m.a === 'string' ? result >= 0 : result === -1",
+  ],
+  // An element that a function returns.
+  [
+    'items: readonly Item[]',
+    'number',
+    'const hit = big(items); const size = hit?.size; return size === undefined ? 0 : size;',
+    'result === 0 || result > 1',
+  ],
+  // An argument with a member of a union.
+  [
+    "t: { k: 'a'; v: string } | { k: 'b'; v: number } | { k: 'c'; v?: undefined }",
+    'number',
+    "return t.k === 'a' ? long(t) : 0;",
+    "t.k !== 'a' || result === t.v.length",
+  ],
+])('in records that can be missing and other forms: f(%s): %s { %s }', async (params, result, body, ensures) => {
+  const text = (given: string) =>
+    `${nested}/** @ensures ${given} */\nexport function f(${params}): ${result} { ${body} }`;
+  const verified = ['isNull', 'long', 'big'];
+  expect(await check(text(ensures))).toEqual({ verified: [...verified, 'f'], messages: [] });
+  expect(await check(text(`!(${ensures})`))).toEqual({ verified, messages: ['Postcondition failed'] });
+});
+
+test.each([
+  ['p: P | null', 'return p!.x === null;', 'p can be null'],
+  ['p?: P', 'const n = p?.n; return n! > 0;', 'n can be undefined'],
+  // A key that is missing is not proved to be there.
+  ['m: Keys', 'return isNull({ x: m.x });', 'm.x can be something other than null'],
+  ['m: Record<string, string>', 'return long({ v: m.v }) > 0;', 'm.v can be undefined'],
+  [
+    'm: Record<string, string | number>',
+    'return long({ v: m.v as string }) > 0;',
+    'm.v can be something other than string',
+  ],
+  ['m: Record<string, any>', 'return long({ v: m.v }) > 0;', 'Expected string, got a value that can have another type'],
+  ['m: { [key: string]: any; v: any }', 'return long(m) > 0;', 'The type of the argument needs a field v'],
+  ['p: { x: null; d: Date }', 'return +p.d > 0;', 'Date is supported only in parameters of top-level functions'],
+  [
+    't: { ok: true; err: null } | { ok: false; err: string } | null',
+    'return t === null;',
+    'A union of object types is supported only as the whole type',
+  ],
+])('refuses f(%s) { %s } in these forms', async (params, body, message) => {
+  const { verified, messages } = await check(`${nested}export function f(${params}): boolean { ${body} }`);
+  expect(verified).not.toContain('f');
+  expect(messages).toEqual([expect.stringContaining(message)]);
+});
+
+test('checked exports test these forms', async () => {
+  const { outputs, diagnostics } = await compile(
+    [
+      fixture(`export function p(p: { x: null; y?: undefined } | null): boolean { return p === null || p.x === null; }
+export function k(m: { [key: string]: null }): boolean { return m.a === null; }`),
+    ],
+    { checkedExports: true },
+  );
+  expect(diagnostics).toEqual([]);
+  const { p, k } = await load(outputs[0]!.javascript);
+  expect([p!(null), p!({ x: null }), k!({ a: null }), k!({})]).toEqual([true, true, true, false]);
+  for (const x of [undefined, {}, { x: 1 }, { x: null, y: null }]) expect(() => p!(x)).toThrow();
+  for (const m of [{ a: 1 }, null]) expect(() => k!(m)).toThrow();
 });
