@@ -49,22 +49,41 @@ String parameters, locals, results and literals work in TypeScript, JSDoc and `.
 | `s.substring(start, end?)`                       | Positions clamp to `0..s.length` and swap when reversed.                                                       |
 | `s.replace(pattern, "literal")`                  | Replaces the first occurrence of a string pattern. An empty pattern prepends the replacement.                  |
 | `s.replaceAll("text", "literal")`                | Replaces every occurrence, from left to right.                                                                 |
+| `s.replace(t, v)`, `s.replaceAll(t, v)`          | Less is known of a [computed replacement](#computed-replacements).                                             |
 | `s.split("text")[k]`                             | The part at a literal index `k` from 0 to 8. See [reads of a split](#parts-of-a-split).                        |
 | `s.trim()`, `s.trimStart()`, `s.trimEnd()`       | Removes all JavaScript white space and line terminators, including non-ASCII ones such as U+00A0 and U+FEFF.   |
 | `s.toLowerCase()`, `s.toUpperCase()`             | Known facts for all strings, and more for ASCII. See [upper and lower case](#upper-and-lower-case).            |
 | `s.padStart(n, "c")`, `s.padEnd(n, "c")`         | Pads to `n` code units with one code unit, a space by default. A longer string is unchanged.                   |
 | `/pattern/.test(s)`                              | Membership in a regular language. See [regular expressions](#regular-expressions).                             |
 
-Numeric arguments must be safe integers. Other string methods report `String method X is unsupported`. These include `codePointAt`, `concat`, `normalize`, `localeCompare` and `match`. `replace` and `replaceAll` with a replacement that is not a literal or that contains `$`, `toString(radix)` and `x?.toString()` are rejected too. Iterate with an index `while` loop or a [counted `for` loop](rts.md#loop-with-for-and-forof). Scans bounded by `s.length` get the same [inferred bounds](rts.md#infer-bounds-and-progress-for-an-integer-scan) as arrays. `for...of` and spreading a string are unsupported.
+Numeric arguments must be safe integers. Other string methods report `String method X is unsupported`. These include `codePointAt`, `concat`, `normalize`, `localeCompare` and `match`. `toString(radix)` and `x?.toString()` are rejected too. Iterate with an index `while` loop or a [counted `for` loop](rts.md#loop-with-for-and-forof). Scans bounded by `s.length` get the same [inferred bounds](rts.md#infer-bounds-and-progress-for-an-integer-scan) as arrays. `for...of` and spreading a string are unsupported.
 
 Some arguments must be literals, because the solver cannot decide the general form:
 
-- The pattern of `replaceAll` must be a nonempty string literal, and the separator of `split` a string literal. Both, and `replace`, also take some [regular expressions](#replace-and-split-with-a-regular-expression).
+- The separator of `split` must be a string literal. `split`, `replace` and `replaceAll` also take some [regular expressions](#replace-and-split-with-a-regular-expression).
 - The filler of `padStart` and `padEnd` must be a string literal of one code unit.
 
 A top-level `const` with a string literal as its value counts as a literal.
 
 `trim`, `trimStart`, `trimEnd`, `toLowerCase`, `toUpperCase`, `padStart`, `padEnd`, the `length` of a split, `repeat` with a count that is not a literal, and `replace` and `split` with a character class or quantifier in a regular expression cannot be used inside a quantifier or an array callback. The checker reports `String method X is unsupported in a quantifier or an array callback`.
+
+### Computed replacements
+
+A replacement can contain `$&`, `$1` or another `$` pattern that stands for a part of the string. So the result is an unknown string if the replacement contains `$` or is not a string literal. The same holds for `replaceAll` with a pattern that is empty or not a string literal. RattleScript then knows only that:
+
+- without a match, the result is the string itself. An empty pattern always has a match.
+- `replace` changes only the first match, and a replacement without `$` is put there as it is.
+- the same call gives the same result.
+
+```ts
+/** @ensures result.startsWith(open) && result.endsWith(close) */
+export function wrapAnsi(open: string, close: string, text: string): string {
+  if (text.includes(close)) text = text.replaceAll(close, close + open);
+  return open + text + close;
+}
+```
+
+The replacement can also be a function such as `(match) => open + match + close`. It must have one parameter and use it, and the other parts must be string literals or variables. Other functions are rejected. A failed contract shows a solver model that may be impossible, because the text of the result is unknown.
 
 ### Parts of a split
 
@@ -89,6 +108,8 @@ export function fileName(path: string): string {
 | `parts.length`                       | The number of parts, which is at least 1 unless the separator is `''`.                       |
 | `parts.at(-1)`, `s.split('/').pop()` | The last part. Matches of the separator must not be able to overlap, as those of `'aa'` can. |
 | `s.split('/').shift()`               | The first part.                                                                              |
+
+The number of parts is exact for a string separator, and up to three parts for a regular expression. The solver connects it to the parts only for the first matches: two for a string separator, three for a regular expression. So after `const p = s.split(',')`, the test `p.length > 3` does not prove that `p[3]` exists, but `p[3] !== undefined` does. A failed contract about more parts of a regular expression can show an impossible model.
 
 An empty separator gives the code units, so `''.split('')` has no parts. Other uses of the array, such as a loop, `map`, `join`, destructuring, a variable index or a limit argument, are unsupported.
 
@@ -172,7 +193,7 @@ A match starts as far to the left as it can, and each quantifier takes as much a
 - Without `$`, one optional part such as `\s*`, then a part of fixed length, then optional parts, as in `/\s*,\s*/`, `/\s+/` and `/\r?\n/`. The first optional part must not match the character after it. After `^`, all parts can be optional.
 - With `$`, a single part as in `/\/+$/`, a fixed length as in `/\.js$/`, or a first character that no later part matches, as in `/\.[^.]*$/`. With both `^` and `$`, any sequence of parts.
 
-The `i` and `s` flags work as in `test`. The `g` flag works for a pattern that matches a single text, as in `s.replace(/_/g, '-')`. `split` ignores it, and takes no `^` or `$`. The last part of a split needs a pattern that is one character class, as in `/[\\/]/` or `/\s+/`.
+The `i` and `s` flags work as in `test`. The `g` flag works for a pattern that matches a single text, as in `s.replace(/_/g, '-')`, and for any of these patterns with a [computed replacement](#computed-replacements). `split` ignores it, and takes no `^` or `$`. The last part of a split needs a pattern that is one character class, as in `/[\\/]/` or `/\s+/`.
 
 ## Convert integers to strings
 

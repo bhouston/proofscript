@@ -106,6 +106,17 @@ export function padding(ctx: Context, filler: Seq, count: Arith, assume: Assume)
   return result;
 }
 
+/**
+ * §22.1.3.19.1: what a replacement gives whose text is unknown. For `replace` it is the text in place of the match, for
+ * `replaceAll` the whole result. Each argument that decides it is an argument here.
+ */
+export function replaced(ctx: Context, method: string, args: { z: Seq }[], regex = ''): Seq {
+  // oxlint-disable-next-line unicorn/no-array-sort
+  const string = ctx.String.sort();
+  const f = ctx.Function.declare(`#string.${method} ${regex}`, ...args.map(() => string), string);
+  return f.call(...args.map(({ z }) => z)) as Seq;
+}
+
 /** §22.1.3.23: the length of `s.split(separator)` for a nonempty constant separator. */
 export function partCount(ctx: Context, s: Seq, separator: Seq, assume: Assume): Arith {
   // oxlint-disable-next-line unicorn/no-array-sort
