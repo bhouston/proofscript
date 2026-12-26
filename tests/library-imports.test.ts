@@ -770,11 +770,17 @@ test('an alias in @param cannot hide the element type of an array', async () => 
  * @ensures result <= 255 */
 export declare function first(xs: readonly number[]): number;`,
     'main.ts': `import { first } from 'acme';
+import type { int, uint8 } from '@rattlescript/core';
 /** @ensures result <= 255 */
-export function f(xs: readonly number[]): number { return first(xs); }`,
+export function bytes(xs: readonly uint8[]): number { return first(xs); }
+export function integers(xs: readonly int[]): number { return first(xs); }
+export function numbers(xs: readonly number[]): number { return first(xs); }`,
   });
-  expect(verified).toEqual([]);
-  expect(messages[0]).toContain('found Bytes');
+  expect(verified).toEqual(['bytes']);
+  expect(messages.toSorted()).toEqual([
+    'Expected the name of a number[] array',
+    'Precondition failed calling acme.first',
+  ]);
 });
 
 describe('a numeric type that a declaration names in another way', () => {

@@ -1,7 +1,6 @@
 import ts from 'typescript';
-import type { Policy } from './declared-sorts.js';
+import { aliased, type Policy } from './declared-sorts.js';
 import { isGeneric, isNullable, sortParts, type Expr, type Location, type Shape, type Sort, type When } from './ir.js';
-import { resolveSymbol } from './module-scope.js';
 import { listed, predicate } from './numeric-refinement.js';
 import { members, recordShape, type Reading } from './records.js';
 import { numeric } from './scalar.js';
@@ -15,15 +14,8 @@ import { fail } from './unsupported.js';
 function membersOf(type: ts.TypeNode, checker: ts.TypeChecker): ts.TypeNode[] {
   if (ts.isParenthesizedTypeNode(type)) return membersOf(type.type, checker);
   if (ts.isUnionTypeNode(type)) return type.types.flatMap((member) => membersOf(member, checker));
-  if (!ts.isTypeReferenceNode(type) || type.typeArguments || !ts.isIdentifier(type.typeName)) return [type];
-  const alias = resolveSymbol(type.typeName, checker)?.declarations?.[0];
-  const aliased =
-    alias && ts.isTypeAliasDeclaration(alias)
-      ? alias.type
-      : alias && ts.isJSDocTypedefTag(alias) && alias.typeExpression && ts.isJSDocTypeExpression(alias.typeExpression)
-        ? alias.typeExpression.type
-        : undefined;
-  const types = aliased ? membersOf(aliased, checker) : [];
+  const alias = aliased(type, checker);
+  const types = alias ? membersOf(alias, checker) : [];
   return types.length > 1 ? types : [type];
 }
 
