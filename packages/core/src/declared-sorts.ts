@@ -162,13 +162,32 @@ export function plain(type: ts.Type, opaque = false) {
   return booleans.length !== 1 && types.every((t) => t.flags & allowed || booleans.includes(t));
 }
 
+/**
+ * A type that lists its values, such as 'a' | 'b' or 0 | 1, as a refinement: the values as JavaScript writes them, as in
+ * `"a"|"b"`. The caller has removed null and undefined. There is none for a type that admits other values.
+ */
+export function literalValues(type: ts.Type): string | undefined {
+  if (plain(type)) return;
+  const values = (type.isUnion() ? type.types : [type]).map((t) => {
+    if (t.flags & ts.TypeFlags.EnumLiteral) return;
+    if (t.flags & ts.TypeFlags.BooleanLiteral) return (t as { intrinsicName?: string }).intrinsicName;
+    if (t.isStringLiteral()) return JSON.stringify(t.value);
+    if (t.isNumberLiteral()) return Number.isFinite(t.value) ? String(t.value) : undefined;
+    if (!(t.flags & ts.TypeFlags.BigIntLiteral)) return;
+    const { negative, base10Value } = (t as ts.BigIntLiteralType).value;
+    return `${negative ? '-' : ''}${base10Value}n`;
+  });
+  if (values.every((value) => value !== undefined)) return [...new Set(values)].toSorted().join('|');
+}
+
 const logical = ['&&', '||', '??'];
 const calculation = /^(?:[-+*%&|^<>/]|\*\*|<<|>>>?|[<>]=)$/;
 /**
  * Whether TypeScript can rely on more than the sort of a value, such as that it is 0 or 1. It does not where only a
- * number, string or boolean is wanted, and not in calculations and conditions.
+ * number, string or boolean is wanted, and not in calculations and conditions. `proved` says whether the solver has to
+ * prove the type of a value at a place.
  */
-export function reliedOn(node: ts.Expression, checker: ts.TypeChecker): boolean {
+export function reliedOn(node: ts.Expression, checker: ts.TypeChecker, proved: (at: ts.Node) => boolean): boolean {
   let at: ts.Node = node;
   for (; ; at = at.parent) {
     const { parent } = at;
@@ -181,6 +200,7 @@ export function reliedOn(node: ts.Expression, checker: ts.TypeChecker): boolean 
     )
       break;
   }
+  if (proved(at)) return false;
   const { parent } = at;
   if (ts.isBinaryExpression(parent)) {
     const operator = parent.operatorToken.getText();
@@ -205,7 +225,7 @@ export function reliedOn(node: ts.Expression, checker: ts.TypeChecker): boolean 
     (ts.isShorthandPropertyAssignment(child.parent)
       ? checker.getShorthandAssignmentValueSymbol(child.parent)
       : checker.getSymbolAtLocation(child)) === symbol
-      ? reliedOn(child, checker)
+      ? reliedOn(child, checker, proved)
       : !!ts.forEachChild(child, used);
   return used(ts.findAncestor(parent, ts.isFunctionLike) ?? parent.getSourceFile());
 }
@@ -214,7 +234,12 @@ export function reliedOn(node: ts.Expression, checker: ts.TypeChecker): boolean 
  * Reject `n && 1` where TypeScript relies on its type, 0 | 1. For TypeScript, the only false number is 0, and a value
  * of a type parameter or of a type such as Uppercase<string> is never false.
  */
-export function refuseFalsy(node: ts.Expression, checker: ts.TypeChecker, integer: boolean) {
+export function refuseFalsy(
+  node: ts.Expression,
+  checker: ts.TypeChecker,
+  integer: boolean,
+  proved: (at: ts.Node) => boolean,
+) {
   const { Literal, String, BigInt, Boolean, Null, Undefined, Void, Any, Unknown, Never, Number } = ts.TypeFlags;
   const known = Literal | String | BigInt | Boolean | Null | Undefined | Void | Any | Unknown | Never;
   const incomplete = (child: ts.Node): boolean => {
@@ -231,14 +256,14 @@ export function refuseFalsy(node: ts.Expression, checker: ts.TypeChecker, intege
   // TypeScript gives !(t && 1) the type false if it takes the operand for 1.
   const folded =
     ts.isPrefixUnaryExpression(node) && checker.getTypeAtLocation(node).flags & ts.TypeFlags.BooleanLiteral;
-  if ((folded ? within(node) : incomplete(node)) && reliedOn(node, checker))
+  if ((folded ? within(node) : incomplete(node)) && reliedOn(node, checker, proved))
     fail(
       node,
       'TypeScript leaves false values such as NaN out of the type of this value. Declare the variable or parameter that takes it as number or string, or write a condition with ? and :',
     );
 }
 
-const generic = (type: ts.Type): boolean =>
+export const generic = (type: ts.Type): boolean =>
   type.isUnionOrIntersection() ? type.types.some(generic) : !!(type.flags & ts.TypeFlags.Instantiable);
 
 /**
@@ -544,6 +569,9 @@ export function arraySort(
     if (plain !== 'local' && value.kind === ts.SyntaxKind.BooleanKeyword) return of('boolean');
     if (value.kind === ts.SyntaxKind.NumberKeyword || annotationSort(value, checker))
       return of(declared('number', value, checker, policy) as Scalar);
+    const type = checker.getNonNullableType(checker.getTypeFromTypeNode(element));
+    if (plain !== 'local' && !policy.method && literalValues(type))
+      return of(declared(primitive(type, element), value, checker, policy) as Scalar);
     if (missing)
       fail(
         element,
