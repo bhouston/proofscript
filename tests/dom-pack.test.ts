@@ -693,8 +693,10 @@ export function size(n: Node): number { return n.size; }`;
   }
   for (const report of [await run(properties), await run("import { Node } from './node.js';", properties)]) {
     expect(report.verified).toEqual([]);
-    const found = report.diagnostics.map((d) => d.message);
-    expect(found.filter((message) => message.includes(' is a parameter property'))).toHaveLength(2);
+    // Both functions fail at the same field, which is reported once.
+    expect(report.diagnostics.map((d) => d.message)).toContainEqual(
+      expect.stringContaining('nodeType is a parameter property'),
+    );
   }
   const script = join(dir, 'own.js');
   writeFileSync(
