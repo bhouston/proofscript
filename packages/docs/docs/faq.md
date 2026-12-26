@@ -18,6 +18,7 @@ It does not mean the function is correct. If the contract leaves something out, 
 - the JavaScript emitter, if you build `.rts` files
 - the JavaScript engine
 - callers outside the checked code, who must respect the types and `@requires`
+- code that could [change built-ins or methods at run time](verification.md#changes-to-built-ins-prototypes-and-methods) without naming them
 
 There is [more detail](verification.md#what-you-still-have-to-trust) in the verification guide.
 
