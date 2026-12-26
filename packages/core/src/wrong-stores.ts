@@ -2,10 +2,12 @@ import { basename, resolve } from 'node:path';
 import ts from 'typescript';
 import { javascriptFile } from './extensions.js';
 import { fieldChanges, type FieldChange } from './field-types.js';
+import { knownNumericType } from './jsdoc-numeric.js';
 import { misfitsOf } from './method-source.js';
-import { misfitOf } from './methods.js';
+import { classInvariants, contractClass, misfitOf } from './methods.js';
 import { mayDerive } from './patches.js';
 import { typeErrors } from './undone-checks.js';
+import { topLevel } from './untrusted.js';
 import type { Location } from './ir.js';
 
 /** The problem of a field that some code gives a value of another type, for a class of the second pass. */
@@ -49,7 +51,13 @@ function mayHold(object: FieldChange['object'], cls: ts.ClassDeclaration, checke
   return holds(checker.getBaseConstraintOfType(type) ?? type);
 }
 
-/** Finds the stores of a value of another type in a field, in any code of the files. */
+const wordsOf = (node: ts.Node) => node.getFullText().match(/[\w$]+/g) ?? [];
+
+/**
+ * Finds the stores of a value of another type in a field, in any code of the files. With `contractsOnly` nothing reports
+ * a function that writes to a field, so it also finds each store outside the classes with contracts that can break an
+ * invariant or the range of a numeric type.
+ */
 export function wrongStores(
   program: ts.Program,
   files: ts.SourceFile[],
@@ -57,6 +65,7 @@ export function wrongStores(
   written: (path: string) => string,
   /** The place in the file that the user wrote. */
   original: (loc: Location) => Location,
+  contractsOnly = false,
 ): WrongStore {
   const checker = program.getTypeChecker();
   const placeOf = (source: ts.SourceFile, offset: number) => {
@@ -74,6 +83,20 @@ export function wrongStores(
       return misfits.length ? [{ source, misfits, stores: fieldChanges(source) }] : [];
     });
   let wrong: ReturnType<typeof find> | undefined;
+  let invariants: ReadonlySet<string> | undefined;
+  let outside: FieldChange[] | undefined;
+  const classes = () => program.getSourceFiles().flatMap((file) => file.statements.filter(ts.isClassDeclaration));
+  // An invariant of one class can read a field of another.
+  const limited = (cls: ts.ClassDeclaration, key: string) =>
+    (invariants ??= new Set(classes().flatMap(classInvariants).flatMap(wordsOf))).has(key) ||
+    checker
+      .getTypeAtLocation(cls)
+      .getProperty(key)
+      ?.declarations?.some((d) =>
+        wordsOf(ts.findAncestor(d, (node) => ts.isStatement(node) || ts.isClassElement(node)) ?? d).some(
+          (word) => word !== 'float64' && knownNumericType(word),
+        ),
+      );
   return (given, key) => {
     const file = resolve(written(resolve(given.getSourceFile().fileName)));
     const cls = program
@@ -88,5 +111,11 @@ export function wrongStores(
         const at = placeOf(source, store.node.getStart());
         return `Field ${key} is given a value of another type in line ${at.line} of ${basename(at.file)}: ${misfit.message}`;
       }
+    if (!contractsOnly || !limited(cls, key)) return;
+    outside ??= files.flatMap(fieldChanges).filter(({ node }) => !contractClass(topLevel(node)));
+    const store = outside.find((change) => changes(change, key, checker) && mayHold(change.object, cls, checker));
+    if (!store) return;
+    const at = placeOf(store.node.getSourceFile(), store.node.getStart());
+    return `Field ${key} is changed in line ${at.line} of ${basename(at.file)} by code that is not checked, which can break an invariant or the range of its type. Move the change to a method of the class`;
   };
 }
