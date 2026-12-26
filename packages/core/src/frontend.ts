@@ -118,7 +118,7 @@ import {
   scalarAnnotation,
   numericDefaults,
   parameterSort,
-  scalarAlias,
+  plainAlias,
   scalarSort,
   type Policy,
 } from './declared-sorts.js';
@@ -176,7 +176,7 @@ function unsupportedStatement(node: ts.Node, native: boolean) {
     if (ts.isModuleDeclaration(node)) return 'a namespace. Declare its functions at the top level of a file';
     if (ts.isEnumDeclaration(node)) return 'an enum. Declare a constant for each value';
     if (ts.isInterfaceDeclaration(node) || ts.isTypeAliasDeclaration(node))
-      return 'a type that is neither a record nor an alias of bigint, number, boolean or string';
+      return 'a type that is neither a record nor an alias of an array, bigint, number, boolean or string';
     if (ts.isExportAssignment(node)) return 'the export of an expression. Export a named function or constant';
     return `${ts.SyntaxKind[node.kind]}. It runs when the module loads and is not checked. Move it to another file`;
   };
@@ -1174,7 +1174,7 @@ export function lower(
         !(
           ts.isClassDeclaration(declaration) ||
           recordDeclaration(declaration, checker) ||
-          scalarAlias(declaration, checker)
+          plainAlias(declaration, checker)
         )
       )
         fail(node, typeImport);
@@ -1266,7 +1266,7 @@ export function lower(
         }
         if (inert(node)) owner = '';
         if (isNative(file)) {
-          if (recordDeclaration(node, checker) || scalarAlias(node, checker)) return checkNames(node);
+          if (recordDeclaration(node, checker) || plainAlias(node, checker)) return checkNames(node);
         } else if (!external) {
           // A type is read where a function uses it, and a declaration without a value runs no code.
           if (

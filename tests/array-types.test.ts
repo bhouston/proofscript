@@ -1,0 +1,237 @@
+// The ways to write the type of an array that a function takes or returns.
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { afterAll, describe, expect, test } from 'vitest';
+import { compile, verify } from '../packages/core/src/verify.js';
+
+const root = mkdtempSync(join(tmpdir(), 'rattlescript-array-types-'));
+afterAll(() => rmSync(root, { recursive: true, force: true }));
+let count = 0;
+/** Save a project and return the path of its first file. */
+function save(files: Record<string, string>) {
+  const dir = join(root, 'p' + count++);
+  for (const [name, text] of Object.entries(files)) {
+    mkdirSync(dirname(join(dir, name)), { recursive: true });
+    writeFileSync(join(dir, name), text);
+  }
+  return join(dir, Object.keys(files)[0]!);
+}
+async function check(files: Record<string, string> | string) {
+  const { verified, diagnostics } = await verify([save(typeof files === 'string' ? { 'a.ts': files } : files)]);
+  return { verified, messages: diagnostics.map((d) => d.message) };
+}
+const failed = { verified: [], messages: ['Postcondition failed'] };
+
+const types = `import type { uint8 } from '@rattlescript/core';
+type Row = readonly number[];
+type Same = Row;
+type Mutable = number[];
+type Bytes = readonly uint8[];
+type Pair = readonly [number, number];
+type List<T> = readonly T[];
+type Numbers<T = number> = readonly T[];
+type Grid = readonly (readonly number[])[];
+type Tree = readonly Tree[];
+`;
+const readonly = [
+  '(readonly number[])',
+  'Readonly<number[]>',
+  'Readonly<Array<number>>',
+  'Readonly<ReadonlyArray<number>>',
+  'Row',
+  'Same',
+  '(Row)',
+  'Readonly<Mutable>',
+];
+
+describe('readonly arrays', () => {
+  test.each(readonly)('%s', async (type) => {
+    const length = (post: string) =>
+      check(`${types}/** @ensures ${post} */\nexport function f(xs: ${type}): number { return xs.length; }`);
+    expect(await length('result === xs.length')).toEqual({ verified: ['f'], messages: [] });
+    expect(await length('result !== xs.length')).toEqual(failed);
+    const map = (post: string) =>
+      check(`${types}/** @ensures ${post} */
+export function f(xs: ${type}): ${type} { const ys: ${type} = xs.map((x) => x + 1); return ys; }`);
+    expect(await map('result.length === xs.length')).toEqual({ verified: ['f'], messages: [] });
+    expect(await map('result.length > xs.length')).toEqual(failed);
+  });
+
+  test('elements keep their numeric type', async () => {
+    const source = (max: number) => `${types}/** @requires xs.length > 0\n * @ensures result <= ${max} */
+export function f(xs: Bytes): number { return xs[0]!; }`;
+    expect(await check(source(255))).toEqual({ verified: ['f'], messages: [] });
+    expect(await check(source(254))).toEqual(failed);
+    expect((await check(`${types}export function f(n: number): Bytes { return [n]; }`)).verified).toEqual([]);
+    const { outputs } = await compile([save({ 'a.ts': source(255) })], { checkedExports: true });
+    const { f } = (await import('data:text/javascript,' + encodeURIComponent(outputs[0]!.javascript))) as {
+      f: (xs: number[]) => number;
+    };
+    expect(f([255])).toBe(255);
+    expect(() => f([256])).toThrow(TypeError);
+  });
+
+  test.each([
+    ['type T = readonly { readonly a: number }[];', 'xs[0]!.a', 'number'],
+    ['interface P { readonly a: string }\ntype T = Readonly<P[]>;', 'xs[0]!.a', 'string'],
+    ["type T = readonly ('a' | 'b')[];", 'xs[0]!', 'string'],
+    ['type T = readonly (bigint | null)[];', 'xs[0]', 'bigint | null'],
+  ])('%s', async (type, value, result) => {
+    const source = (post: string) => `${type}\n/** @requires xs.length > 0\n * @ensures ${post} */
+export function f(xs: T): ${result} { return ${value}; }`;
+    const same = result === 'number' ? `Object.is(result, ${value})` : `result === ${value}`;
+    expect(await check(source(same))).toEqual({ verified: ['f'], messages: [] });
+    expect(await check(source(`!(${same})`))).toEqual(failed);
+  });
+});
+
+test.each(['(number[])', 'Mutable', '(Mutable)', 'Array<number>'])('%s is number[]', async (type) => {
+  const sources = (array: string) =>
+    [
+      `(xs: ${array}): number { return xs.length; }`,
+      `(xs: ${array}): number { xs[0] = 1; return 0; }`,
+      `(xs: ${array}): number { xs.push(1); return 0; }`,
+      `(xs: ${array}): number { const ys = xs; return ys.length; }`,
+      `(xs: ${array}): readonly number[] { return xs; }`,
+      `(): number { const r: ${array} = []; r.push(1); return r.length; }`,
+      `(): number { const r: ${array} = [1]; const s = r; s.push(1); return r.length; }`,
+    ].map((rest) => check(`${types}/** @ensures true */\nexport function f${rest}`));
+  const plain = await Promise.all(sources('number[]'));
+  expect(plain.map(({ verified }) => verified.length)).toEqual([1, 0, 0, 0, 0, 1, 0]);
+  expect(await Promise.all(sources(type))).toEqual(plain);
+  const { verified, messages } = await check(
+    `${types}export function f(xs: readonly number[]): ${type} { return xs.map((x) => x); }`,
+  );
+  expect(verified).toEqual([]);
+  expect(messages).toEqual([expect.stringContaining('Declare array results as readonly number[]')]);
+});
+
+const expected = 'Expected bigint, number, boolean or string';
+const generic =
+  'which is an array. An alias with type parameters is unsupported here. Write the array type itself, such as readonly number[]';
+test.each([
+  ['List<number>', `${expected}, found List, ${generic}`],
+  ['Numbers', `${expected}, found Numbers, ${generic}`],
+  ['Pair', `${expected}, found Pair`],
+  ['Readonly<Pair>', expected],
+  ['Grid', `${expected}, found Grid, which is an array. Array parameters need elements that are scalars`],
+  ['Tree', `${expected}, found Tree, which is an array. Array parameters need elements that are scalars`],
+  ['Row | null', `${expected} beside null, found Row, which is an array`],
+])('%s is rejected', async (type, message) => {
+  const { verified, messages } = await check(`${types}export function f(xs: ${type}): number { return 0; }`);
+  expect(verified).toEqual([]);
+  expect(messages).toEqual([expect.stringContaining(message)]);
+});
+
+test('a type of the project with the name Readonly is another type', async () => {
+  const { verified, messages } = await check(
+    'type Readonly<T> = T;\nexport function f(xs: Readonly<number[]>): number { return xs.length; }',
+  );
+  expect(verified).toEqual([]);
+  expect(messages).toEqual([expect.stringContaining('found an array')]);
+});
+
+test('aliases of another file', async () => {
+  const { verified, messages } = await check({
+    'a.ts': `import type { Row, Mutable } from './b.js';
+import type * as b from './b.js';
+export function name(xs: Row): number { return xs.length; }
+export function member(xs: b.Row): number { return xs.length; }
+export function type(xs: import('./b.js').Row): number { return xs.length; }
+export function write1(xs: Mutable): number { xs[0] = 1; return 1; }
+export function write2(xs: b.Mutable): number { xs[0] = 1; return 1; }
+export function write3(xs: import('./b.js').Mutable): number { xs[0] = 1; return 1; }`,
+    'b.ts': 'export type Row = readonly number[];\nexport type Mutable = number[];',
+  });
+  expect(verified).toEqual(['name', 'member', 'type']);
+  expect(messages).toEqual(
+    Array.from({ length: 3 }, () => expect.stringContaining('Array parameter xs is changed here')),
+  );
+});
+
+test('JSDoc types', async () => {
+  const { verified, messages } = await check({
+    'a.js': `/** @typedef {readonly number[]} Row */
+/** @typedef {number[]} Mutable */
+/** @param {Row} xs @returns {Row} @ensures result.length === xs.length */
+export function alias(xs) { return xs.map((x) => x); }
+/** @param {(readonly number[])} xs @returns {(readonly number[])} */
+export function parentheses(xs) { return xs; }
+/** @param {Readonly<Array<number>>} xs @returns {Readonly<number[]>} */
+export function utility(xs) { return xs; }
+/** @param {import('./b.js').Row} xs @returns {number} */
+export function imported(xs) { return xs.length; }
+/** @param {Row} xs @returns {number} @ensures result === 1 */
+export function wrong(xs) { return xs.length; }
+/** @param {Mutable} xs @returns {number} */
+export function write(xs) { xs[0] = 1; return 1; }
+`,
+    'b.js': '/** @typedef {readonly number[]} Row */\nexport {};\n',
+  });
+  expect(verified).toEqual(['alias', 'parentheses', 'utility', 'imported']);
+  expect(messages.toSorted()).toEqual([
+    expect.stringContaining('Array parameter xs is changed here'),
+    'Postcondition failed',
+  ]);
+});
+
+test('a function of a package cannot take an array that it can change', async () => {
+  const { verified, messages } = await check({
+    'a.ts': `import { read, write, more } from 'dep';
+/** @ensures result >= 0 */
+export function f(xs: readonly number[]): number { return read(xs); }
+/** @ensures result > 0 */
+export function g(xs: readonly number[]): number { return read(xs); }
+export function h(xs: number[]): number { return write(xs); }
+export function i(xs: number[]): number { return more(xs); }`,
+    'node_modules/dep/package.json': '{"name":"dep","version":"1.0.0","types":"index.d.ts","main":"index.js"}',
+    'node_modules/dep/index.js': '',
+    'node_modules/dep/index.d.ts': `type Row = readonly number[];
+type Mutable = number[];
+/** @ensures result >= 0 */
+export declare function read(xs: Row): number;
+/** @ensures result >= 0 */
+export declare function write(xs: Mutable): number;
+/** @ensures result >= 0 */
+export declare function more(xs: (number[])): number;`,
+  });
+  expect(verified).toEqual(['f']);
+  expect(messages.toSorted()).toEqual([
+    expect.stringContaining("Cannot use more from 'dep': it can change the array xs"),
+    expect.stringContaining("Cannot use write from 'dep': it can change the array xs"),
+    'Postcondition failed',
+  ]);
+});
+
+test('native modules can declare, import and build an alias', async () => {
+  const source = (post: string) => ({
+    'a.rts': `import type { Row } from './b.rts';
+export type Items = readonly { readonly a: bigint }[];
+export function f(xs: Row): bigint
+  ensures ${post};
+{ return xs.length > 0 ? xs[0] : 0n; }
+export function g(xs: Items): bigint { return 0n; }`,
+    'b.rts': 'export type Row = readonly bigint[];',
+  });
+  const { diagnostics, outputs } = await compile([save(source('xs.length > 0 || result === 0n'))]);
+  expect(diagnostics).toEqual([]);
+  const { declarations } = outputs.find((o) => o.declarations.includes('function f'))!;
+  expect(declarations).toContain('@param {readonly bigint[]} xs');
+  expect(declarations).toContain('f(xs: Row): bigint');
+  expect((await check(source('result === 0n'))).messages).toEqual(['Postcondition failed']);
+  const tuple = 'type Pair = readonly [bigint, bigint];\nexport function f(x: bigint): bigint { return x; }';
+  expect((await check({ 'a.rts': tuple })).messages).toEqual([
+    expect.stringContaining('a type that is neither a record nor an alias of an array, bigint'),
+  ]);
+});
+
+test('a tagged union by the name of another module', async () => {
+  const source = (post: string) => ({
+    'a.ts': `/** @ensures ${post} */
+export function f(s: import('./b.js').Shape): number { return s.kind === 'dot' ? 0 : s.r; }`,
+    'b.ts': "export type Shape = { readonly kind: 'dot' } | { readonly kind: 'circle'; readonly r: number };",
+  });
+  expect(await check(source("s.kind !== 'dot' || result === 0"))).toEqual({ verified: ['f'], messages: [] });
+  expect(await check(source('result === 0'))).toEqual(failed);
+});
