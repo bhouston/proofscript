@@ -241,6 +241,67 @@ describe('an object of a derived class where its base class is declared', () => 
     expect((await run("\n  get n() { return 'a'; }", 'return this.read(other);')).verified).toEqual([]);
   });
 
+  // `use` would verify without knowing that the field can hold a Derived.
+  test.each([
+    ['Derived', '', '/** @invariant this.n <= this.d */', 'this.child.n = 100; return 1;', 'this.child.n === 100'],
+    ['Base', '/** @invariant this.n >= 0 */\n', '', 'return this.child.n;', 'result >= 0'],
+  ])('is rejected if %s has an invariant', async (_, onBase, onDerived, body, ensures) => {
+    const plain = 'export class Base {\n  constructor() { this.n = 0; }\n}\n';
+    const run = (above: string, below: string) =>
+      check({
+        'a.js': `${above}${plain}${below}${derived('')}
+export class User {
+  constructor() {
+    /** @type {Base} */
+    this.child = new Base();
+  }
+  /** @param {Derived} other
+   * @returns {number}
+   * @ensures this.child === other */
+  keep(other) { this.child = other; return 1; }${method({ ensures, body })}
+}
+`,
+      });
+    const { verified, diagnostics } = await run(onBase, onDerived);
+    expect(verified).not.toContain('User.keep');
+    expect(diagnostics[0]?.message).toContain('Expected the declared class');
+    expect((await run('', '')).verified).toContain('User.keep');
+  });
+
+  test('is rejected if its class is in a file that is not searched for overrides', async () => {
+    const pass = method({ params: other, ensures: 'result === 1', body: 'return this.pass(other);' });
+    const user = `export class User {
+  constructor() { this.n = 0; }
+  /** @param {Base} other
+   * @returns {number} */
+  pass(other) { return other.kind(); }${pass}
+}
+`;
+    const imports = "import { Base } from './base.js';\n";
+    const run = async (files: Record<string, string>) => {
+      const { verified, diagnostics } = await check(files);
+      return verified.includes('User.m') ? 'verified' : diagnostics[0]?.message;
+    };
+    const both = "import { Base, Derived } from './base.js';\n" + user;
+    expect(await run({ 'a.js': both, 'base.js': base + derived('') })).toBe('verified');
+    expect(await run({ 'a.js': both, 'base.js': base + derived(kind(2)) })).toContain('overridden in Derived');
+    expect(
+      await run({
+        'a.js': imports + "import { Derived } from './derived.js';\n" + user,
+        'base.js': base,
+        'derived.js': imports + derived(kind(2)),
+      }),
+    ).toBe('Expected the declared class');
+    // The file of Derived is that of Base, but the search looks in the file of the class that declares kind.
+    expect(
+      await run({
+        'a.js': both,
+        'base.js': "import { Top } from './top.js';\nexport class Base extends Top {}\n" + derived(kind(2)),
+        'top.js': base.replace('class Base', 'class Top'),
+      }),
+    ).toBe('Expected the declared class');
+  });
+
   test('does not work the other way round', async () => {
     const { verified, diagnostics } = await check({
       'a.js':

@@ -903,10 +903,22 @@ export class Methods {
     }
   }
 
-  /** Whether `base` is one of the base classes of `type`. */
+  /**
+   * Whether an object of the class `type` can stand where its base class `base` is declared. The code there knows only
+   * `base`. So it must find each override, which it looks for in the checked files and the file that declares the
+   * member. It would not check an invariant of a derived class, and a derived class does not keep that of `base`.
+   */
   derives(type: ClassRef, base: ClassRef) {
     const [cls, above] = [type, base].map((ref) => this.classDeclaration(ref));
-    return !!cls && !!above && cls !== above && [...this.chain(cls)].includes(above);
+    if (!cls || !above || cls === above) return false;
+    const chain = [...this.chain(cls)];
+    const index = chain.indexOf(above);
+    if (index < 0 || chain.slice(0, index + 1).some((c) => classInvariants(c).length)) return false;
+    const files = new Set(chain.slice(index).map((c) => c.getSourceFile()));
+    return chain
+      .slice(0, index)
+      .map((c) => c.getSourceFile())
+      .every((file) => this.roots.includes(file) || (files.size === 1 && files.has(file)));
   }
 
   // The checked file may also patch or derive from a class that it imports.

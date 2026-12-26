@@ -352,7 +352,12 @@ RattleScript expands the actual body of `subtract`, even though it has no contra
 
 A call such as `super.copy(source)` runs the method of the nearest base class that has it, starting above the class that contains the call. The object stays the same, so a method that the base method calls on `this` can be an override. `super` works only in calls of methods, outside getters and contracts. Reading or writing `super.x` is unsupported.
 
-An object of a subclass can be passed, stored or returned where its base class is declared, as when `LineCurve.copy` passes a `LineCurve` to `Curve.copy`. It is rejected if the subclass overrides a method, getter or field that the code uses through the base class. Arrays need the same class of elements.
+An object of a subclass can be passed, stored or returned where its base class is declared, as when `LineCurve.copy` passes a `LineCurve` to `Curve.copy`. It is rejected if:
+
+- The subclass overrides a method, getter or field that the code uses through the base class.
+- The subclass, the base class or a class between them has an `@invariant`. A subclass does not inherit the invariants of its base class.
+- The subclass or a class between them is in a file that the check does not search for overrides. Declare it in the checked file, or in one file with the base class and all classes above that.
+- They are the classes of the elements of two arrays. Arrays need the same class.
 
 A method can create an object with `new Point(x, y)`, or with `new this.constructor(x, y)` if no known class derives from its own. The class needs one constructor, no base class and `@param` types. RattleScript runs the constructor like a called method. The new object differs from every other object, the `@requires` of the constructor must hold for the arguments, and the class invariants must hold when the constructor returns. Reading a field that the object can lack is an error, as is `old(result.x)` for an object that did not exist on entry.
 
