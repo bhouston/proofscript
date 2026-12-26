@@ -306,14 +306,16 @@ export function guardExports(
       continue;
     }
     const root = (p: Param) => p.name.split(/[.[]/)[0]!;
-    const inputs = [...new Set(fn.params.map(root))];
+    const inputs = parameters.map((p) => p.name.getText());
+    // An object from which the function reads no key has no input.
+    const known = new Set([...fn.params.map(root), ...(fn.records ?? []).map((r) => r.name)]);
     if (
       fn.params.some(
         (p) =>
           (p.range ?? isCollection(p.sort)) || (p.name.includes('.') && !fn.records?.some((r) => r.name === root(p))),
       ) ||
-      parameters.length !== inputs.length ||
-      inputs.some((input, i) => input !== parameters[i].name.getText())
+      known.size !== inputs.length ||
+      inputs.some((input) => !known.has(input))
     ) {
       diagnostics.push(error(fn.loc, 'Checked exports require scalar or readonly array parameters'));
       continue;

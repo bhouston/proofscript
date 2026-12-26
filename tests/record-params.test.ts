@@ -188,8 +188,7 @@ export function sum(p: Point): int {
 
 test.each([
   ['optional record', '{ readonly x?: { readonly y: number } }', 'A nested record cannot be optional'],
-  ['index signature', '{ readonly [k: string]: number }', 'Index signatures are unsupported'],
-  ['Record type', 'Record<string, number>', 'Expected bigint, number, boolean or string, found Record'],
+  ['array of index signatures', '{ readonly [k: string]: number }[]', 'Index signatures are unsupported here'],
   ['__proto__ key', '{ readonly __proto__: number }', 'other than __proto__'],
   ['empty record', '{}', 'at least one field'],
 ])('rejects a record parameter with %s', async (_, type, message) => {
@@ -250,7 +249,7 @@ test.each([
 
 test.each([
   ['whole record as a value', 'const q = p; return q.x;', 'Pass a record directly'],
-  ['computed field access', "return p['x'];", 'Read record fields by name'],
+  ['computed field access', "return p[p.x > 0 ? 'x' : 'y'];", 'Read record fields by name'],
   ['missing literal field', 'return g({ x: 1 });', 'TS2345'],
   ['extra literal field', 'return g({ x: 1, y: 2, z: 3 });', 'TS2353'],
   ['spread argument', 'return g({ ...p });', 'Expected a named data field'],

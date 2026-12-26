@@ -25,10 +25,11 @@ import {
   type Mode,
   type RecordPath,
 } from './lowering.js';
-import { leaves, missingField, padding, propertyKey } from './records.js';
+import { leaves, missingField, padding, propertyKey, refuseKey } from './records.js';
 import { checked, present, tagValues } from './tagged-unions.js';
 import { platformFile } from './library.js';
 import { numericRefinement } from './numeric-refinement.js';
+import { literalKey, valueSymbol } from './read-keys.js';
 import type { Typed } from './scalar.js';
 import { fail, location } from './unsupported.js';
 
@@ -38,12 +39,6 @@ export function bindRecord(lowering: Lowering, id: ts.Identifier, fields: NonNul
   if (!binding) fail(id, 'Unbound record');
   records.set(binding, fields);
 }
-
-/** The binding that a name reads, also in the shorthand `{ name }`. */
-const valueSymbol = (node: ts.Identifier, checker: ts.TypeChecker) =>
-  ts.isShorthandPropertyAssignment(node.parent)
-    ? checker.getShorthandAssignmentValueSymbol(node.parent)
-    : checker.getSymbolAtLocation(node);
 
 const missing = (node: ts.Node, field: ts.Symbol | undefined, checker: ts.TypeChecker, other?: string) =>
   missingField(node, field?.declarations?.[0], checker, !!field && !!(field.flags & ts.SymbolFlags.Optional), other);
@@ -82,15 +77,17 @@ export function recordPath(lowering: Lowering, node: ts.Expression, scope: Scope
     return { name: name + '[]', sort: parent.sort, index: at };
   }
   // A string leaf is read by text().
-  if ((node.questionDotToken && !parent.nil) || !ts.isPropertyAccessExpression(node) || typeof parent.sort === 'string')
+  const key = literalKey(node);
+  if ((node.questionDotToken && !parent.nil) || key === undefined || typeof parent.sort === 'string')
     return fail(node, 'Read record fields by name, as in p.x');
-  const field = parent.sort.find((f) => f.name === node.name.text);
+  const field = parent.sort.find((f) => f.name === key);
   const chain = ts.isOptionalChain(node) && (!!node.questionDotToken || parent.chain);
   if (field) return { ...fieldOf(parent, field), ...(chain && { chain: true }) };
+  refuseKey(node, parent.sort, key);
   const other = 'In a union, give this field the same scalar type in each member that has it, or another name in each';
   return missing(
     node,
-    checker.getSymbolAtLocation(node.name),
+    checker.getSymbolAtLocation(ts.isPropertyAccessExpression(node) ? node.name : node.argumentExpression),
     checker,
     parent.sort.some((f) => f.tag) ? other : undefined,
   );
@@ -103,7 +100,13 @@ const whenOf = ({ name, nil, when }: RecordPath): When | undefined =>
 function fieldOf(object: RecordPath, field: Shape[number]): RecordPath {
   const { name, index } = object;
   const when = field.when ? { ...field.when, tag: name + '.' + field.when.tag } : whenOf(object);
-  return { name: name + '.' + field.name, sort: field.sort, ...(index && { index }), ...(when && { when }) };
+  return {
+    name: name + '.' + field.name,
+    sort: field.sort,
+    ...(index && { index }),
+    ...(when && { when }),
+    ...(field.indexed && { indexed: field.indexed }),
+  };
 }
 
 const read = (name: string, index: Expr | undefined, loc: Location): Expr =>
@@ -200,7 +203,12 @@ export function firstField({ name, sort }: RecordPath) {
 }
 
 /** A field that a record parameter leads to, or the length of an array of records. */
-export function recordValue(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode): Typed | undefined {
+export function recordValue(
+  lowering: Lowering,
+  node: ts.Expression,
+  scope: Scope,
+  mode: Mode,
+): (Typed & Pick<RecordPath, 'indexed'>) | undefined {
   const loc = location(node);
   if (ts.isPropertyAccessExpression(node) && !node.questionDotToken && node.name.text === 'length') {
     const object = recordPath(lowering, node.expression, scope, mode);
@@ -211,7 +219,7 @@ export function recordValue(lowering: Lowering, node: ts.Expression, scope: Scop
   const { sort, index } = path;
   if (typeof sort === 'string') {
     const value: Typed = { sort, expr: readField(lowering, path, loc) };
-    if (!path.chain) return value;
+    if (!path.chain) return { ...value, ...(path.indexed && { indexed: path.indexed }) };
     const made = nullable(sort, { ...sortParts(sort), undefined: true });
     const absent: Typed = { sort: 'undefined', expr: { kind: 'literal', value: undefined, loc } };
     const [yes, no] = [value, absent].map((side) => convert(side, made, node));
@@ -258,6 +266,7 @@ export function bindPath(lowering: Lowering, name: ts.BindingName, path: RecordP
       fail(element, 'Name each field in this pattern, without rest elements, defaults or computed keys');
     const field = path.sort.find((f) => f.name === propertyKey(element));
     // The pattern reads the field, whether the function uses the name or not.
+    if (!field) refuseKey(element, path.sort, propertyKey(element));
     if (!field) return missing(element, checker.getTypeAtLocation(name).getProperty(propertyKey(element)), checker);
     bindPath(lowering, element.name, fieldOf(path, field), scope);
   }
@@ -460,7 +469,7 @@ function effects(lowering: Lowering, value: ts.Expression, scope: Scope, mode: M
   if (path?.index && typeof path.sort !== 'string')
     return [isElement(path) ? path.index : existing(path, location(value))];
   if (path && !path.index) return path.nil ? [] : reached(lowering, path, location(value));
-  if ((ts.isIdentifier(value) && scope.has(lowering.irName(value)))) return [];
+  if (ts.isIdentifier(value) && scope.has(lowering.irName(value))) return [];
   return [lowering.expression(value, scope, mode).expr];
 }
 
@@ -497,7 +506,11 @@ export function recordArgument(
   const scalar = (source: RecordPath, name: string, sort: Sort, when?: When): Expr => {
     const field = typeof source.sort === 'string' ? undefined : source.sort.find((f) => f.name === name);
     const tag = when && scalar(source, when.tag, when.sort);
-    if (!field || typeof field.sort !== 'string' || sortParts(field.sort).base !== sortParts(sort).base) {
+    if (
+      !field ||
+      typeof field.sort !== 'string' ||
+      (sort !== 'unknown' && sortParts(field.sort).base !== sortParts(sort).base)
+    ) {
       if (tag) return unused(name, sort, when, tag);
       // Its type can leave out an optional field that the object has.
       if (!field) return fail(arg, `The type of the argument needs a field ${name} of a supported type`);
@@ -505,7 +518,8 @@ export function recordArgument(
     }
     const path = fieldOf(source, field);
     // A test before the call can exclude a missing value, which the type of the record does not show.
-    const own = narrowTo({ sort: field.sort, expr: read(path.name, path.index, loc) }, sort).expr;
+    const given: Typed = { sort: field.sort, expr: read(path.name, path.index, loc) };
+    const own = sort === 'unknown' ? convert(given, sort, arg) : narrowTo(given, sort).expr;
     // The called function only reads it where its own tag allows that.
     const value: Expr =
       tag && sort !== field.sort
@@ -598,9 +612,7 @@ export function nullableArgument(
   const test = present(whenOf(source)!, state);
   return [
     given,
-    ...fields.map(
-      (yes, i): Expr => ({ kind: 'conditional', test, yes, else: padding(inputs[i]!.sort, loc), loc }),
-    ),
+    ...fields.map((yes, i): Expr => ({ kind: 'conditional', test, yes, else: padding(inputs[i]!.sort, loc), loc })),
   ];
 }
 

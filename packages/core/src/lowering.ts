@@ -244,6 +244,8 @@ export interface RecordPath {
   when?: When;
   /** The parameter can be null or undefined. See `Fn.records`. */
   nil?: Nullable;
+  /** A key of an index signature. See `Shape`. */
+  indexed?: true;
   /** The path is `v?.x` or goes on after it, so it gives undefined without an object. */
   chain?: true;
 }

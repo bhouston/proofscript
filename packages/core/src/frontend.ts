@@ -8,6 +8,7 @@ import {
   packageRecord,
   patternInputs,
   patternShape,
+  reading,
   readableField,
   recordFields,
   recordShape,
@@ -54,6 +55,7 @@ import {
   whole,
 } from './lower-objects.js';
 import { optionalRead, text } from './lower-strings.js';
+import { readKeys } from './read-keys.js';
 import { namesOf } from './scopes.js';
 import { collectionRead, collectionUpdate } from './lower-collections.js';
 import { bindRecord, changedRecord, checkDefaults, missingBinding, ofRecord, recordValue } from './lower-records.js';
@@ -423,7 +425,12 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
     return { sort: 'float64', expr: { loc, kind: 'literal', floating: true, value: Math.PI } };
   }
   const field = recordValue(lowering, node, scope, mode);
-  if (field) return narrowed(lowering, node, field, mode);
+  if (field) {
+    if (!field.indexed) return narrowed(lowering, node, field, mode);
+    return takesUndefined(lowering, node)
+      ? field
+      : narrowed(lowering, node, field, mode, `${node.getText()} can be undefined`);
+  }
   if (ts.isIdentifier(node)) {
     if (objectPath(lowering, node)) whole(lowering, node);
     const named = fieldPath(lowering, node);
@@ -1377,11 +1384,12 @@ export function lower(
           if (float64 && !numericPolicy.mixed && library)
             fail(param, 'Library object parameters are unsupported in float64 mode');
           if (library?.intrinsics) fail(param, 'Static intrinsic objects cannot be parameters');
+          const keys = () => readKeys(param.name, checker);
           const shape = library
             ? undefined
             : external
               ? packageRecord(param, type, checker, numericPolicy)
-              : (taggedShape(type, checker, numericPolicy) ?? recordShape(type, checker, numericPolicy));
+              : (taggedShape(type, checker, numericPolicy) ?? recordShape(type, checker, numericPolicy, reading(keys)));
           const elements = library || shape ? undefined : elementShape(type, checker, numericPolicy);
           const given = checker.getTypeAtLocation(param);
           // The checker does not know the type of a library object.
@@ -1392,7 +1400,7 @@ export function lower(
           nil.undefined = omitted;
           const maybe =
             (nil.null || nil.undefined) && !library && !external
-              ? nullableShape(type, checker, numericPolicy)
+              ? nullableShape(type, checker, numericPolicy, reading(keys))
               : undefined;
           if (omitted && !maybe && (shape || elements || library)) fail(param, onlyScalars);
           if (maybe) {

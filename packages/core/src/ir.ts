@@ -480,6 +480,8 @@ export type Shape = {
   sort: Sort | Shape;
   refinement?: string;
   optional?: true;
+  /** A key of an index signature. TypeScript leaves the undefined of an absent one out of its type. */
+  indexed?: true;
   tag?: true;
   when?: When;
 }[];

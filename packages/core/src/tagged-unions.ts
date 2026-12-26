@@ -3,7 +3,7 @@ import type { Policy } from './declared-sorts.js';
 import { isNullable, type Expr, type Location, type Shape, type Sort, type When } from './ir.js';
 import { resolveSymbol } from './module-scope.js';
 import { listed, predicate } from './numeric-refinement.js';
-import { members, recordShape } from './records.js';
+import { members, recordShape, type Reading } from './records.js';
 import { quote } from './strings.js';
 import { fail } from './unsupported.js';
 
@@ -68,7 +68,12 @@ export function taggedShape(type: ts.TypeNode | undefined, checker: ts.TypeCheck
 }
 
 /** The fields of `T | null`, `?T` or an optional parameter of type T, for one object type T. */
-export function nullableShape(type: ts.TypeNode | undefined, checker: ts.TypeChecker, policy: Policy) {
+export function nullableShape(
+  type: ts.TypeNode | undefined,
+  checker: ts.TypeChecker,
+  policy: Policy,
+  reading: Reading,
+) {
   let given = type;
   while (given && (ts.isParenthesizedTypeNode(given) || ts.isJSDocNullableType(given) || ts.isJSDocOptionalType(given)))
     given = given.type;
@@ -76,7 +81,7 @@ export function nullableShape(type: ts.TypeNode | undefined, checker: ts.TypeChe
   const [object, ...others] = (given ? membersOf(given, checker) : []).filter(
     (member) => !(checker.getTypeFromTypeNode(member).flags & (Null | Undefined)),
   );
-  return others.length ? undefined : recordShape(object, checker, policy);
+  return others.length ? undefined : recordShape(object, checker, policy, reading);
 }
 
 // A top-level interface or type alias of an object type runs no code and is
