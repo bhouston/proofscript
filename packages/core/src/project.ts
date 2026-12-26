@@ -31,8 +31,8 @@ const defaults: ts.CompilerOptions = {
   jsx: ts.JsxEmit.ReactJSX,
 };
 
-// Options that choose declarations and resolve imports. Nothing else is read
-// from a project, so a new or loose option can never weaken a check.
+// Options that choose declarations and resolve imports, and one that keeps undefined in types such as Required<T>.
+// Nothing else is read from a project, so a new or loose option can never weaken a check.
 const honoured = [
   'target',
   'lib',
@@ -55,6 +55,7 @@ const honoured = [
   'reactNamespace',
   'allowImportingTsExtensions',
   'rewriteRelativeImportExtensions',
+  'exactOptionalPropertyTypes',
   'configFilePath',
   // Set by TypeScript's parser. Paths are relative to it.
   'pathsBasePath',
