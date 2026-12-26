@@ -358,6 +358,8 @@ export function mod(a, b) { return a % ${divisor}; }`;
     ['float32', 'int', 'float32'],
   ]) {
     const report = await verify([fixture(source(left, right, 'b'), 'js')]);
-    expect(report.diagnostics.map((diagnostic) => diagnostic.message)).toContain(`Unsupported ${expected} remainder`);
+    expect(report.diagnostics.map((diagnostic) => diagnostic.message)).toContain(
+      `Unsupported ${expected} remainder. Only the literal 1 can divide a floating-point number, as in x % 1`,
+    );
   }
 });
