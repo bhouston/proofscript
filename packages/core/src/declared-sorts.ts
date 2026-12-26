@@ -644,7 +644,9 @@ export function declared(base: Sort, type: ts.TypeNode | undefined, checker: ts.
 
 /** The type that an alias without type parameters stands for. */
 export function aliased(type: ts.TypeNode, checker: ts.TypeChecker): ts.TypeNode | undefined {
-  const name = ts.isTypeReferenceNode(type) ? type.typeName : ts.isImportTypeNode(type) ? type.qualifier : undefined;
+  // `typeof import('./b.js').x` names a value, which can share the name of an alias.
+  const named = ts.isImportTypeNode(type) && !type.isTypeOf ? type.qualifier : undefined;
+  const name = ts.isTypeReferenceNode(type) ? type.typeName : named;
   if (!name) return;
   const alias = resolveSymbol(name, checker)?.declarations?.find(
     (d) => ts.isTypeAliasDeclaration(d) || ts.isJSDocTypedefTag(d),

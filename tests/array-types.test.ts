@@ -150,6 +150,21 @@ export function write3(xs: import('./b.js').Mutable): number { xs[0] = 1; return
   );
 });
 
+test('the type of a value is not that of an alias with the same name', async () => {
+  const source = (type: string) => ({
+    'a.ts': `import type * as b from './b.js';
+/** @requires xs.length > 0\n * @ensures result <= 255 */
+export function f(xs: ${type}): number { return xs[0]!; }`,
+    'b.ts': `import type { uint8 } from '@rattlescript/core';
+export type Row = readonly uint8[];
+export const Row = [300];`,
+  });
+  expect(await check(source('b.Row'))).toMatchObject({ verified: ['f'] });
+  expect(await check(source("import('./b.js').Row"))).toMatchObject({ verified: ['f'] });
+  expect((await check(source("typeof import('./b.js').Row"))).verified).toEqual([]);
+  expect((await check(source('typeof b.Row'))).verified).toEqual([]);
+});
+
 test('JSDoc types', async () => {
   const { verified, messages } = await check({
     'a.js': `/** @typedef {readonly number[]} Row */
