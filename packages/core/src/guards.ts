@@ -19,6 +19,7 @@ import {
   type Expr,
   type Fn,
   type Location,
+  type Nullable,
   type Param,
   type Shape,
   type When,
@@ -216,6 +217,13 @@ function sortChecks(
   ];
 }
 
+/** Checks of an object that can be null or undefined, which count only if there is one. */
+const unlessMissing = (path: string, nil: string, checks: string[]) => {
+  const parts = sortParts(nil as Nullable);
+  const none = (['null', 'undefined'] as const).filter((value) => parts[value]);
+  return [`if (${none.map((value) => `${path} !== ${value}`).join(' && ')}) {`, ...checks, '}'];
+};
+
 // The value of a parameter at entry. A record is copied, because the body can pass it to code that a package gives.
 const entry = (path: string, sort: Param['sort'] | Shape): string =>
   typeof sort === 'string'
@@ -228,8 +236,13 @@ const entry = (path: string, sort: Param['sort'] | Shape): string =>
         .join(', ')} }`;
 
 // A field that the body copies must be data too, or its getter could change what the guard has checked.
-const copyChecks = (steps: NonNullable<Fn['copied']>[number], fail: (path: string) => string): string[] =>
-  steps.slice(1).flatMap(({ name, optional }, i) => {
+const copyChecks = (
+  steps: NonNullable<Fn['copied']>[number],
+  fail: (path: string) => string,
+  nil?: Nullable,
+): string[] => {
+  if (nil) return unlessMissing(steps[0]!.name, nil, copyChecks(steps, fail));
+  return steps.slice(1).flatMap(({ name, optional }, i) => {
     const object = steps
       .slice(0, i + 1)
       .map((step) => step.name)
@@ -240,6 +253,7 @@ const copyChecks = (steps: NonNullable<Fn['copied']>[number], fail: (path: strin
       optional ? `if (${JSON.stringify(name)} in ${object}) { ${data} }` : data!,
     ];
   });
+};
 
 const returned = '__rattlescript_result';
 const reserved = new Set(['globalThis', '__rattlescript_i', '__rattlescript_cell', returned]);
@@ -304,14 +318,16 @@ export function guardExports(
       continue;
     }
     const root = (p: Param) => p.name.split(/[.[]/)[0]!;
-    const inputs = [...new Set(fn.params.map(root))];
+    const inputs = parameters.map((p) => p.name.getText());
+    // An object from which the function reads no key has no input.
+    const known = new Set([...fn.params.map(root), ...(fn.records ?? []).map((r) => r.name)]);
     if (
       fn.params.some(
         (p) =>
           (p.range ?? isCollection(p.sort)) || (p.name.includes('.') && !fn.records?.some((r) => r.name === root(p))),
       ) ||
-      parameters.length !== inputs.length ||
-      inputs.some((input, i) => input !== parameters[i].name.getText())
+      known.size !== inputs.length ||
+      inputs.some((input) => !known.has(input))
     ) {
       diagnostics.push(error(fn.loc, 'Checked exports require scalar or readonly array parameters'));
       continue;
@@ -326,10 +342,14 @@ export function guardExports(
       return '';
     };
     const argument = (path: string) => failure(fn.loc, 'invalid argument ' + path);
-    const values = [...(fn.records ?? []), ...fn.params.filter((p) => !/[.[]/.test(p.name))];
+    const record = (input: string) => fn.records?.find((r) => r.name === input);
+    const values = [...(fn.records ?? []), ...fn.params.filter((p) => !/[.[]/.test(p.name) && !record(p.name))];
     const checks = [
-      ...values.flatMap((p) => sortChecks(p.name, p.sort, argument, 'array' in p)),
-      ...new Set(fn.copied?.flatMap((steps) => copyChecks(steps, argument))),
+      ...values.flatMap((p) => {
+        const found = sortChecks(p.name, p.sort, argument, 'array' in p);
+        return 'nil' in p && p.nil ? unlessMissing(p.name, p.nil, found) : found;
+      }),
+      ...new Set(fn.copied?.map((steps) => copyChecks(steps, argument, record(steps[0]!.name)?.nil).join('\n    '))),
       ...fn.requires.map((e) => clause(e, 'precondition', (text) => text)),
     ];
     for (const p of values)
@@ -347,7 +367,9 @@ export function guardExports(
     // An array is not copied, and neither are the records in it.
     const atEntry = (input: string) => {
       const value = values.find((p) => p.name === input)!;
-      return 'array' in value ? input : entry(input, value.sort);
+      if ('array' in value) return input;
+      const made = entry(input, value.sort);
+      return 'nil' in value ? `${input} == null ? ${input} : ${made}` : made;
     };
     // The clauses read the parameters at entry, so they are arguments that JavaScript evaluates before the body.
     // An arrow function keeps `this` and `arguments`, and a body that throws has no result to check.

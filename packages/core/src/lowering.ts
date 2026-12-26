@@ -118,6 +118,13 @@ export function marker(checker: ts.TypeChecker, call: ts.CallExpression) {
   return (binding.propertyName ?? binding.name).text;
 }
 
+/** Whether a name is the global undefined, which has no declaration. */
+export const isUndefined = ({ checker }: Lowering, node: ts.Expression, scope: Scope) =>
+  ts.isIdentifier(node) &&
+  node.text === 'undefined' &&
+  !checker.getSymbolAtLocation(node)?.declarations?.length &&
+  !scope.has('#undefined');
+
 /** Whether a call stands for a clause in a comment or a .rts file, which runs no code. */
 export const generated = (call: ts.CallExpression) => call.expression.getText().startsWith('__rattlescript_');
 
@@ -247,9 +254,13 @@ export interface RecordPath {
   index?: Expr;
   /** The array itself. */
   array?: true;
-  /** For a field that only some members of a tagged union have. */
+  /** For a field that only some members of a tagged union have, or of an object that can be missing. */
   when?: When;
-  /** For a field behind `?.`, the element that can be missing. */
+  /** The parameter can be null or undefined. See `Fn.records`. */
+  nil?: Nullable;
+  /** A key of an index signature. See `Shape`. */
+  indexed?: true;
+  /** For a field behind `?.`, the element or parameter that can be missing. */
   optional?: RecordPath;
 }
 
@@ -372,13 +383,14 @@ export class Lowering {
       const { name } = this.declaration.parameters.find((p) => p.name.getText() === entry.name)!;
       // A pattern binds names of its own, and those of its scalar fields are ordinary parameters.
       const bound = ts.isObjectBindingPattern(name) ? bindings(name, entry.sort as Shape) : [[name, entry] as const];
-      const { array } = entry;
+      const { array, nil } = entry;
       for (const [id, { sort }] of bound)
         if (typeof sort !== 'string')
           this.recordParams.set(this.checker.getSymbolAtLocation(id)!, {
             name: id.getText(),
             sort,
             ...(array && { array }),
+            ...(nil && { nil }),
           });
     }
   }

@@ -138,7 +138,10 @@ export interface ProofDiagnostic extends Diagnostic {
   /** Present on every failure from the solver, and absent on code that never reached it. */
   kind?: FailureKind;
 }
-/** A field that only some members of a tagged union have: the values of the tag in those, as in `"square"|"circle"`. */
+/**
+ * A field that only some members of a tagged union have: the values of the tag in those, as in `"square"|"circle"`. Or
+ * a field of an object that can be null or undefined. The tag is then the input that says whether there is one.
+ */
 export interface When {
   tag: string;
   sort: Sort;
@@ -496,6 +499,8 @@ export type Shape = {
   sort: Sort | Shape;
   refinement?: string;
   optional?: true;
+  /** A key of an index signature. TypeScript leaves the undefined of an absent one out of its type. */
+  indexed?: true;
   tag?: true;
   when?: When;
   cases?: { refinement: string; when: When }[];
@@ -515,8 +520,9 @@ export const sourceNames = (text: string) => text.replaceAll(/#\d+/g, '');
 
 export interface Fn {
   effectKey?: string;
-  // Record parameters and arrays of records by source name, in declaration order.
-  records?: (Shape[number] & { array?: true })[];
+  // Record parameters and arrays of records by source name, in declaration order. One that can be null or undefined has
+  // an input of the sort `nil` under its own name, which is a boolean if there is an object.
+  records?: (Shape[number] & { array?: true; nil?: Nullable })[];
   /** The property chains of parameters that the body copies into fields which the called function cannot read. */
   copied?: { name: string; optional?: boolean }[][];
   // Record returns carry ordered projections alongside a boolean completion
