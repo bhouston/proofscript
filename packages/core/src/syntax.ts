@@ -351,6 +351,18 @@ export function parse(file: string, input: string): Parsed | Diagnostic {
       return { edit, start: Math.min(input.length, start) };
     }
   }
+  const importType = (node: ts.Node): ts.Node | undefined =>
+    ts.isImportTypeNode(node) && /^'\.|^"\./.test(node.argument.getText(generated))
+      ? node
+      : ts.forEachChild(node, importType);
+  const inline = importType(generated);
+  if (inline) {
+    const at = inline.getStart(generated);
+    return error(
+      origin(at)?.start ?? at,
+      "Import the type at the top of the file, as in import type { T } from './file.rts'",
+    );
+  }
   const parsed: Parsed = {
     imports,
     text,

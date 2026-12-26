@@ -53,3 +53,74 @@ test('checks refinements after assignment in both branches', async () => {
   const result = await check('function f(x: Small): Small { let y:Small=0n; if(x<7n) y=x+1n; else y=x; return y; }');
   expect(result.diagnostics).toEqual([]);
 });
+
+const use = (imported: string, type: string) => `${imported}
+export function via(n: ${type}): bigint | null
+  ensures result === n;
+{
+  return n;
+}
+export function good(): bigint | null
+  ensures result === 5n;
+{
+  return via(5n);
+}
+export function bad(): bigint | null
+  ensures true;
+{
+  return via(-5n);
+}
+`;
+async function checkFiles(files: Record<string, string>) {
+  for (const [name, source] of Object.entries(files)) writeFileSync(join(dir, name), source);
+  const { verified, diagnostics } = await compile([join(dir, 'use.rts')]);
+  return { verified, messages: diagnostics.map((d) => d.message) };
+}
+const base = `spec function isNat(x: bigint): boolean { return x >= 0n; }
+export type Nat = bigint where isNat;
+export type Plain = bigint;
+`;
+const direct = 'Use a refinement directly on a parameter, return or local';
+
+test.each(['Nat', 'Nat | null', '(Nat) | undefined | null'])(
+  'an imported refinement is checked in %s',
+  async (type) => {
+    const source = use("import type { Nat } from './base.rts';", type).replaceAll(
+      'bigint | null',
+      'bigint | null | undefined',
+    );
+    const { verified, messages } = await checkFiles({ 'base.rts': base, 'use.rts': source });
+    expect(verified).toEqual(expect.arrayContaining(['via', 'good']));
+    expect(verified).not.toContain('bad');
+    expect(messages).toEqual(['Precondition failed calling via']);
+  },
+);
+
+test.each([
+  ["import type { Second } from './second.rts';", 'Second'],
+  ["import type { Nat } from './base.rts';\ntype Mine = Nat;", 'Mine'],
+  ["import type { Nat as N } from './base.rts';\ntype Mine = N | null;", 'Mine'],
+  ["import type { Nat } from './base.rts';", 'Nat | bigint'],
+])('an imported refinement is not lost: %s', async (imported, type) => {
+  const second = "import type { Nat } from './base.rts';\nexport type Second = Nat;\n";
+  const { verified, messages } = await checkFiles({
+    'base.rts': base,
+    'second.rts': second,
+    'use.rts': use(imported, type),
+  });
+  expect(verified).toEqual([]);
+  expect(messages).toContain(direct);
+});
+
+test('a type with the same name as a refinement of another file is not one', async () => {
+  const imported = "import type { Plain } from './base.rts';\ntype Nat = Plain;\ntype Mine = Nat;";
+  const { verified, messages } = await checkFiles({ 'base.rts': base, 'use.rts': use(imported, 'Mine') });
+  expect(verified).toEqual(expect.arrayContaining(['via', 'good', 'bad']));
+  expect(messages).toEqual([]);
+});
+
+test('an import type cannot hide a refinement', async () => {
+  const { verified, messages } = await checkFiles({ 'base.rts': base, 'use.rts': use('', "import('./base.rts').Nat") });
+  expect(verified).not.toContain('via');
+  expect(messages).toEqual([expect.stringContaining('Import the type at the top of the file')]);
+});

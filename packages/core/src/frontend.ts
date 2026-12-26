@@ -105,6 +105,7 @@ import {
   checkClaims,
   knownSort,
   nilOf,
+  scalarAnnotation,
   numericDefaults,
   parameterSort,
   scalarAlias,
@@ -1479,19 +1480,25 @@ export function lower(
       )
         fail(alias, 'Expected a unary boolean specification on ' + alias.type.getText());
       predicates.set(alias, pred.name);
-      function checkUse(node: ts.Node) {
-        if (
-          ts.isTypeReferenceNode(node) &&
-          ts.isIdentifier(node.typeName) &&
-          node.typeName.text === name &&
-          !ts.isParameter(node.parent) &&
-          !ts.isFunctionDeclaration(node.parent) &&
-          !ts.isVariableDeclaration(node.parent)
-        )
-          fail(node, 'Use a refinement directly on a parameter, return or local');
+      const checkUse = (node: ts.Node) => {
+        const used = ts.isTypeReferenceNode(node) ? node.typeName : ts.isImportTypeNode(node) && node.qualifier;
+        if (used && resolveSymbol(used, checker)?.declarations?.includes(alias)) {
+          let whole = node;
+          while (ts.isUnionTypeNode(whole.parent) || ts.isParenthesizedTypeNode(whole.parent)) whole = whole.parent;
+          const { parent } = whole;
+          const direct = ts.isParameter(parent) || ts.isFunctionDeclaration(parent) || ts.isVariableDeclaration(parent);
+          if (
+            !direct ||
+            !ts.isIdentifier(used) ||
+            !ts.isTypeReferenceNode(node) ||
+            scalarAnnotation(whole as ts.TypeNode) !== node
+          )
+            fail(node, 'Use a refinement directly on a parameter, return or local');
+        }
         ts.forEachChild(node, checkUse);
-      }
-      checkUse(file);
+      };
+      // Another file can import the refinement and give it a second name.
+      sources.filter(isNative).forEach(checkUse);
     });
   const environment = { signatures, checker, libs, constants, functions: names, predicates, projected };
   for (const entry of signatures.values()) {
