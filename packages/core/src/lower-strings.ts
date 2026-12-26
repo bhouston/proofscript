@@ -7,7 +7,7 @@ import { convert, executable, type Lowering, type Mode } from './lowering.js';
 import { namedConstant } from './module-scope.js';
 import { coversSet, fixedText, parseMatch, parseRegex, type Match } from './regex.js';
 import { maxRepeat } from './strings.js';
-import { toText, type Typed } from './scalar.js';
+import { toText, untested, type Typed } from './scalar.js';
 import { fail, location } from './unsupported.js';
 
 // Supported String.prototype methods and the sorts of their arguments. The
@@ -177,6 +177,37 @@ function splitRead(lowering: Lowering, node: ts.Expression, scope: Scope, mode: 
   const value: Typed = { sort: 'string', expr };
   return access === node ? value : { sort: optional, expr: convert(value, optional, node) };
 }
+
+/** The text before, between and after the uses of the match in a callback such as `(match) => open + match + close`. */
+function aroundMatch(lowering: Lowering, node: ts.SignatureDeclaration, scope: Scope, mode: Mode): Expr[] {
+  const form =
+    'A function as the replacement is supported only as (match) => open + match + close, where each other part is a string literal or a variable';
+  const [param, extra] = node.parameters;
+  if (!ts.isArrowFunction(node) || node.modifiers || !param || extra) return fail(node, form);
+  if (!ts.isIdentifier(param.name) || param.dotDotDotToken || param.initializer) return fail(node, form);
+  const match = param.name.text;
+  const texts: Expr[] = [{ kind: 'literal', loc: location(node), value: '' }];
+  const add = (right: Expr) => texts.push({ kind: 'binary', op: '+', loc: right.loc, left: texts.pop()!, right });
+  const read = (part: ts.Node): void => {
+    const loc = location(part);
+    if (ts.isTemplateExpression(part)) {
+      add({ kind: 'literal', loc, value: part.head.text });
+      for (const { expression, literal } of part.templateSpans) {
+        read(expression);
+        add({ kind: 'literal', loc, value: literal.text });
+      }
+    } else if (ts.isParenthesizedExpression(part)) read(part.expression);
+    else if (ts.isBinaryExpression(part) && part.operatorToken.kind === ts.SyntaxKind.PlusToken) {
+      read(part.left);
+      read(part.right);
+    } else if (ts.isIdentifier(part) && part.text === match) texts.push({ kind: 'literal', loc, value: '' });
+    else if (ts.isIdentifier(part) || ts.isStringLiteralLike(part)) add(lowering.expected(part, scope, mode, 'string'));
+    else fail(part, form);
+  };
+  read(node.body);
+  return texts.length > 1 ? texts : fail(node, form);
+}
+
 const optional = nullable('string', { null: false, undefined: true });
 
 /** Whether a string can start inside another occurrence of itself, as in `aa` or `aba`. */
@@ -287,7 +318,9 @@ export function text(lowering: Lowering, node: ts.Expression, scope: Scope, mode
     if (!builtInText(call, checker))
       fail(node, 'Only toString() of a number, bigint, boolean or string is supported, without a radix');
     const { expression: receiver } = access;
-    return { sort: 'string', expr: toText(lowering.expression(receiver, scope, mode), receiver, fail) };
+    const value = lowering.expression(receiver, scope, mode);
+    if (value.sort === 'unknown') fail(node, untested('toString()'));
+    return { sort: 'string', expr: toText(value, receiver, fail) };
   }
   if (!stringType(checker.getTypeAtLocation(access.expression))) {
     // Report the unsupported method in `s.split(',')[0]`, not the outer access.
@@ -324,27 +357,20 @@ export function text(lowering: Lowering, node: ts.Expression, scope: Scope, mode
   if (call.typeArguments || call.arguments.length < shape.required || call.arguments.length > shape.args.length)
     fail(node, `Invalid argument count for String method ${name}`);
   if (name === 'replace' || name === 'replaceAll') {
-    const [first, replacement] = call.arguments;
-    // A `$` in the replacement selects a GetSubstitution pattern, which is not modeled.
-    if (written(lowering, replacement)?.includes('$') ?? true)
-      fail(replacement!, `String method ${name} needs a string literal replacement without $`);
-    const literal = ts.isRegularExpressionLiteral(first!) ? first : undefined;
+    const [first, replacement] = call.arguments as unknown as [ts.Expression, ts.Expression];
+    const literal = ts.isRegularExpressionLiteral(first) ? first : undefined;
     const global = !!literal && /g[a-z]*$/.test(literal.text);
-    const pattern = name === 'replace' && !literal ? undefined : patternOf(lowering, first, global);
-    // An empty pattern matches between all code units.
-    if (name === 'replaceAll' && !pattern?.text)
-      fail(first!, 'String method replaceAll needs a nonempty string literal pattern');
-    if (literal && name === 'replaceAll' && !global) fail(first!, 'replaceAll throws a TypeError without the g flag');
-    if (global && pattern?.regex)
-      fail(first!, 'The g flag is supported only for a regular expression that matches a single text, such as /_/g');
-    if (literal && pattern) {
+    const pattern = literal && patternOf(lowering, literal, global);
+    if (literal && name === 'replaceAll' && !global) fail(first, 'replaceAll throws a TypeError without the g flag');
+    const around = ts.isFunctionLike(replacement) && aroundMatch(lowering, replacement, scope, mode);
+    if (pattern || around) {
       const operands: Expr[] = [
         lowering.expected(access.expression, scope, mode, 'string'),
-        { kind: 'literal', loc, value: pattern.text },
-        lowering.expected(replacement!, scope, mode, 'string'),
+        pattern ? { kind: 'literal', loc, value: pattern.text } : lowering.expected(first, scope, mode, 'string'),
+        ...(around || [lowering.expected(replacement, scope, mode, 'string')]),
       ];
-      const { regex } = pattern;
-      const method = global ? 'replaceAll' : 'replace';
+      const regex = pattern?.regex;
+      const method = global ? 'replaceAll' : (name as StringMethod);
       return { sort: 'string', expr: { kind: 'string', loc, method, args: operands, ...(regex && { regex }) } };
     }
   }

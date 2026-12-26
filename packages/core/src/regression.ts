@@ -49,7 +49,9 @@ function render(expr: Expr, bindings: Map<string, string>): string | undefined {
       const [receiver, ...args] = expr.args.map(print);
       if (!receiver || args.includes(undefined)) return;
       if (expr.method === 'test') return `${expr.regex}.test(${receiver})`;
-      if (expr.regex) args[0] = expr.regex;
+      // A replacement with a callback, whose text is not here.
+      if (args.length > 2) return;
+      if (expr.regex) args[0] = expr.regex + (expr.method === 'replaceAll' ? 'g' : '');
       if (expr.method === 'String') return `String(${receiver})`;
       if (expr.method === 'length') return `${receiver}.length`;
       if (expr.method === 'index') return `${receiver}[${args[0]}]`;

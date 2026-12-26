@@ -7,6 +7,8 @@ import type { Range, ReadMethod } from './library.js';
 // 'unknown' is any JavaScript value. It already admits null and undefined.
 export type Sort = Scalar | Generic | 'object' | 'unknown' | Nullable;
 export type Scalar = 'bigint' | 'number' | 'boolean' | 'float64' | 'float32' | 'string';
+/** The kinds of values that have a text. Every number is a `float64` where the sort is 'unknown'. */
+export type Kind = Scalar | 'null' | 'undefined';
 /**
  * The values of a type parameter, such as `<T>`. If its constraint leaves out null, undefined or every number, the sort
  * says so, as in `<T without null, undefined>`.
@@ -146,6 +148,8 @@ export interface Param {
   refinement?: string;
   /** The value means something, and has the refinement, only then. */
   when?: When;
+  /** The refinements of a field that has another type in some members of a tagged union. */
+  cases?: { refinement: string; when: When }[];
   range?: Range;
   name: string;
   sort: Sort | ArraySort | CollectionSort;
@@ -488,6 +492,7 @@ export type Shape = {
   optional?: true;
   tag?: true;
   when?: When;
+  cases?: { refinement: string; when: When }[];
 }[];
 /** The identifier of a function whose name also gives its file, as in `clamp (volume.ts)`. */
 export const declaredName = (name: string) => name.split(' ')[0]!;

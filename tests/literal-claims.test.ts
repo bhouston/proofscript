@@ -42,7 +42,7 @@ async function check(text: string, extension?: string) {
   return { verified, messages: diagnostics.map((d) => d.message) };
 }
 
-const anyValue = ', got a value of any type. Test its type first';
+const anyValue = ', got a value that can have another type. Test its type first';
 const cast = 'The checker cannot prove that the value has this type. Test the value instead';
 const anyArray = 'The type of this array contains any';
 const typeArgument = 'The type any cannot be a type argument';

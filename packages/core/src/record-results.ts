@@ -17,7 +17,7 @@ import {
   withIndex,
 } from './lower-records.js';
 import { convert, executable, type Lowering, type Mode, type RecordPath } from './lowering.js';
-import { elementShape, fieldArrays, leaves, recordShape } from './records.js';
+import { elementFields, elementShape, fieldArrays, leaves, recordShape } from './records.js';
 import { numeric, type Typed } from './scalar.js';
 import { fail, location } from './unsupported.js';
 
@@ -39,8 +39,9 @@ export function recordResult(
   const parts = type && ts.isUnionTypeNode(type) ? type.types : [];
   const others = parts.filter((part) => part.kind !== ts.SyntaxKind.UndefinedKeyword);
   const optional = others.length === 1 && parts.length === 2;
-  const sort = recordShape(optional ? others[0] : type, checker, policy);
-  return sort && { sort, ...(optional && { optional }) };
+  const element = optional ? others[0] : type;
+  const shape = recordShape(element, checker, policy);
+  return shape && { sort: elementFields(shape, element!), ...(optional && { optional }) };
 }
 
 /** The way to the fields of a result that has this name. One element is the only one of an array. */

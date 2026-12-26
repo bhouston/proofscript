@@ -115,7 +115,7 @@ import {
 } from 'z3-solver';
 import { parseRegex, regexTerm } from './regex.js';
 import { casedTest, literalPattern, type Cased } from './string-functions.js';
-import { stringOperation, type StringTerm } from './strings.js';
+import { exactReplacement, stringOperation, type StringTerm } from './strings.js';
 import { Heap, type FieldMap } from './heap.js';
 import { numericRefinement } from './numeric-refinement.js';
 import { admitted, instantiate, isValue, NullableElements, special, strictlyEqual } from './generics.js';
@@ -748,7 +748,8 @@ class Execution {
         string,
       };
       const term: UnknownTerm = { sort: type, tag, views, identity: this.ctx.Int.const(name + 'identity') };
-      const domain = this.ctx.And(tag.ge(0), tag.lt(tags.length), hasTag(term, 'string').implies(lengthBound(string)));
+      // Nothing reads the string of another type, so its length can have the limit too, which the solver finds simpler.
+      const domain = this.ctx.And(tag.ge(0), tag.lt(tags.length), lengthBound(string));
       return { term, domain };
     }
     const { base, ...nil } = sortParts(type);
@@ -843,7 +844,7 @@ class Execution {
     const names = [name, nil.null && 'null', nil.undefined && 'undefined'].filter((x) => !!x) as string[];
     this.queries.push({
       loc: e.loc,
-      message: `${named(e.operand)} can be something other than ${names.join(' or ')}`,
+      message: e.message ?? `${named(e.operand)} can be something other than ${names.join(' or ')}`,
       formula: path.and(hasTag(source, ...names).not()),
     });
     const value = name && (source.views[name] ?? this.unread(base!, e.loc, env, path));
@@ -968,6 +969,11 @@ class Execution {
 
   /** Whether JavaScript takes a value for true in a condition. */
   private truth(term: AnyTerm, loc: Location, env: Env, path: Bool): Bool {
+    if (term.sort === 'unknown')
+      return this.ctx.Or(
+        hasTag(term, 'symbol', 'function', 'object'),
+        ...Object.entries(term.views).map(([tag, view]) => hasTag(term, tag).and(this.truth(view, loc, env, path))),
+      );
     const { null: isNull, undefined: isUndefined, value } = lifted(this.ctx, term);
     if (!value) return this.ctx.Bool.val(false);
     let holds: Bool;
@@ -1817,10 +1823,13 @@ class Execution {
       }
       case 'binary': {
         const a = this.anyExpr(e.left, env, path);
-        if (e.op === '??' && a.sort === 'unknown') {
-          const missing = hasTag(a, 'null', 'undefined');
-          const other = this.anyExpr(e.right, env, path.and(missing));
-          return select<AnyTerm>(this.ctx, missing, other, a, loc);
+        if (a.sort === 'unknown' && ['??', '&&', '||'].includes(e.op)) {
+          const holds = e.op === '??' ? hasTag(a, 'null', 'undefined').not() : this.truth(a, loc, env, path);
+          const runs = e.op === '&&' ? holds : holds.not();
+          const scope = new Map(env);
+          const other = this.anyExpr(e.right, scope, path.and(runs));
+          this.join(env, runs, scope, env, {}, loc);
+          return select<AnyTerm>(this.ctx, runs, other, a, loc);
         }
         if (e.op === '??' || ((e.op === '&&' || e.op === '||') && a.sort !== 'boolean')) {
           const { null: isNull, undefined: isUndefined, value } = lifted(this.ctx, a);
@@ -2317,6 +2326,9 @@ class Execution {
         );
         // Only the first matches are counted, so a counterexample with more of them can be impossible.
         if (e.regex && e.method === 'split().length') this.fresh++;
+        // The same holds for a replacement whose text is unknown.
+        if ((e.method === 'replace' || e.method === 'replaceAll') && !exactReplacement(e.method, args, e.regex))
+          this.fresh++;
         if (missing.length)
           return {
             sort: 'nullable',

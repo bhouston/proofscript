@@ -36,19 +36,35 @@ export function numericRefinement(
   };
 }
 
+const membersOf = (type: string) => type.match(/"(?:[^"\\]|\\.)*"|[^"|]+/g) ?? [];
 /** The values of a literal union, from listedValues or literalValues. */
-export const listed = (type: string) =>
-  /^(?:["\d-]|true$|false$)/.test(type)
-    ? type
-        .match(/"(?:[^"\\]|\\.)*"|[^"|]+/g)!
-        .map((text) =>
-          text.endsWith('n') ? BigInt(text.slice(0, -1)) : (JSON.parse(text) as string | number | boolean),
-        )
-    : undefined;
+export function listed(type: string) {
+  const members = membersOf(type);
+  if (!members.every((text) => /^(?:["\d-]|true$|false$)/.test(text))) return;
+  return members.map((text) =>
+    text.endsWith('n') ? BigInt(text.slice(0, -1)) : (JSON.parse(text) as string | number | boolean),
+  );
+}
+
+/** Whether a value that can be anything has one of the kinds or values of a scalar union. See `scalarUnion`. */
+function oneOf(type: string, value: Expr): Expr | undefined {
+  const { loc } = value;
+  const tests = membersOf(type).map((text): Expr | undefined => {
+    if (/^(?:number|string|bigint|boolean)$/.test(text))
+      return { kind: 'test', test: 'typeof', of: text, operand: value, loc };
+    const values = text === 'null' ? [null] : text === 'undefined' ? [undefined] : listed(text);
+    if (!values) return;
+    const right: Expr = { kind: 'literal', value: values[0], floating: typeof values[0] === 'number', loc };
+    return { kind: 'binary', op: '===', left: value, right, loc };
+  });
+  if (tests.every((test) => test !== undefined))
+    return tests.reduce((left, right) => ({ kind: 'binary', op: '||', left, right, loc }));
+}
 
 /** Whether a value is one that the type admits. */
 export function predicate(type: string, value: Expr, sort: Sort | undefined): Expr | undefined {
   const { loc } = value;
+  if (sort === 'unknown') return oneOf(type, value);
   const values = listed(type);
   if (values) {
     const integer = sort === 'number';

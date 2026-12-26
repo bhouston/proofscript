@@ -445,8 +445,17 @@ class Values {
         ts.isPropertyDeclaration(m) &&
         ts.isIdentifier(m.name) &&
         !m.modifiers?.some((x) => x.kind === ts.SyntaxKind.StaticKeyword)
-      )
-        fields.set(m.name.text, infer(m.type ?? ts.getJSDocType(m), m.initializer));
+      ) {
+        const type = m.type ?? ts.getJSDocType(m);
+        // The type of `readonly kind = 'a'` is the literal, as in the member of a union.
+        const tag =
+          !type &&
+          m.initializer &&
+          ts.isStringLiteral(m.initializer) &&
+          !!(ts.getCombinedModifierFlags(m) & ts.ModifierFlags.Readonly) &&
+          m.initializer.text;
+        fields.set(m.name.text, tag ? () => tag : infer(type, m.initializer));
+      }
       if (ts.isConstructorDeclaration(m)) {
         const types = new Map(m.parameters.map((p) => [p.name.getText(), p.type ?? ts.getJSDocType(p)]));
         m.body?.statements.forEach((s) => {
