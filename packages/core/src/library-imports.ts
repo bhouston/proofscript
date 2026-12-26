@@ -1,5 +1,6 @@
 import { basename, dirname, join, relative, resolve } from 'node:path';
 import ts from 'typescript';
+import { arrayType } from './declared-sorts.js';
 import type { TrustedDeclaration } from './assumptions.js';
 import { confusedLimit } from './contract-expression.js';
 import { typescriptFile } from './extensions.js';
@@ -390,7 +391,7 @@ export function libraryImports(
     if (problem) reject(problem);
     if (!known) reject(noContract(module));
     for (const p of node.parameters)
-      if (p.type && ts.isArrayTypeNode(p.type))
+      if (arrayType(p.type, program.getTypeChecker())?.readonly === false)
         reject(`it can change the array ${p.name.getText()}. Only readonly array parameters are supported`);
     const unused = unusedType(node, program.getTypeChecker());
     if (unused) reject(unusedTag(unused));

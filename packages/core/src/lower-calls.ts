@@ -19,6 +19,7 @@ import { numericAnnotationName } from './jsdoc-numeric.js';
 import type { Scope } from './loop-inference.js';
 import { aliasCall } from './lower-math.js';
 import { checkFields, elementsArgument, recordArgument } from './lower-records.js';
+import { overloadResult } from './overloads.js';
 import type { CheckedFunction } from './module-scope.js';
 import { convert, marker, parameterName, type Lowering, type Mode, type Signature, type Use } from './lowering.js';
 import { common, numeric, parameterName as typeParameterName, type Typed } from './scalar.js';
@@ -349,6 +350,11 @@ export function functionCall(lowering: Lowering, node: ts.CallExpression, scope:
     return (
       aliasCall(lowering, node, scope, mode) ?? fail(node, 'Only direct calls to verified functions are supported')
     );
+  if (target.uncallable)
+    fail(
+      node,
+      `Write the call of ${target.fn.name} as a statement of its own or after return, so that it can be proved unreachable`,
+    );
   if (target.fn.lemma) {
     if (!use.lemma) fail(node, 'Call a lemma only as a standalone proof statement');
   } else if (target.returnsVoid && !use.statement) fail(node, 'Void functions cannot be used as values');
@@ -385,7 +391,9 @@ export function functionCall(lowering: Lowering, node: ts.CallExpression, scope:
       node,
       target.trusted
         ? `The declaration of ${target.fn.name} does not show the defaults of its parameters. Pass every argument`
-        : 'Wrong argument count',
+        : given > inputs.length
+          ? `The implementation of ${target.fn.name} takes fewer arguments, although an overload takes more`
+          : 'Wrong argument count',
     );
   const callback = target.fn.callback
     ? checkCallback(node.arguments[0], lowering.signatureOf(node.arguments[0]), checker, generic)
@@ -451,7 +459,7 @@ export function functionCall(lowering: Lowering, node: ts.CallExpression, scope:
     return [value ? convert(value, sort, arg) : lowering.expected(arg, scope, mode, sort)];
   });
   if (target.fn.fields && !use.bind) fail(node, 'Bind a record call directly to a const');
-  return {
+  const result: Typed = {
     sort: sortOf(target.fn.sort),
     expr: {
       loc,
@@ -463,4 +471,5 @@ export function functionCall(lowering: Lowering, node: ts.CallExpression, scope:
       ...(callback && { callback }),
     },
   };
+  return overloadResult(lowering, node, target, result, use);
 }

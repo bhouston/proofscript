@@ -55,6 +55,12 @@ test.each([
   // The tag can be a boolean or a number, and a field of every member needs no test.
   ['a: Answer', "return a.ok ? a.value : a.note === '' ? 1n : 2n;", "a.ok ? a.value : a.note === '' ? 1n : 2n"],
   ['c: Coded', 'return c.code === 0 ? c.zero : 7n;', 'c.code !== 0 ? 7n : c.zero'],
+  // The tag is known where the names of a pattern are used.
+  [
+    's: Shape',
+    "if (s.kind === 'square') { const { side: n } = s; return n; } return 7n;",
+    "s.kind === 'square' ? s.side : 7n",
+  ],
   // Callers.
   ['n: bigint', "return side({ kind: 'square', side: n });", 'n'],
   ['n: bigint', "return side({ kind: 'none' });", '-1n'],
@@ -66,6 +72,14 @@ test.each([
   ['f: Circle | Dot', 'return width(f);', "f.type === 'circle' ? BigInt(f.r) : 0n"],
   // The object can have the field with another type, if the tag says that the called function does not read it.
   ['c: Clash', "return c.kind === 'b' ? noB(c) : 0n;", '0n'],
+  // Also if it can be null there.
+  ["c: { kind: 'b'; v: bigint | null } | { kind: 'c' }", "return c.kind === 'b' ? noB(c) : 0n;", '0n'],
+  // Only the member that a literal fits needs its fields.
+  [
+    "m: { kind: 'a'; z: bigint } | { kind: 'b'; z: { q: bigint } }",
+    "return m.kind === 'a' ? mixed({ kind: 'a', z: m.z }) : 2n;",
+    "m.kind === 'a' ? 1n : 2n",
+  ],
 ])('f(%s) { %s }', async (parameter, body, value) => {
   const text = (given: string) => `
 /** @ensures result === (s.kind === 'square' ? s.side : -1n) */
@@ -76,9 +90,11 @@ function only(q: { kind: 'square'; side: bigint }): bigint { return q.side; }
 function width(f: Figure): bigint { return f.type === 'circle' ? BigInt(f.r) : 0n; }
 /** @ensures c.kind === 'a' || result === 0n */
 function noB(c: { kind: 'a'; v: bigint } | { kind: 'b' }): bigint { return c.kind === 'a' ? c.v : 0n; }
+/** @ensures result === (m.kind === 'a' ? 1n : 2n) */
+function mixed(m: { kind: 'a'; z: bigint } | { kind: 'b'; z: { q: bigint } }): bigint { return m.kind === 'a' ? 1n : 2n; }
 /** @ensures ${given} */
 export function f(${parameter}): bigint { ${body} }`;
-  const helpers = ['side', 'only', 'width', 'noB'];
+  const helpers = ['side', 'only', 'width', 'noB', 'mixed'];
   expect(await check(text(`result === (${value})`))).toEqual({ verified: [...helpers, 'f'], messages: [] });
   expect(await check(text(`result !== (${value})`))).toEqual({ verified: helpers, messages: ['Postcondition failed'] });
 });
@@ -123,6 +139,116 @@ export function f${text}`);
   expect(messages).toEqual([message]);
 });
 
+const helper = `function no(x: never, why?: Date): never { throw new Error('Unexpected ' + JSON.stringify(x)); }
+type Two = { kind: 'a'; v: bigint } | { kind: 'b' };
+`;
+const never = 'Type invariant failed: never';
+test.each([
+  ['return no(s);', 'return no(s as never);'],
+  ['no(s); return 5n;', 'no(s as never); return 5n;'],
+  ['throw no(s);', 'throw no(s as never);'],
+  ['const x: never = s; return x;', 'const x: never = s as never; return x;'],
+  [
+    'const { kind } = s, x: never = s; throw new Error(`no ${x}`);',
+    'const x: never = s as never; throw new Error(`no ${x}`);',
+  ],
+  ['s satisfies never; return 5n;', '(s as never) satisfies never; return 5n;'],
+  ['return s satisfies never;', 'return s as never satisfies never;'],
+])('proves that { %s } cannot run', async (unreachable, claimed) => {
+  const text = (last: string, second = "case 'b': return 2n;") =>
+    `${helper}/** @ensures result === (s.kind === 'a' ? s.v : 2n) */
+export function f(s: Two): bigint { switch (s.kind) { case 'a': return s.v; ${second} default: { ${last} } } }
+/** @ensures result === (s.kind === 'a' ? s.v : 2n) */
+export function g(s: Two): bigint { if (s.kind === 'a') return s.v; ${second.replace("case 'b':", "if (s.kind === 'b')")} ${last} }`;
+  expect(await check(text(unreachable))).toEqual({ verified: ['f', 'g'], messages: [] });
+  // TypeScript accepts the cast although a case is missing.
+  expect(await check(text(claimed, ''))).toEqual({ verified: [], messages: [never, never] });
+});
+
+test.each([
+  ["let n = 0n; if (s.kind === 'a') n = 1n; else if (s.kind === 'b') n = 2n; else no(s); return n;", 'result > 0n'],
+  [
+    "let n = 0n; switch (s.kind) { case 'a': case 'b': n = 1n; break; default: s satisfies never; n = 9n; } return n;",
+    'result === 1n',
+  ],
+])('goes on after { %s }', async (body, post) => {
+  const text = (given: string) => `${helper}/** @ensures ${given} */\nexport function f(s: Two): bigint { ${body} }`;
+  expect(await check(text(post))).toEqual({ verified: ['f'], messages: [] });
+  expect(await check(text(`!(${post})`))).toEqual({ verified: [], messages: ['Postcondition failed'] });
+});
+
+test('a function with a parameter of type never is counted as not checked', async () => {
+  const library = fixture(
+    "import { log } from './log.js';\nexport function no(x: never): never { log(x); throw new Error(x); }",
+  );
+  writeFileSync(join(dir, 'log.ts'), 'export const log = (x: unknown): void => {};');
+  const user = fixture(
+    `import { no } from './${library.split('/').at(-1)!.replace('.ts', '.js')}';\n/** @ensures result > 0 */\nexport function f(k: 'a' | 'b'): number { if (k === 'a') return 1; if (k === 'b') return 2; return no(k); }`,
+  );
+  const summaries: string[] = [];
+  const report = await verify([library, user, join(dir, 'log.ts')], {
+    onSummary: ({ name }) => void summaries.push(name),
+  });
+  expect(report).toEqual({ verified: ['log', 'f'], diagnostics: [], unchecked: 1 });
+  expect(summaries).toEqual(['log', 'f']);
+  expect(await verify([library, join(dir, 'log.ts')])).toEqual({ verified: ['log'], diagnostics: [], unchecked: 1 });
+  // Code that is not checked can call it.
+  const { messages } = await check(
+    'function no(x: never): never { Math.max = () => 1; throw new Error(x); }\nexport function f(): number { return Math.max(1, 2); }',
+  );
+  expect(messages).toEqual([expect.stringMatching(/^Math may be replaced by code that is not checked/)]);
+  const { diagnostics, outputs } = await compile(
+    [
+      fixture(
+        `${helper.replace('function', 'export function')}/** @requires n > 0n */\nexport function g(n: bigint): bigint { return n; }`,
+      ),
+    ],
+    { checkedExports: true },
+  );
+  expect(diagnostics).toEqual([]);
+  expect(outputs[0]!.javascript).toContain('precondition failed');
+});
+
+test('a function with a parameter of type never has no contract and no value', async () => {
+  const text = (body: string) =>
+    `${helper}export function f(s: Two): bigint { if (s.kind === 'a') return 1n; if (s.kind === 'b') return 2n; ${body} }`;
+  const place = 'Write the call of no as a statement of its own or after return, so that it can be proved unreachable';
+  expect(await check(text('const n: bigint = no(s); return n;'))).toEqual({ verified: [], messages: [place] });
+  expect(await check('/** @ensures result === 1 */\nexport function f(x: never): number { return 1; }')).toEqual({
+    verified: [],
+    messages: ['A function with a parameter of type never cannot have a contract, because no value has that type'],
+  });
+  // TypeScript accepts a call without the argument.
+  expect(
+    (await check('function g(x?: never): number { return 1; }\nexport function f(): number { return g(); }')).verified,
+  ).toEqual([]);
+});
+
+test('the names of a pattern need the tag where they are used', async () => {
+  expect(
+    await check(
+      "export function f(s: { kind: 'a'; v: bigint } | { kind: 'b'; v: bigint[] }): bigint { const { v } = s; return typeof v === 'bigint' ? v : 0n; }",
+    ),
+  ).toEqual({ verified: [], messages: ['s.v exists only if s.kind is "a"'] });
+  const record = (code: string) =>
+    check(
+      `/** @ensures result === p.a.x */\nexport function f(p: { a: { x: bigint; y: bigint } }): bigint { ${code} }`,
+    );
+  expect(await record('const { a: { x } } = p; return x;')).toEqual({ verified: ['f'], messages: [] });
+  expect(await record('const { a: { y } } = p; return y;')).toEqual({
+    verified: [],
+    messages: ['Postcondition failed'],
+  });
+  expect(await record('let { a: { x } } = p; x += 0n; return x;')).toEqual({
+    verified: [],
+    messages: ['Names for the fields of an object must be const'],
+  });
+  expect(await record('const { a: { x = 1n } } = p; return x;')).toEqual({
+    verified: [],
+    messages: ['Name each field in this pattern, without rest elements, defaults or computed keys'],
+  });
+});
+
 const whole = 'A union of object types is supported only as the whole type of a named parameter';
 const tag = 'A union of object types needs a tag';
 const same = 'In a union, give this field the same scalar type in each member that has it';
@@ -133,6 +259,10 @@ test.each([
   ["(s: { kind?: 'a'; x: bigint } | { kind: 'b' }): bigint { return 0n; }", tag],
   ['(s: { kind: string; x: bigint } | { kind: "b" }): bigint { return 0n; }', tag],
   ['(s: Shape | null): bigint { return 0n; }', whole],
+  [
+    '(s: Readonly<Shape>): bigint { return 0n; }',
+    'An alias with type arguments, such as Readonly<Shape>, is unsupported',
+  ],
   ['({ kind }: Shape): bigint { return 0n; }', whole],
   ['(xs: readonly Shape[]): number { return xs.length; }', whole],
   ['(p: { s: Shape }): bigint { return 0n; }', whole],
