@@ -168,7 +168,7 @@ test.each([
   [
     'a value outside the declared domain',
     '/** @return {void}\n * @ensures true */\n reset() { this.rows = undefined; }',
-    'this.rows is not declared to hold undefined: add it to the @type',
+    'Field rows is declared as number|null but holds undefined, which has another type. Declare one type',
   ],
   [
     'arithmetic on a possibly null field',

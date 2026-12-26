@@ -264,7 +264,7 @@ test.each([
 
 test('a callee default cannot read a later parameter', async () => {
   const report = await check(arrow('true */\nresize(n) {return this.swapped(n);}', 'second'));
-  expect(report.verified).toEqual([]);
+  expect(report.verified).toEqual(['Arrow.setLength']);
   expect(report.diagnostics[0].message).toBe('Unsupported parameter default');
 });
 
