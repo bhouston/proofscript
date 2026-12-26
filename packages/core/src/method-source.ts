@@ -81,6 +81,11 @@ export class MethodSources {
     /** Reads a file as it was written. */
     private readonly declarations: (path: string) => ts.SourceFile | undefined,
     readonly libs: () => Libraries,
+    /**
+     * Whether a type that nothing declares can be a class in a file of that name. In an ordinary run TypeScript has
+     * found every type, so such a name is one of the global scope.
+     */
+    readonly siblings = true,
   ) {}
 
   /** Record the library types that rejected code uses. */

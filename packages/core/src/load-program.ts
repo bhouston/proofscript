@@ -232,6 +232,7 @@ function rewriteProgram(
     (path) => (dirname(path) === libraryFolder ? readLibrary(basename(path)) : read(path, ts.ScriptTarget.ES2022)),
     // The diagnostics come from the load of the whole program.
     () => (libs ??= loadContracts(readPacks(), packs).libs),
+    !classes,
   );
   // Functions that contracts call by name. Native clauses read only `implies` that way.
   const calls = new Set(native.size ? ['implies'] : []);

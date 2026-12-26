@@ -706,7 +706,7 @@ export class Methods {
     let cls =
       this.declaration(type, ts.isClassDeclaration) ??
       this.declaration(type, ts.isClassDeclaration, importTags(type.file));
-    if (!cls && /^\w+$/.test(type.name) && !this.bound(type)) {
+    if (!cls && this.checked?.siblings !== false && /^\w+$/.test(type.name) && !this.bound(type)) {
       // A type that only JSDoc names can be a class in a sibling module.
       const { fileName } = type.file;
       const path = [extensionOf(fileName), '.js', '.mjs', '.cjs', '.jsx']
