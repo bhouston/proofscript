@@ -47,8 +47,7 @@ function mayHold(object: FieldChange['object'], cls: ts.ClassDeclaration, checke
     const declarations = type.getSymbol()?.declarations ?? [];
     const other = declarations.find(ts.isClassLike);
     if (other) return related(other);
-    // Any object of its shape may stand for an interface. Few objects have the shape of an interface of the platform.
-    if (!declarations.length || declarations.some((d) => !d.getSourceFile().isDeclarationFile)) return true;
+    // Any object of its shape may stand for an interface.
     return !!cls.typeParameters || checker.isTypeAssignableTo(checker.getTypeAtLocation(cls), type);
   };
   const type = checker.getTypeAtLocation(object);
