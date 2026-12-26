@@ -3,6 +3,7 @@ import { numericRefinement } from './numeric-refinement.js';
 import { boundNames, lostType, numericAnnotationName } from './jsdoc-numeric.js';
 import {
   elementShape,
+  fieldArrays,
   leaves,
   classFieldTypes,
   packageRecord,
@@ -66,7 +67,7 @@ import {
 } from './lower-records.js';
 import { arrayValue, iterate, push, recordCall, reduce, search } from './lower-arrays.js';
 import { assign, variables } from './lower-locals.js';
-import { literalResult, noElement, recordResult, resultPath, returnedRecords } from './record-results.js';
+import { literalResult, noElement, recordResult, resultPath, returnedRecords, sameElement } from './record-results.js';
 import { forLoop, forOf, measure, whileLoop } from './lower-loops.js';
 import { functionCall, rangedParameters } from './lower-calls.js';
 import { tableRead, wholeTable } from './lower-tables.js';
@@ -393,6 +394,8 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
     return lowering.expression(node.right, scope, mode);
   if (ts.isBinaryExpression(node) && /^[!=]==?$/.test(node.operatorToken.getText())) {
     const differs = node.operatorToken.getText()[0] === '!';
+    const same = sameElement(lowering, node.left, node.right, scope, mode);
+    if (same) return differs ? { sort: 'boolean', expr: { kind: 'unary', op: '!', operand: same.expr, loc } } : same;
     const missing = (side: ts.Expression) =>
       side.kind === ts.SyntaxKind.NullKeyword || isUndefined(lowering, side, scope);
     if (
@@ -1443,12 +1446,8 @@ export function lower(
             if (external) fail(param, 'it takes an array of objects, which only a checked function can take');
             if (float64 && !numericPolicy.mixed) fail(param, 'Array parameters are unsupported in float64 mode');
             records.push({ name: id, sort: elements, array: true });
-            for (const { name: field, sort, refinement: numericType } of leaves(id + '[]', elements))
-              params.push({
-                name: field,
-                sort: arrayOf(sort as Exclude<Sort, 'object' | 'unknown'>),
-                ...(numericType && { refinement: numericType + '[]' }),
-              });
+            for (const { refinement: numericType, ...field } of fieldArrays(id, elements))
+              params.push({ ...field, ...(numericType && { refinement: numericType + '[]' }) });
           } else if (library) {
             objects.set(id, library);
             params.push(...libraryInputs(id, library, numericPolicy.mixed, param));

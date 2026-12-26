@@ -314,7 +314,7 @@ export function guardExports(
       return '';
     };
     const argument = (path: string) => failure(fn.loc, 'invalid argument ' + path);
-    const values = [...(fn.records ?? []), ...fn.params.filter((p) => !p.name.includes('.'))];
+    const values = [...(fn.records ?? []), ...fn.params.filter((p) => !/[.[]/.test(p.name))];
     const checks = [
       ...values.flatMap((p) => sortChecks(p.name, p.sort, argument, 'array' in p)),
       ...new Set(fn.copied?.flatMap((steps) => copyChecks(steps, argument))),

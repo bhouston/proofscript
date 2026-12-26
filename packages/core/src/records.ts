@@ -12,7 +12,7 @@ import {
   scalarAnnotation,
   type Policy,
 } from './declared-sorts.js';
-import { arrayOf, isNullable, nullable, sortParts } from './ir.js';
+import { arrayOf, identities, isNullable, nullable, sortParts } from './ir.js';
 import type { ArraySort, Expr, Field, Fn, Location, Nullable, Param, Shape, Sort } from './ir.js';
 import { numericAnnotationName } from './jsdoc-numeric.js';
 import { platformFile } from './library.js';
@@ -668,12 +668,17 @@ export function leaves(prefix: string, shape: Shape): (Param & { sort: Sort })[]
   );
 }
 
-/** The arrays of an array of records, one for each leaf field. */
-export const fieldArrays = (name: string, shape: Shape) =>
-  leaves(name + '[]', shape).map((field) => ({
+/**
+ * The arrays of an array of records: one for each leaf field, and one with a number for each object, which says where
+ * two elements are the same object. Nothing is known about the numbers of the objects in a parameter.
+ */
+export const fieldArrays = (name: string, shape: Shape): { name: string; sort: ArraySort; refinement?: string }[] => [
+  ...leaves(name + '[]', shape).map((field) => ({
     ...field,
     sort: arrayOf(field.sort as Exclude<Sort, 'object' | 'unknown'>),
-  }));
+  })),
+  { name: identities(name), sort: 'bigint[]' },
+];
 
 /** The arrays that a result consists of, with what follows the name of the result in the name of each. */
 export const resultArrays = ({ arrayResult, recordResult }: Fn): { name: string; sort: ArraySort }[] =>

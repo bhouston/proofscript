@@ -342,6 +342,13 @@ export function generate(seed: number): Program {
           () => `!(${test(depth - 1)} ${pick(['&&', '||'])} ${test(depth - 1)})`,
           () => `${sub('str')}.${pick(['startsWith', 'includes', 'endsWith'])}(${sub('str')})`,
         ];
+        for (const { name: xs } of find('recs')) {
+          const at = () => `${xs}[${pick([0, 0, 1, 2])}]`;
+          options.push(
+            () => `(${at()} ${pick(['===', '!=='])} ${at()})`,
+            () => `(${xs}.find(${visitor(depth - 1)}) ${pick(['===', '!=='])} ${at()})`,
+          );
+        }
         if (tables)
           options.push(
             () => `T_SET.has(${sub('int')})`,

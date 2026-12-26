@@ -522,7 +522,13 @@ class Values {
     throw new Skip('parameter type ' + type.getText());
   }
   private array(element: ts.TypeNode, source: ts.SourceFile) {
-    return Array.from({ length: this.size() }, () => this.make(element, source));
+    const made: unknown[] = [];
+    for (let left = this.size(); left > 0; left--) {
+      // One object can be in an array twice.
+      const again = typeof made[0] === 'object' && made[0] && this.next() < 0.3;
+      made.push(again ? this.pick(made) : this.make(element, source));
+    }
+    return made;
   }
   private size() {
     const sizes = this.mined.numbers.filter((n) => Number.isInteger(n) && n >= 0 && n <= 20);

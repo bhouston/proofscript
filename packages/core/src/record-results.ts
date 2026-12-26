@@ -1,11 +1,24 @@
 import ts from 'typescript';
 import type { Policy } from './declared-sorts.js';
+import { elementSort, identities, nullable, sortParts } from './ir.js';
 import type { ArraySort, Expr, Fn, Shape, Stmt } from './ir.js';
 import type { Scope } from './loop-inference.js';
 import { iterate, sliced } from './lower-arrays.js';
-import { bindPath, checkFields, existing, firstField, inside, isElement, recordPath } from './lower-records.js';
-import { executable, type Lowering, type RecordPath } from './lowering.js';
-import { elementShape, fieldArrays, recordShape } from './records.js';
+import {
+  bindPath,
+  checkFields,
+  existing,
+  firstField,
+  inside,
+  isElement,
+  optionalPath,
+  read,
+  recordPath,
+  withIndex,
+} from './lower-records.js';
+import { convert, executable, type Lowering, type Mode, type RecordPath } from './lowering.js';
+import { elementShape, fieldArrays, leaves, recordShape } from './records.js';
+import { numeric, type Typed } from './scalar.js';
 import { fail, location } from './unsupported.js';
 
 export const literalResult =
@@ -184,9 +197,53 @@ export function returnedRecords(lowering: Lowering, given: ts.Expression, scope:
     if (field?.sort !== wanted.sort)
       return fail(
         node,
-        `The returned objects need a field ${wanted.name.slice(3)} of type ${wanted.sort.slice(0, -2)}. Declare it with the same type in both places`,
+        `The returned objects need a field ${wanted.name.slice(3)} of type ${elementSort(wanted.sort)}. Declare it with the same type in both places`,
       );
     return { kind: 'array', name: field.name, loc };
   });
   return [...made, { kind: 'return', loc, expr: { kind: 'length', name: own[0]!.name, loc }, fields }];
+}
+
+/**
+ * Whether two expressions that name elements, such as `xs[i]` or `xs.find(...)`, give the same object or are both
+ * undefined. Undefined for any other expressions. The fields follow from the identity, so the formula says it too.
+ */
+export function sameElement(
+  lowering: Lowering,
+  left: ts.Expression,
+  right: ts.Expression,
+  scope: Scope,
+  mode: Mode,
+): Typed | undefined {
+  const [a, b] = [left, right].map((side) => optionalPath(lowering, side, scope, mode));
+  if (!a?.index || !b?.index || !isElement(a) || !isElement(b)) return;
+  const loc = location(left.parent);
+  const join = (op: '&&' | '===' | 'is', x: Expr, y: Expr): Expr => ({ kind: 'binary', op, left: x, right: y, loc });
+  return withIndex(lowering, a, (i) =>
+    withIndex(lowering, b, (j) => {
+      const [here, there] = [inside({ ...a, index: i }, loc), inside({ ...b, index: j }, loc)];
+      const id = ({ name }: RecordPath, index: Expr) => read(identities(name.slice(0, -2)), index, loc);
+      const others = leaves(b.name, b.sort as Shape);
+      const fields = leaves(a.name, a.sort as Shape).flatMap(({ name, sort }) => {
+        const other = others.find((f) => f.name === b.name + name.slice(a.name.length));
+        if (!other) return [];
+        const [own, given] = [sort, other.sort].map((x) => sortParts(x).base);
+        const numbers = own && given && numeric(own) && numeric(given);
+        if (own !== given && !numbers) return [];
+        // The types can give the same number the names int and number.
+        const as = (value: Typed) =>
+          numbers && sort !== other.sort
+            ? convert(value, nullable('float64', sortParts(value.sort)), left)
+            : value.expr;
+        const [x, y] = [read(name, i, loc), read(other.name, j, loc)];
+        return [join('is', as({ sort, expr: x }), as({ sort: other.sort, expr: y }))];
+      });
+      const same = fields.reduce((x, y) => join('&&', x, y), join('===', id(a, i), id(b, j)));
+      const neither: Expr = { kind: 'unary', op: '!', operand: there, loc };
+      return {
+        sort: 'boolean',
+        expr: { kind: 'conditional', test: here, yes: join('&&', there, same), else: neither, loc },
+      };
+    }),
+  );
 }
