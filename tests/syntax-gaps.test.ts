@@ -167,7 +167,7 @@ test('top-level constants inline their closed initializer in each numeric mode',
 test.each([
   'const K = 4n / 0n;',
   'const K = Math.random();',
-  'const K = [1];',
+  'const K = [Math.random()];',
   'function g(): number { return 1; }\nconst K = g();',
   'const K: Uint8Array = new Uint8Array(1);',
 ])('only a function that uses it depends on the top-level %s', async (decl) => {
@@ -176,7 +176,9 @@ test.each([
   );
   expect(verified).toContain('f');
   expect(verified).not.toContain('use');
-  expect(messages).toEqual([expect.stringContaining('K is a module constant whose value is unknown here')]);
+  expect(messages).toEqual([
+    expect.stringMatching(/^K is a module constant whose (value is|contents are) unknown here/),
+  ]);
 });
 
 test('module let bindings only prevent checking functions that use them', async () => {

@@ -267,40 +267,51 @@ export function search(
   const [argument] = node.arguments;
   if (node.typeArguments || node.arguments.length !== 1 || ts.isSpreadElement(argument!))
     return fail(node, `Expected ${method}(value) on an array with one argument. A start position is unsupported`);
-  const variable = (id: string): Expr => ({ kind: 'var', loc, name: id });
-  const value = lowering.expression(argument!, scope, mode);
-  // Evaluate the value once. A name or a literal has nothing to evaluate, and gives the same formula as `some`.
-  const { kind } = value.expr;
-  const simple = kind === 'literal' || (kind === 'var' && !value.expr.guard);
-  const bound = simple ? undefined : lowering.freshCallbackBinding();
-  const wanted: Typed = bound ? { sort: value.sort, expr: variable(bound) } : value;
-  const element = lowering.freshCallbackBinding();
-  const found: Typed = { sort: elementSort(sort), expr: variable(element) };
-  let { expr: body } = binary(node, loc, '===', node, found, argument!, wanted, float64, mixed, fail);
+  return once(lowering, lowering.expression(argument!, scope, mode), (wanted) => {
+    const element = lowering.freshCallbackBinding();
+    const found: Typed = { sort: elementSort(sort), expr: { kind: 'var', loc, name: element } };
+    const body =
+      method === 'includes'
+        ? sameValueZero(lowering, node, [node, found], [argument!, wanted])
+        : binary(node, loc, '===', node, found, argument!, wanted, float64, mixed, fail).expr;
+    return {
+      sort: method === 'includes' ? 'boolean' : 'number',
+      expr: { kind: 'iterate', loc, method: method === 'includes' ? 'some' : 'findIndex', name, element, body },
+    };
+  });
+}
+
+/** Evaluate a value that `body` uses several times once. */
+export function once(lowering: Lowering, value: Typed, body: (value: Typed) => Typed): Typed {
+  const { kind, loc } = value.expr;
+  // A name or a literal has nothing to evaluate, and gives the same formula as `some`.
+  if (kind === 'literal' || (kind === 'var' && !value.expr.guard)) return body(value);
+  const name = lowering.freshCallbackBinding();
+  const result = body({ sort: value.sort, expr: { kind: 'var', loc, name } });
+  return { ...result, expr: { kind: 'binding', loc, name, value: value.expr, body: result.expr } };
+}
+
+/** Whether two values are equal, where NaN equals itself, as in `includes` and the keys of a Map or Set. */
+export function sameValueZero(
+  { float64, mixed }: Lowering,
+  node: ts.Node,
+  [foundNode, found]: [ts.Expression, Typed],
+  [wantedNode, wanted]: [ts.Expression, Typed],
+): Expr {
+  const loc = location(node);
+  const { expr } = binary(node, loc, '===', foundNode, found, wantedNode, wanted, float64, mixed, fail);
   const { base } = sortParts(found.sort);
-  // Only a value can be NaN, so null and undefined need no other test than `===`.
-  if (method === 'includes' && base && numeric(base) && base !== 'number' && sortParts(wanted.sort).base) {
-    const float = ({ sort: from, expr }: Typed, at: ts.Node) =>
-      convert({ sort: from, expr }, nullable('float64', sortParts(from)), at);
-    const same: Expr = { kind: 'binary', op: 'is', loc, left: float(found, node), right: float(wanted, argument!) };
-    body = { kind: 'binary', op: '||', loc, left: body, right: same };
-  }
-  if (method === 'includes' && isGeneric(base) && sortParts(wanted.sort).base) {
-    const same: Expr = { kind: 'binary', op: 'is', loc, left: found.expr, right: wanted.expr };
-    body = { kind: 'binary', op: '||', loc, left: body, right: same };
-  }
-  const match: Expr = {
-    kind: 'iterate',
-    loc,
-    method: method === 'includes' ? 'some' : 'findIndex',
-    name,
-    element,
-    body,
-  };
-  return {
-    sort: method === 'includes' ? 'boolean' : 'number',
-    expr: bound ? { kind: 'binding', loc, name: bound, value: value.expr, body: match } : match,
-  };
+  // Only a value can be NaN, so null, undefined and any other literal need no other test than `===`.
+  const literal = found.expr.kind === 'literal' && !Number.isNaN(found.expr.value);
+  if (!sortParts(wanted.sort).base || literal) return expr;
+  const float = (value: Typed, at: ts.Node) => convert(value, nullable('float64', sortParts(value.sort)), at);
+  const same: Expr | undefined =
+    base && numeric(base) && base !== 'number'
+      ? { kind: 'binary', op: 'is', loc, left: float(found, foundNode), right: float(wanted, wantedNode) }
+      : isGeneric(base)
+        ? { kind: 'binary', op: 'is', loc, left: found.expr, right: wanted.expr }
+        : undefined;
+  return same ? { kind: 'binary', op: '||', loc, left: expr, right: same } : expr;
 }
 
 // A left fold with an explicit initial value. The callback may start with
