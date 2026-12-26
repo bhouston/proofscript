@@ -75,11 +75,16 @@ ${code}
 `;
 
 test.each([
+  "Object.defineProperty(A.prototype, 'twice', { value: 7 });",
+  'Object.defineProperties(A.prototype, { twice: { value: 7 } });',
+  "const k = 'twi' + 'ce'; Object.defineProperty(A.prototype, k, { value: 7 });",
+  'delete A.prototype.twice;',
+  "Reflect.deleteProperty(A.prototype, 'twice');",
   "Object['defineProperty'](A.prototype, 'twice', { value: 7 });",
   "(Object).defineProperty(A.prototype, 'twice', { value: 7 });",
   "globalThis.Object.defineProperty(A.prototype, 'twice', { value: 7 });",
   "A.prototype['__defineGetter__']('twice', () => 7);",
-])('rejects a method that changes in another spelling: %s', async (code) => {
+])('rejects a getter that is replaced: %s', async (code) => {
   expect((await check(patched(code), true)).verified).not.toContain('A.f');
 });
 

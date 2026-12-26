@@ -775,7 +775,7 @@ export class Methods {
   }
 
   // What replaces the member `key` of a class, which is given with its base classes.
-  private replacement(chain: ts.ClassDeclaration[], key: string, kind: 'properties' | 'accessors') {
+  private replacement(chain: ts.ClassDeclaration[], key: string, kind: 'properties' | 'accessors' | 'redefined') {
     for (const { file, ...writes } of this.writers(chain)) {
       if (writes[kind].has(key)) return `${shortName(file)} writes a property ${key}`;
       // The class may be imported under another name.
@@ -830,7 +830,7 @@ export class Methods {
     const accessor = !ts.isMethodDeclaration(member);
     if (duplicate(cls, member)) throw new Error('Duplicate or potentially shadowed method in isolated class');
     // Assigning to an accessor calls its setter and does not replace it.
-    const replaced = this.replacement([...this.chain(receiver)], key, accessor ? 'accessors' : 'properties');
+    const replaced = this.replacement([...this.chain(receiver)], key, accessor ? 'redefined' : 'properties');
     if (replaced) throw new Error(label + ' may be replaced: ' + replaced);
     let inherited = receiver !== cls;
     for (const c of this.chain(receiver)) {

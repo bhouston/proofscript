@@ -1,6 +1,8 @@
 bf289493465eea25af1ca42b78dc121c314b41d7
 2ace75b517075c5af9987f5edf151c637818776c9caef94faf23649130099340
 animation/KeyframeTrack.js#KeyframeTrack.getValueSize
+animation/PropertyMixer.js#PropertyMixer._lerp
+animation/PropertyMixer.js#PropertyMixer._lerpAdditive
 audio/Audio.js#Audio.getDetune
 audio/Audio.js#Audio.getPlaybackRate
 audio/Audio.js#Audio.getVolume
@@ -489,6 +491,81 @@ math/interpolants/BezierInterpolant.js#cubicBezier
 math/interpolants/BezierInterpolant.js#cubicBezierSlope
 math/interpolants/DiscreteInterpolant.js#DiscreteInterpolant.interpolate_
 math/interpolants/LinearInterpolant.js#LinearInterpolant.interpolate_
+nodes/accessors/BufferAttributeNode.js#BufferAttributeNode.setInstanced
+nodes/accessors/BufferNode.js#BufferNode.clearUpdateRanges
+nodes/accessors/BuiltinNode.js#BuiltinNode.isCacheable
+nodes/accessors/ClippingNode.js#ClippingNode.isCacheable
+nodes/accessors/MaterialNode.js#MaterialNode.isCacheable
+nodes/accessors/Object3DNode.js#Object3DNode.isCacheable
+nodes/accessors/PointUVNode.js#PointUVNode.isCacheable
+nodes/accessors/ReferenceAttributeNode.js#ReferenceBufferAttributeNode.getHash
+nodes/accessors/ReferenceBaseNode.js#ReferenceBaseNode.isCacheable
+nodes/accessors/ReferenceNode.js#ReferenceNode.isCacheable
+nodes/accessors/StorageBufferNode.js#StorageBufferNode.setAccess
+nodes/accessors/StorageBufferNode.js#StorageBufferNode.setAtomic
+nodes/accessors/StorageBufferNode.js#StorageBufferNode.setPBO
+nodes/accessors/StorageBufferNode.js#StorageBufferNode.toAtomic
+nodes/accessors/StorageTextureNode.js#StorageTextureNode.setAccess
+nodes/accessors/StorageTextureNode.js#StorageTextureNode.setMipLevel
+nodes/accessors/TextureSizeNode.js#TextureSizeNode.isCacheable
+nodes/code/CodeNode.js#CodeNode.isCacheable
+nodes/code/ExpressionNode.js#ExpressionNode.isCacheable
+nodes/core/ArrayNode.js#ArrayNode.getArrayCount
+nodes/core/AssignNode.js#AssignNode.isCacheable
+nodes/core/AttributeNode.js#AttributeNode.isCacheable
+nodes/core/AttributeNode.js#AttributeNode.setAttributeName
+nodes/core/BypassNode.js#BypassNode.isCacheable
+nodes/core/ContextNode.js#ContextNode.isCacheable
+nodes/core/DeferredNode.js#DeferredNode.isCacheable
+nodes/core/IndexNode.js#IndexNode.isCacheable
+nodes/core/InputNode.js#InputNode.isCacheable
+nodes/core/IsolateNode.js#IsolateNode.isCacheable
+nodes/core/OutputStructNode.js#OutputStructNode.isCacheable
+nodes/core/ParameterNode.js#ParameterNode.getHash
+nodes/core/ParameterNode.js#ParameterNode.isDeadCode
+nodes/core/PropertyNode.js#PropertyNode.isCacheable
+nodes/core/StackNode.js#StackNode.isCacheable
+nodes/core/StructNode.js#StructNode.isCacheable
+nodes/core/StructTypeNode.js#StructTypeNode.isCacheable
+nodes/core/SubBuildNode.js#SubBuildNode.isCacheable
+nodes/core/UniformNode.js#UniformNode.setName
+nodes/core/VarNode.js#VarNode._declaresAssignable
+nodes/core/VarNode.js#VarNode.isCacheable
+nodes/core/VarNode.js#VarNode.setAssignable
+nodes/core/VaryingNode.js#VaryingNode.isCacheable
+nodes/display/FrontFacingNode.js#FrontFacingNode.isCacheable
+nodes/display/PassNode.js#PassNode.getResolutionScale
+nodes/display/PassNode.js#PassNode.isCacheable
+nodes/display/PassNode.js#PassNode.setResolutionScale
+nodes/display/PassNode.js#PassTextureNode.isCacheable
+nodes/display/RenderOutputNode.js#RenderOutputNode.setToneMapping
+nodes/display/ToneMappingNode.js#ToneMappingNode.getToneMapping
+nodes/display/ToneMappingNode.js#ToneMappingNode.setToneMapping
+nodes/display/ViewportDepthNode.js#ViewportDepthNode.isCacheable
+nodes/geometry/RangeNode.js#RangeNode.isCacheable
+nodes/gpgpu/AtomicFunctionNode.js#AtomicFunctionNode.isCacheable
+nodes/gpgpu/BarrierNode.js#BarrierNode.isCacheable
+nodes/gpgpu/ComputeBuiltinNode.js#ComputeBuiltinNode.isCacheable
+nodes/gpgpu/ComputeBuiltinNode.js#ComputeBuiltinNode.setBuiltinName
+nodes/gpgpu/ComputeNode.js#ComputeNode.isCacheable
+nodes/gpgpu/ComputeNode.js#ComputeNode.setName
+nodes/gpgpu/WorkgroupInfoNode.js#WorkgroupInfoNode.isCacheable
+nodes/gpgpu/WorkgroupInfoNode.js#WorkgroupInfoNode.setAtomic
+nodes/gpgpu/WorkgroupInfoNode.js#WorkgroupInfoNode.setName
+nodes/gpgpu/WorkgroupInfoNode.js#WorkgroupInfoNode.setScope
+nodes/gpgpu/WorkgroupInfoNode.js#WorkgroupInfoNode.toAtomic
+nodes/lighting/LightingNode.js#LightingNode.isCacheable
+nodes/lighting/LightsNode.js#LightsNode.isCacheable
+nodes/lighting/ShadowBaseNode.js#ShadowBaseNode.isCacheable
+nodes/math/ConditionalNode.js#ConditionalNode.isCacheable
+nodes/utils/ArrayElementNode.js#ArrayElementNode.isCacheable
+nodes/utils/EventNode.js#EventNode.isCacheable
+nodes/utils/LoopNode.js#LoopNode.isCacheable
+nodes/utils/RTTNode.js#RTTNode.getResolutionScale
+nodes/utils/ReflectorNode.js#ReflectorBaseNode.isCacheable
+nodes/utils/RotateNode.js#RotateNode.setOrder
+nodes/utils/SampleNode.js#SampleNode.isCacheable
+nodes/utils/SplitNode.js#SplitNode.isCacheable
 objects/BatchedMesh.js#BatchedMesh.get.maxInstanceCount
 objects/BatchedMesh.js#BatchedMesh.get.unusedIndexCount
 objects/BatchedMesh.js#BatchedMesh.get.unusedVertexCount
@@ -508,6 +585,8 @@ renderers/webgl/WebGLProgram.js#filterEmptyLine
 renderers/webgpu/descriptors/GPUExtent3D.js#GPUExtent3D.reset
 renderers/webgpu/descriptors/GPURenderPipelineDescriptor.js#GPUMultisampleState.reset
 renderers/webgpu/utils/WebGPUUtils.js#WebGPUUtils.getSampleCount
+textures/Texture.js#Texture.addUpdateRange
+textures/Texture.js#Texture.clearUpdateRanges
 utils.js#arrayMax
 utils.js#arrayMin
 utils.js#arrayNeedsUint32
@@ -518,37 +597,6 @@ rejected: animation/AnimationAction.js#AnimationAction.setLoop
 rejected: animation/AnimationAction.js#AnimationAction.startAt
 rejected: animation/AnimationAction.js#AnimationAction.stopWarping
 rejected: animation/AnimationAction.js#AnimationAction.syncWith
-rejected: animation/PropertyMixer.js#PropertyMixer._lerp
-rejected: animation/PropertyMixer.js#PropertyMixer._lerpAdditive
-rejected: nodes/accessors/BufferAttributeNode.js#BufferAttributeNode.setInstanced
-rejected: nodes/accessors/BufferNode.js#BufferNode.clearUpdateRanges
-rejected: nodes/accessors/BuiltinNode.js#BuiltinNode.isCacheable
-rejected: nodes/accessors/ClippingNode.js#ClippingNode.isCacheable
-rejected: nodes/accessors/MaterialNode.js#MaterialNode.isCacheable
-rejected: nodes/accessors/Object3DNode.js#Object3DNode.isCacheable
-rejected: nodes/accessors/PointUVNode.js#PointUVNode.isCacheable
-rejected: nodes/accessors/ReferenceAttributeNode.js#ReferenceBufferAttributeNode.getHash
-rejected: nodes/accessors/ReferenceBaseNode.js#ReferenceBaseNode.isCacheable
-rejected: nodes/accessors/ReferenceNode.js#ReferenceNode.isCacheable
-rejected: nodes/accessors/StorageBufferNode.js#StorageBufferNode.setAccess
-rejected: nodes/accessors/StorageBufferNode.js#StorageBufferNode.setAtomic
-rejected: nodes/accessors/StorageBufferNode.js#StorageBufferNode.setPBO
-rejected: nodes/accessors/StorageBufferNode.js#StorageBufferNode.toAtomic
-rejected: nodes/accessors/StorageTextureNode.js#StorageTextureNode.setAccess
-rejected: nodes/accessors/StorageTextureNode.js#StorageTextureNode.setMipLevel
-rejected: nodes/accessors/TextureSizeNode.js#TextureSizeNode.isCacheable
-rejected: nodes/code/CodeNode.js#CodeNode.isCacheable
-rejected: nodes/code/ExpressionNode.js#ExpressionNode.isCacheable
-rejected: nodes/core/ArrayNode.js#ArrayNode.getArrayCount
-rejected: nodes/core/AssignNode.js#AssignNode.isCacheable
-rejected: nodes/core/AttributeNode.js#AttributeNode.isCacheable
-rejected: nodes/core/AttributeNode.js#AttributeNode.setAttributeName
-rejected: nodes/core/BypassNode.js#BypassNode.isCacheable
-rejected: nodes/core/ContextNode.js#ContextNode.isCacheable
-rejected: nodes/core/DeferredNode.js#DeferredNode.isCacheable
-rejected: nodes/core/IndexNode.js#IndexNode.isCacheable
-rejected: nodes/core/InputNode.js#InputNode.isCacheable
-rejected: nodes/core/IsolateNode.js#IsolateNode.isCacheable
 rejected: nodes/core/Node.js#Node._declaresAssignable
 rejected: nodes/core/Node.js#Node._isFunctionScope
 rejected: nodes/core/Node.js#Node.customCacheKey
@@ -559,56 +607,10 @@ rejected: nodes/core/NodeBuilder.js#NodeBuilder.isAvailable
 rejected: nodes/core/NodeBuilder.js#NodeBuilder.isFlipY
 rejected: nodes/core/NodeBuilder.js#NodeBuilder.isReservedKeyword
 rejected: nodes/core/NodeBuilder.js#NodeBuilder.needsToWorkingColorSpace
-rejected: nodes/core/OutputStructNode.js#OutputStructNode.isCacheable
-rejected: nodes/core/ParameterNode.js#ParameterNode.getHash
-rejected: nodes/core/ParameterNode.js#ParameterNode.isDeadCode
-rejected: nodes/core/PropertyNode.js#PropertyNode.isCacheable
-rejected: nodes/core/StackNode.js#StackNode.isCacheable
-rejected: nodes/core/StructNode.js#StructNode.isCacheable
-rejected: nodes/core/StructTypeNode.js#StructTypeNode.isCacheable
-rejected: nodes/core/SubBuildNode.js#SubBuildNode.isCacheable
-rejected: nodes/core/UniformNode.js#UniformNode.setName
-rejected: nodes/core/VarNode.js#VarNode._declaresAssignable
-rejected: nodes/core/VarNode.js#VarNode.isCacheable
-rejected: nodes/core/VarNode.js#VarNode.setAssignable
-rejected: nodes/core/VaryingNode.js#VaryingNode.isCacheable
-rejected: nodes/display/FrontFacingNode.js#FrontFacingNode.isCacheable
-rejected: nodes/display/PassNode.js#PassNode.getResolutionScale
-rejected: nodes/display/PassNode.js#PassNode.isCacheable
-rejected: nodes/display/PassNode.js#PassNode.setResolutionScale
-rejected: nodes/display/PassNode.js#PassTextureNode.isCacheable
-rejected: nodes/display/RenderOutputNode.js#RenderOutputNode.setToneMapping
-rejected: nodes/display/ToneMappingNode.js#ToneMappingNode.getToneMapping
-rejected: nodes/display/ToneMappingNode.js#ToneMappingNode.setToneMapping
-rejected: nodes/display/ViewportDepthNode.js#ViewportDepthNode.isCacheable
-rejected: nodes/geometry/RangeNode.js#RangeNode.isCacheable
-rejected: nodes/gpgpu/AtomicFunctionNode.js#AtomicFunctionNode.isCacheable
-rejected: nodes/gpgpu/BarrierNode.js#BarrierNode.isCacheable
-rejected: nodes/gpgpu/ComputeBuiltinNode.js#ComputeBuiltinNode.isCacheable
-rejected: nodes/gpgpu/ComputeBuiltinNode.js#ComputeBuiltinNode.setBuiltinName
-rejected: nodes/gpgpu/ComputeNode.js#ComputeNode.isCacheable
-rejected: nodes/gpgpu/ComputeNode.js#ComputeNode.setName
-rejected: nodes/gpgpu/WorkgroupInfoNode.js#WorkgroupInfoNode.isCacheable
-rejected: nodes/gpgpu/WorkgroupInfoNode.js#WorkgroupInfoNode.setAtomic
-rejected: nodes/gpgpu/WorkgroupInfoNode.js#WorkgroupInfoNode.setName
-rejected: nodes/gpgpu/WorkgroupInfoNode.js#WorkgroupInfoNode.setScope
-rejected: nodes/gpgpu/WorkgroupInfoNode.js#WorkgroupInfoNode.toAtomic
-rejected: nodes/lighting/LightingNode.js#LightingNode.isCacheable
-rejected: nodes/lighting/LightsNode.js#LightsNode.isCacheable
-rejected: nodes/lighting/ShadowBaseNode.js#ShadowBaseNode.isCacheable
-rejected: nodes/math/ConditionalNode.js#ConditionalNode.isCacheable
 rejected: nodes/tsl/TSLCore.js#FnNode.isCacheable
 rejected: nodes/tsl/TSLCore.js#ShaderNodeInternal.isCacheable
-rejected: nodes/utils/ArrayElementNode.js#ArrayElementNode.isCacheable
-rejected: nodes/utils/EventNode.js#EventNode.isCacheable
 rejected: nodes/utils/FunctionOverloadingNode.js#FunctionOverloadingNode.isCacheable
-rejected: nodes/utils/LoopNode.js#LoopNode.isCacheable
 rejected: nodes/utils/MemberNode.js#MemberNode.isCacheable
-rejected: nodes/utils/RTTNode.js#RTTNode.getResolutionScale
-rejected: nodes/utils/ReflectorNode.js#ReflectorBaseNode.isCacheable
-rejected: nodes/utils/RotateNode.js#RotateNode.setOrder
-rejected: nodes/utils/SampleNode.js#SampleNode.isCacheable
-rejected: nodes/utils/SplitNode.js#SplitNode.isCacheable
 rejected: renderers/common/CanvasTarget.js#CanvasTarget.getPixelRatio
 rejected: renderers/common/CanvasTarget.js#CanvasTarget.getScissor
 rejected: renderers/common/CanvasTarget.js#CanvasTarget.getViewport
@@ -633,5 +635,3 @@ rejected: renderers/webgl-fallback/nodes/GLSLNodeBuilder.js#GLSLNodeBuilder.isFl
 rejected: renderers/webgpu/nodes/WGSLNodeBuilder.js#WGSLNodeBuilder.isFlipY
 rejected: renderers/webgpu/utils/WebGPUCapabilities.js#WebGPUCapabilities.getMaxAnisotropy
 rejected: renderers/webgpu/utils/WebGPUCapabilities.js#WebGPUCapabilities.getUniformBufferLimit
-rejected: textures/Texture.js#Texture.addUpdateRange
-rejected: textures/Texture.js#Texture.clearUpdateRanges

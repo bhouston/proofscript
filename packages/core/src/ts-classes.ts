@@ -127,9 +127,10 @@ function context(source: ts.SourceFile, program: ts.SourceFile, checker: ts.Type
   if (unresolved.size) text += 'import { ' + [...unresolved].join(', ') + " } from 'unresolved';\n";
   text += derived(source);
   // Restate the writes of the omitted code in a form the checker reads.
-  const { bindings, properties, accessors, classes } = moduleWrites(source);
+  const { bindings, properties, accessors, redefined, classes } = moduleWrites(source);
   const writes = [
     ...[...accessors].map((name) => 'Object.defineProperty(exports, ' + JSON.stringify(name) + ', exports.key)'),
+    ...[...redefined].map((name) => 'Object.defineProperty(exports, ' + JSON.stringify(name) + ', { value: 0 })'),
     ...[...properties].map((name) => 'exports[' + JSON.stringify(name) + '] = 0'),
     ...classes.map(
       ({ name, accessors }) => `Object.${accessors ? 'setPrototypeOf' : 'assign'}(exports.${name.text}, exports.key)`,

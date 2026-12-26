@@ -24,6 +24,8 @@ export type ModuleWrites = {
   stores: Map<string, Stored[]>;
   /** Property names that may be defined as accessors. */
   accessors: Set<string>;
+  /** Property names defined in any way, or deleted from a prototype. Unlike an assignment, both replace an accessor. */
+  redefined: Set<string>;
   /** The names of classes that change under unknown names, as in `Object.assign(Counter.prototype, methods)`. */
   classes: { name: ts.Identifier; accessors: boolean }[];
 };
@@ -457,6 +459,7 @@ export function moduleWrites(file: ts.SourceFile): ModuleWrites {
     foreign: new Set(),
     stores: new Map(),
     accessors: new Set(),
+    redefined: new Set(),
     classes: [],
   };
   const declared = new Set<string>();
@@ -492,6 +495,12 @@ export function moduleWrites(file: ts.SourceFile): ModuleWrites {
         else if (ts.isSpreadAssignment(p)) target(p.expression, 'unseen');
       }
   }
+  function remove(given: ts.Expression) {
+    const node = unwrap(given);
+    const key = isAccess(node) && namesClass(node.expression) && accessKey(node);
+    if (key) writes.redefined.add(key.text);
+    target(node);
+  }
   // Object.assign, Object.defineProperty and their relatives.
   function reflective(call: ts.CallExpression) {
     const callee = call.expression;
@@ -507,8 +516,10 @@ export function moduleWrites(file: ts.SourceFile): ModuleWrites {
       else if (value && !isNewObject(object)) store(key, value);
       if (accessor) writes.accessors.add(key);
     };
-    const define = (key: string | undefined, descriptor?: ts.Expression) =>
-      change(key, describedValue(descriptor), !dataDescriptor(descriptor));
+    const define = (key: string | undefined, descriptor?: ts.Expression) => {
+      if (key !== undefined) writes.redefined.add(key);
+      change(key, describedValue(descriptor), key === undefined || !dataDescriptor(descriptor));
+    };
     const each = (list: ts.Expression | undefined, found: typeof define) => {
       if (!list || !ts.isObjectLiteralExpression(list)) return found(undefined);
       for (const p of list.properties)
@@ -519,7 +530,10 @@ export function moduleWrites(file: ts.SourceFile): ModuleWrites {
     else if (name === 'defineProperties') each(key, define);
     else if (name === 'setPrototypeOf') define(undefined);
     else if (name === 'set') change(literal, 'unseen');
-    else if (name === 'deleteProperty') change(literal);
+    else if (name === 'deleteProperty') {
+      if (literal !== undefined && namesClass(object)) writes.redefined.add(literal);
+      change(literal);
+    }
     else if (name === 'assign')
       for (const source of call.arguments.slice(1)) each(source, (key, value) => change(key, value ?? 'unseen'));
   }
@@ -544,7 +558,7 @@ export function moduleWrites(file: ts.SourceFile): ModuleWrites {
       (node.operator === ts.SyntaxKind.PlusPlusToken || node.operator === ts.SyntaxKind.MinusMinusToken)
     )
       target(node.operand);
-    if (ts.isDeleteExpression(node)) target(node.expression);
+    if (ts.isDeleteExpression(node)) remove(node.expression);
     if ((ts.isForOfStatement(node) || ts.isForInStatement(node)) && !ts.isVariableDeclarationList(node.initializer))
       target(node.initializer, 'unseen');
     if (ts.isCallExpression(node)) reflective(node);
