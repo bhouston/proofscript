@@ -37,13 +37,18 @@ export const numericEnum = ({ flags }: ts.Type) => {
   const { Enum, EnumLiteral, NumberLiteral } = ts.TypeFlags;
   return !!(flags & Enum || (flags & EnumLiteral && flags & NumberLiteral));
 };
-function refuseEnum(type: ts.Type, node: ts.Node) {
-  for (const member of type.isUnion() ? type.types : [type])
-    if (numericEnum(member))
-      fail(
-        written(node),
-        'Numeric enums are unsupported, because TypeScript accepts any number for one. Declare a union of the values, such as 0 | 1',
-      );
+export function refuseEnum(type: ts.Type, node: ts.Node, before = '') {
+  const members = (type.isUnion() ? type.types : [type]).filter((t) => t.flags & ts.TypeFlags.EnumLike);
+  if (!members.some(numericEnum)) return;
+  const values = members.map((t) => (t.isNumberLiteral() || t.isStringLiteral() ? t.value : NaN));
+  // The value of a member can be computed, so that TypeScript does not know it.
+  const known = values.every((v) => typeof v === 'string' || Number.isFinite(v));
+  const shown = known ? values.slice(0, 8).map((v) => JSON.stringify(v)) : ['0', '1'];
+  if (values.length > shown.length) shown.push('...');
+  fail(
+    written(node),
+    `${before}Numeric enums are unsupported, because TypeScript accepts any number for one. Declare a union of the values, such as ${shown.join(' | ')}`,
+  );
 }
 
 /** Which of null and undefined the type of a field or an element names beside a value. A numeric enum is rejected. */
@@ -222,18 +227,26 @@ export function primitive(type: ts.Type, node: ts.Node, nil?: string): Sort {
       ? ', found ' + name + '. Write ReadonlyMap<K, V> or ReadonlySet<K> directly, without an alias'
       : ', found ' + name + '. Map and Set results are unsupported';
   const elements = /\b(?:unknown|any)\b/.exec(written(node).getText());
-  if (name === 'Array' || name === 'ReadonlyArray')
-    found = ts.isFunctionDeclaration(node)
-      ? ', found an array. Declare array results as readonly number[]'
-      : ts.isParameter(node)
-        ? `, found an array${elements ? ' of ' + elements[0] : ''}. Array parameters need elements that are scalars, or objects of an interface or object type, in a type such as number[]`
-        : ', found an array';
+  if (/^(?:Readonly)?Array$/.test(type.getSymbol()?.name ?? '')) {
+    const { aliasSymbol: alias, aliasTypeArguments: given } = type;
+    const own = alias && !builtIn(alias.declarations?.[0]);
+    const array = own ? `${alias.name}, which is an array` : 'an array';
+    found =
+      own && given
+        ? `, found ${array}. An alias with type parameters is unsupported here. Write the array type itself, such as readonly number[]`
+        : ts.isFunctionDeclaration(node)
+          ? `, found ${array}. Declare array results as readonly number[]`
+          : ts.isParameter(node)
+            ? `, found ${array}${elements ? ' of ' + elements[0] : ''}. Array parameters need elements that are scalars, or objects of an interface or object type, in a type such as number[]`
+            : `, found ${array}`;
+  }
   return fail(written(node), 'Expected bigint, number, boolean or string' + (nil ? ' beside ' + nil : '') + found);
 }
 
-/** Whether a declaration is an alias of a scalar type, such as `type Kind = 'a' | 'b'`. It runs no code. */
-export function scalarAlias(node: ts.Node, checker: ts.TypeChecker): boolean {
+/** Whether a declaration is an alias of a scalar or array type, such as `type Kind = 'a' | 'b'`. It runs no code. */
+export function plainAlias(node: ts.Node, checker: ts.TypeChecker): boolean {
   if (!ts.isTypeAliasDeclaration(node)) return false;
+  if (arrayType(node.type, checker)) return true;
   const type = checker.getTypeAtLocation(node);
   try {
     return !!scalarUnion(type, undefined, true) || !!primitive(checker.getNonNullableType(type), node);
@@ -650,24 +663,47 @@ export function declared(base: Sort, type: ts.TypeNode | undefined, checker: ts.
   return policy.defaultSort;
 }
 
-/** The element type of `T[]`, `readonly T[]`, `Array<T>` or `ReadonlyArray<T>`, and whether the array is readonly. */
+/** The type that an alias without type parameters stands for. */
+export function aliased(type: ts.TypeNode, checker: ts.TypeChecker): ts.TypeNode | undefined {
+  // `typeof import('./b.js').x` names a value, which can share the name of an alias.
+  const named = ts.isImportTypeNode(type) && !type.isTypeOf ? type.qualifier : undefined;
+  const name = ts.isTypeReferenceNode(type) ? type.typeName : named;
+  // An alias that only leads back to itself has the flag of any.
+  if (!name || checker.getTypeFromTypeNode(type).flags & ts.TypeFlags.Any) return;
+  const alias = resolveSymbol(name, checker)?.declarations?.find(
+    (d) => ts.isTypeAliasDeclaration(d) || ts.isJSDocTypedefTag(d),
+  );
+  if (!alias || ts.getEffectiveTypeParameterDeclarations(alias).length) return;
+  if (ts.isTypeAliasDeclaration(alias)) return alias.type;
+  return alias.typeExpression && ts.isJSDocTypeExpression(alias.typeExpression) ? alias.typeExpression.type : undefined;
+}
+
+/**
+ * The type of the elements that an array type names, and whether the array is readonly. The TypeScript type does not say
+ * that an element is a `uint8`, so this follows parentheses, `Readonly` and aliases to the place that names it.
+ */
 export function arrayType(
   type: ts.TypeNode | undefined,
   checker: ts.TypeChecker,
 ): { element: ts.TypeNode; readonly: boolean } | undefined {
   if (!type) return;
-  if (ts.isTypeOperatorNode(type) && type.operator === ts.SyntaxKind.ReadonlyKeyword) {
-    const array = arrayType(type.type, checker);
+  if (ts.isParenthesizedTypeNode(type)) return arrayType(type.type, checker);
+  const frozen = (inner: ts.TypeNode) => {
+    const array = arrayType(inner, checker);
     return array && { ...array, readonly: true };
-  }
+  };
+  if (ts.isTypeOperatorNode(type) && type.operator === ts.SyntaxKind.ReadonlyKeyword) return frozen(type.type);
   if (ts.isArrayTypeNode(type)) return { element: type.elementType, readonly: false };
   const name = ts.isTypeReferenceNode(type) ? type.typeName.getText() : '';
-  if (name !== 'Array' && name !== 'ReadonlyArray') return;
-  const { typeName, typeArguments } = type as ts.TypeReferenceNode;
-  const element = typeArguments?.[0];
+  const argument = ts.isTypeReferenceNode(type) && type.typeArguments?.[0];
   // The project can declare a type of the same name.
-  if (element && builtIn(checker.getSymbolAtLocation(typeName)?.declarations?.[0]))
-    return { element, readonly: name === 'ReadonlyArray' };
+  if (
+    argument &&
+    ['Array', 'ReadonlyArray', 'Readonly'].includes(name) &&
+    builtIn(checker.getSymbolAtLocation((type as ts.TypeReferenceNode).typeName)?.declarations?.[0])
+  )
+    return name === 'Readonly' ? frozen(argument) : { element: argument, readonly: name === 'ReadonlyArray' };
+  return arrayType(aliased(type, checker), checker);
 }
 
 // `plain` also admits a type without readonly, for a local that the body can
