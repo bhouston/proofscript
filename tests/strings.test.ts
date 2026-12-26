@@ -313,7 +313,7 @@ test.each([
   ['s.codePointAt(0) === 0 ? s : s', 'String method codePointAt is unsupported'],
   ["s.localeCompare('a') === 0 ? s : s", 'String method localeCompare is unsupported'],
   ["s.replace('a', '$&')", 'String method replace needs a string literal replacement without $'],
-  ['s.replace(/a/, "b")', 'Unsupported expression: RegularExpressionLiteral'],
+  ['s.replace(/a|b/, "c")', 'Unsupported regular expression /a|b/: alternatives'],
   ['s.replace("a", s)', 'String method replace needs a string literal replacement without $'],
   ['s.length.toString(2)', 'Only toString() of a number, bigint, boolean or string is supported, without a radix'],
   ['s.slice()', 'Invalid argument count for String method slice'],

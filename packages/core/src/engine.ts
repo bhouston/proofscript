@@ -2257,9 +2257,9 @@ class Execution {
       case 'string': {
         // The frontend fixes each argument to a string or a safe integer.
         const args = e.args.map((x) => evaluate(x) as StringTerm | { sort: 'number'; z: Arith });
-        if (e.regex) {
-          const test = this.ctx.InRe(args[0]!.z as Seq, regexTerm(this.ctx, parseRegex(e.regex)));
-          this.testCased(args[0]!.z as Seq, test, e.regex);
+        if (e.method === 'test') {
+          const test = this.ctx.InRe(args[0]!.z as Seq, regexTerm(this.ctx, parseRegex(e.regex!)));
+          this.testCased(args[0]!.z as Seq, test, e.regex!);
           return { sort: 'boolean', z: test };
         }
         // The body of a quantifier or a callback must stay free of assumptions.
@@ -2284,7 +2284,10 @@ class Execution {
           },
           define,
           lemma,
+          e.regex,
         );
+        // Only the first matches are counted, so a counterexample with more of them can be impossible.
+        if (e.regex && e.method === 'split().length') this.fresh++;
         if (missing.length)
           return {
             sort: 'nullable',

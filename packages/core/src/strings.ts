@@ -1,6 +1,6 @@
 import { Z3_decl_kind as Op, type Arith, type Bool, type Context, type IntNum, type Model, type Seq } from 'z3-solver';
 import type { StringMethod } from './ir.js';
-import { cased, padding, partCount, trimmed } from './string-functions.js';
+import { cased, firstMatch, lastPart, matchCount, padding, partCount, trimmed } from './string-functions.js';
 import { slicePosition } from './terms.js';
 
 // A JS string is a Z3 string over the BMP alphabet (see getContext). One SMT
@@ -77,6 +77,7 @@ export function stringOperation(
   obligation: (message: string, violation: Bool) => void,
   define: (fact: Bool) => void,
   lemma: (fact: Bool) => void,
+  regex?: string,
 ): Result {
   // The frontend fixes the sort of every argument for each method.
   const text = (i: number) => (args[i] as StringTerm).z;
@@ -164,6 +165,10 @@ export function stringOperation(
     case 'replace':
       // Only the first occurrence. An empty pattern prepends the replacement,
       // as in JS. The frontend admits only replacements without `$` patterns.
+      if (regex) {
+        const { found, before, after } = firstMatch(ctx, s, regex, define);
+        return str(before.concat(ctx.If(found, text(2), ctx.String.val(''))).concat(after));
+      }
       return str(s.replace(text(1), text(2)));
     case 'replaceAll': {
       // §22.1.3.20. SMT-LIB differs only for an empty pattern, which the frontend rejects.
@@ -179,6 +184,16 @@ export function stringOperation(
       // §22.1.3.23: the part at a constant index, between the matches of a nonempty separator.
       const separator = text(1);
       const index = Number((int(2) as IntNum).value());
+      if (regex && index < 0) return str(lastPart(ctx, s, regex, define));
+      if (regex) {
+        let rest = s;
+        for (let k = index; k > 0; k--) {
+          const { found, after } = firstMatch(ctx, rest, regex, define);
+          obligation('split has no part at this index (the result is undefined)', found.not());
+          rest = after;
+        }
+        return str(firstMatch(ctx, rest, regex, define).before);
+      }
       if (index < 0) {
         // The frontend admits only a separator that cannot overlap itself, so split finds the last match too.
         const at = s.lastIndexOf(separator);
@@ -201,7 +216,7 @@ export function stringOperation(
       return str(part);
     }
     case 'split().length':
-      return num(partCount(ctx, s, text(1), define));
+      return num(regex ? matchCount(ctx, s, regex, define) : partCount(ctx, s, text(1), define));
     case 'repeat': {
       // §22.1.3.18. The frontend admits a constant string or a constant count.
       const count = int(1);

@@ -392,6 +392,8 @@ export function generate(seed: number): Program {
             () =>
               `(${sub('str')}.${pick(['at(0)', 'at(-1)', "split('a')[1]", "split('b').at(1)", "split('').pop()", "split('a').pop()", "split('ab').at(-1)"])} ?? 'a')`,
             () => `${sub('str')}.repeat(${pick([0, 1, 2])})`,
+            () => `${sub('str')}.replace(${pick(['/a+/', '/[ab]$/', '/^a*/', '/b/g'])}, ${pick(["''", "'b'"])})`,
+            () => `(${sub('str')}.split(/[ab]/)${pick(['[0]', '[1]', '.pop()'])} ?? 'a')`,
           );
         return pick(options)();
       }

@@ -5,7 +5,7 @@ import { nullable, type Expr, type Sort, type Stmt, type StringMethod } from './
 import type { Scope } from './loop-inference.js';
 import { convert, executable, type Lowering, type Mode } from './lowering.js';
 import { namedConstant } from './module-scope.js';
-import { parseRegex } from './regex.js';
+import { coversSet, fixedText, parseMatch, parseRegex, type Match } from './regex.js';
 import { maxRepeat } from './strings.js';
 import { toText, type Typed } from './scalar.js';
 import { fail, location } from './unsupported.js';
@@ -52,13 +52,33 @@ const isSplit = (node: ts.Expression, checker: ts.TypeChecker): node is ts.CallE
   node.expression.name.text === 'split' &&
   stringType(checker.getTypeAtLocation(node.expression.expression));
 
+/** A string literal, or a regular expression whose first match can be told exactly. */
+type Pattern = { text: string; regex?: string; match?: Match };
+
+/** The pattern of a split or a replacement. One that matches a single text is that text. */
+function patternOf(lowering: Lowering, node: ts.Expression | undefined, global: boolean): Pattern | undefined {
+  if (!node || !ts.isRegularExpressionLiteral(node)) {
+    const value = written(lowering, node);
+    return value === undefined ? undefined : { text: value };
+  }
+  // The g flag changes which matches a method uses, not what matches.
+  const regex = global ? node.text.replace(/g(?=[a-z]*$)/, '') : node.text;
+  try {
+    const match = parseMatch(regex);
+    const value = fixedText(match);
+    return value === undefined ? { text: regex, regex, match } : { text: value };
+  } catch (error) {
+    return fail(node, (error as Error).message);
+  }
+}
+
 /** The separator of a supported split. */
-function separatorOf(lowering: Lowering, node: ts.CallExpression): string {
+function separatorOf(lowering: Lowering, node: ts.CallExpression): Pattern {
   const [separator] = node.arguments;
-  const value = written(lowering, separator);
-  if (ts.isOptionalChain(node) || node.typeArguments || node.arguments.length !== 1 || value === undefined)
-    return fail(node, splitForm);
-  return value;
+  if (ts.isOptionalChain(node) || node.typeArguments || node.arguments.length !== 1) return fail(node, splitForm);
+  const pattern = patternOf(lowering, separator, true) ?? fail(node, splitForm);
+  if (pattern.match?.start || pattern.match?.end) fail(node, 'split needs a regular expression without ^ and $');
+  return pattern;
 }
 
 /** The split that a const local holds, whose string is in a local of its own. */
@@ -115,29 +135,43 @@ function splitRead(lowering: Lowering, node: ts.Expression, scope: Scope, mode: 
   const local = splitOfLocal(lowering, array);
   const split = local ?? (isSplit(array, lowering.checker) ? array : undefined);
   if (!split) return;
-  const separator = separatorOf(lowering, split);
+  const { text: separator, regex, match } = separatorOf(lowering, split);
   const loc = location(node);
   const { expression: source } = split.expression as ts.PropertyAccessExpression;
   const name = local && splitSource(lowering.irName(array as ts.Identifier));
   if (name && !scope.has(name)) return;
   const string: Expr = name ? { kind: 'var', loc, name } : lowering.expected(source, scope, mode, 'string');
-  const operands = [string, ...(separator ? [lowering.expected(split.arguments[0]!, scope, mode, 'string')] : [])];
+  const operands = [string, ...(separator ? [{ kind: 'literal', loc, value: separator } as const] : [])];
   if (
     access === node &&
     ts.isPropertyAccessExpression(access) &&
     access.name.text === 'length' &&
     !ts.isOptionalChain(node)
   )
-    return integer(lowering, { kind: 'string', loc, method: separator ? 'split().length' : 'length', args: operands });
+    return integer(lowering, {
+      kind: 'string',
+      loc,
+      method: separator ? 'split().length' : 'length',
+      args: operands,
+      ...(regex && { regex }),
+    });
   const part = partIndex(node, !!local) ?? fail(node, splitForm);
-  if (part < 0 && overlaps(separator))
+  if (part < 0 && match && !coversSet(match))
+    fail(node, 'The last part of a split is supported only for a regular expression that is one set of characters');
+  if (part < 0 && !match && overlaps(separator))
     fail(
       node,
       `The last part of a split is unsupported for the separator ${JSON.stringify(separator)}, because two of its matches could overlap`,
     );
   const index: Expr = { kind: 'literal', loc, value: part };
   // An empty separator gives the code units, and no part at all for an empty string.
-  const expr: Expr = { kind: 'string', loc, method: separator ? 'split' : 'at', args: [...operands, index] };
+  const expr: Expr = {
+    kind: 'string',
+    loc,
+    method: separator ? 'split' : 'at',
+    args: [...operands, index],
+    ...(regex && { regex }),
+  };
   if (!separator || part > 0) return { sort: optional, expr };
   // The array has at least one part.
   const value: Typed = { sort: 'string', expr };
@@ -290,14 +324,30 @@ export function text(lowering: Lowering, node: ts.Expression, scope: Scope, mode
   if (call.typeArguments || call.arguments.length < shape.required || call.arguments.length > shape.args.length)
     fail(node, `Invalid argument count for String method ${name}`);
   if (name === 'replace' || name === 'replaceAll') {
+    const [first, replacement] = call.arguments;
     // A `$` in the replacement selects a GetSubstitution pattern, which is not modeled.
-    const replacement = call.arguments[1]!;
     if (written(lowering, replacement)?.includes('$') ?? true)
-      fail(replacement, `String method ${name} needs a string literal replacement without $`);
+      fail(replacement!, `String method ${name} needs a string literal replacement without $`);
+    const literal = ts.isRegularExpressionLiteral(first!) ? first : undefined;
+    const global = !!literal && /g[a-z]*$/.test(literal.text);
+    const pattern = name === 'replace' && !literal ? undefined : patternOf(lowering, first, global);
+    // An empty pattern matches between all code units.
+    if (name === 'replaceAll' && !pattern?.text)
+      fail(first!, 'String method replaceAll needs a nonempty string literal pattern');
+    if (literal && name === 'replaceAll' && !global) fail(first!, 'replaceAll throws a TypeError without the g flag');
+    if (global && pattern?.regex)
+      fail(first!, 'The g flag is supported only for a regular expression that matches a single text, such as /_/g');
+    if (literal && pattern) {
+      const operands: Expr[] = [
+        lowering.expected(access.expression, scope, mode, 'string'),
+        { kind: 'literal', loc, value: pattern.text },
+        lowering.expected(replacement!, scope, mode, 'string'),
+      ];
+      const { regex } = pattern;
+      const method = global ? 'replaceAll' : 'replace';
+      return { sort: 'string', expr: { kind: 'string', loc, method, args: operands, ...(regex && { regex }) } };
+    }
   }
-  // An empty pattern matches between all code units.
-  if (name === 'replaceAll' && !written(lowering, call.arguments[0]))
-    fail(call.arguments[0]!, 'String method replaceAll needs a nonempty string literal pattern');
   if (name.startsWith('pad') && call.arguments[1] && written(lowering, call.arguments[1])?.length !== 1)
     fail(call.arguments[1], `String method ${name} needs a string literal of one code unit to pad with`);
   const count = name === 'repeat' ? literalIndex(call.arguments[0]!, maxRepeat) : undefined;

@@ -1,5 +1,15 @@
 import type { Arith, Bool, Context, Re, Seq } from 'z3-solver';
-import { parseRegex, regexTerm, type Regex } from './regex.js';
+import {
+  anything,
+  anyUnit,
+  parseMatch,
+  parseRegex,
+  regexTerm,
+  runsRegex,
+  without,
+  type Regex,
+  type Run,
+} from './regex.js';
 
 // String methods that Z3 lacks. Each is an uninterpreted function with facts about this one application, so equal
 // arguments give equal results. Every fact holds for every string, so it can be assumed on every path.
@@ -117,4 +127,84 @@ export function partCount(ctx: Context, s: Seq, separator: Seq, assume: Assume):
     start = at.add(width);
   }
   return count;
+}
+
+/** The first match of a regular expression, and the text on both sides. Without one, all of the string is before it. */
+export function firstMatch(ctx: Context, s: Seq, literal: string, assume: Assume) {
+  const { start, end, runs, lead, pivot, tail } = parseMatch(literal);
+  const none = ctx.String.val('');
+  const matching = (z: Seq, ...items: Regex[]) => ctx.InRe(z, regexTerm(ctx, { kind: 'seq', items }));
+  const join = (parts: Seq[]) => parts.reduce((all, next) => all.concat(next));
+  const part = (name: string) => declare(ctx, `${name} ${literal}`)(s);
+  const one = (units: Uint8Array): Regex => ({ kind: 'units', units });
+  // No length is -1.
+  const full = (z: Seq, { max }: Run) => z.length().eq(max === Infinity ? -1 : max);
+  if (start && end) {
+    const found = matching(s, runsRegex(runs));
+    return { found, before: ctx.If(found, none, s), after: none };
+  }
+  const before = part('before');
+  if (end) {
+    const found = matching(s, anything, runsRegex(runs));
+    const match = part('match');
+    assume(s.eq(before.concat(match)));
+    assume(ctx.If(found, matching(match, runsRegex(runs)), match.eq(none)));
+    // Every other pattern at the end has one place where it can start.
+    const [only, second] = runs;
+    if (only && !second) assume(found.implies(full(match, only).or(matching(before, anything, one(only.units)).not())));
+    return { found, before, after: none };
+  }
+  const fixed: Regex = { kind: 'seq', items: pivot.map(one) };
+  const first = lead && part('lead');
+  const upTo = first ? [before, first] : [before];
+  const middle = part('pivot');
+  const rest = tail.map((_, k) => part('tail' + k));
+  const after = part('after');
+  const found = start
+    ? matching(s, runsRegex(lead ? [lead] : []), fixed, anything)
+    : matching(s, anything, fixed, anything);
+  assume(s.eq(join([...upTo, middle, ...rest, after])));
+  assume(found.not().implies(before.eq(s)));
+  assume(found.implies(matching(middle, fixed)));
+  if (start) assume(found.implies(before.eq(none)));
+  // The pivot is where it can be for the first time.
+  else if (pivot.length === 1) assume(matching(before, without(pivot[0]!)).or(found.not()));
+  else assume(matching(join([...upTo, middle]), anything, fixed, anything, anyUnit).not());
+  if (lead) {
+    assume(matching(first!, runsRegex([lead])));
+    // It takes as many units as it can.
+    if (!start) assume(found.implies(full(first!, lead).or(matching(before, anything, one(lead.units)).not())));
+  }
+  for (const [k, run] of tail.entries()) {
+    assume(matching(rest[k]!, runsRegex([run])));
+    const next = join([...rest.slice(k + 1), after]);
+    assume(found.implies(full(rest[k]!, run).or(matching(next, one(run.units), anything).not())));
+  }
+  return { found, before, after };
+}
+
+/** What comes after the last match, for a pattern whose matches are all the units of one set. */
+export function lastPart(ctx: Context, s: Seq, literal: string, assume: Assume): Seq {
+  const set: Regex = { kind: 'units', units: parseMatch(literal).pivot[0]! };
+  const [start, last] = ['toLast', 'last'].map((name) => declare(ctx, `${name} ${literal}`)(s)) as [Seq, Seq];
+  assume(s.eq(start.concat(last)));
+  assume(ctx.InRe(last, regexTerm(ctx, without(set.units))));
+  assume(start.eq(ctx.String.val('')).or(ctx.InRe(start, regexTerm(ctx, { kind: 'seq', items: [anything, set] }))));
+  return last;
+}
+
+/** The length of `s.split(regex)`. Only the first parts are counted one by one. */
+export function matchCount(ctx: Context, s: Seq, literal: string, assume: Assume): Arith {
+  // oxlint-disable-next-line unicorn/no-array-sort
+  const count = ctx.Function.declare('#string.parts ' + literal, ctx.String.sort(), ctx.Int.sort());
+  const partsOf = (z: Seq) => count.call(z) as Arith;
+  assume(partsOf(s).le(s.length().add(1)));
+  let rest = s;
+  for (let k = 0; k < 3; k++) {
+    const { found, after } = firstMatch(ctx, rest, literal, assume);
+    assume(partsOf(rest).eq(ctx.If(found, partsOf(after).add(1), ctx.Int.val(1))));
+    assume(partsOf(after).ge(1));
+    rest = after;
+  }
+  return partsOf(s);
 }

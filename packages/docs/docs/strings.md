@@ -55,16 +55,16 @@ String parameters, locals, results and literals work in TypeScript, JSDoc and `.
 | `s.padStart(n, "c")`, `s.padEnd(n, "c")`         | Pads to `n` code units with one code unit, a space by default. A longer string is unchanged.                   |
 | `/pattern/.test(s)`                              | Membership in a regular language. See [regular expressions](#regular-expressions).                             |
 
-Numeric arguments must be safe integers. Other string methods report `String method X is unsupported`. These include `codePointAt`, `concat`, `normalize`, `localeCompare` and `match`. Regular expressions other than a literal's `test`, `replace` and `replaceAll` with a replacement that is not a literal or that contains `$`, `toString(radix)` and `x?.toString()` are rejected too. Iterate with an index `while` loop or a [counted `for` loop](rts.md#loop-with-for-and-forof). Scans bounded by `s.length` get the same [inferred bounds](rts.md#infer-bounds-and-progress-for-an-integer-scan) as arrays. `for...of` and spreading a string are unsupported.
+Numeric arguments must be safe integers. Other string methods report `String method X is unsupported`. These include `codePointAt`, `concat`, `normalize`, `localeCompare` and `match`. `replace` and `replaceAll` with a replacement that is not a literal or that contains `$`, `toString(radix)` and `x?.toString()` are rejected too. Iterate with an index `while` loop or a [counted `for` loop](rts.md#loop-with-for-and-forof). Scans bounded by `s.length` get the same [inferred bounds](rts.md#infer-bounds-and-progress-for-an-integer-scan) as arrays. `for...of` and spreading a string are unsupported.
 
 Some arguments must be literals, because the solver cannot decide the general form:
 
-- The pattern of `replaceAll` must be a nonempty string literal, and the separator of `split` a string literal.
+- The pattern of `replaceAll` must be a nonempty string literal, and the separator of `split` a string literal. Both, and `replace`, also take some [regular expressions](#replace-and-split-with-a-regular-expression).
 - The filler of `padStart` and `padEnd` must be a string literal of one code unit.
 
 A top-level `const` with a string literal as its value counts as a literal.
 
-`trim`, `trimStart`, `trimEnd`, `toLowerCase`, `toUpperCase`, `padStart`, `padEnd`, the `length` of a split and `repeat` with a count that is not a literal cannot be used inside a quantifier or an array callback. The checker reports `String method X is unsupported in a quantifier or an array callback`.
+`trim`, `trimStart`, `trimEnd`, `toLowerCase`, `toUpperCase`, `padStart`, `padEnd`, the `length` of a split, `repeat` with a count that is not a literal, and `replace` and `split` with a character class or quantifier in a regular expression cannot be used inside a quantifier or an array callback. The checker reports `String method X is unsupported in a quantifier or an array callback`.
 
 ### Parts of a split
 
@@ -146,9 +146,33 @@ The supported flags are:
 - `m`, so that `^` and `$` also match next to a line terminator.
 - `i`, when every literal and class lists only ASCII characters. Without the `u` flag, `/k/i` matches `k` and `K` but not the Kelvin sign. A class or escape that contains some non-ASCII letters but not all of them, such as `[é]`, is rejected, because its case pairs depend on the engine's Unicode tables. `.`, `\W`, `\S` and negated ASCII classes are allowed.
 
-Everything else is rejected with `Unsupported regular expression`: the `g` and `y` flags, which make `test` depend on `lastIndex`, the `u`, `v` and `d` flags, backreferences, lookahead and lookbehind, named groups, modifiers, `\b` and `\B`, `\p{...}`, `\cX`, octal escapes, anchors inside groups, and Annex B forms such as a literal `{` or `]`. A regular expression stored in a variable, `exec`, `match`, `matchAll`, `search`, `split` and `replace` with a regular expression are unsupported.
+Everything else is rejected with `Unsupported regular expression`: the `g` and `y` flags, which make `test` depend on `lastIndex`, the `u`, `v` and `d` flags, backreferences, lookahead and lookbehind, named groups, modifiers, `\b` and `\B`, `\p{...}`, `\cX`, octal escapes, anchors inside groups, and Annex B forms such as a literal `{` or `]`. A regular expression stored in a variable, `exec`, `match`, `matchAll` and `search` are unsupported.
 
 Mixing membership with other string operations can exceed the solver budget, for example deriving `s.endsWith(".com")` from `/^[a-z]+@[a-z]+\.com$/.test(s)`. The checker then reports an inconclusive result. JSDoc contracts accept only patterns without backslashes, braces, quotes, `@` or unbalanced brackets. TypeScript and `.rts` contracts accept any supported pattern.
+
+### Replace and split with a regular expression
+
+`s.replace(/pattern/, "literal")` changes the first match, and `s.split(/pattern/)` can be [read](#parts-of-a-split) like a split with a string:
+
+```ts
+/** @ensures path === '' || !result.endsWith('/') */
+export function withoutSlash(path: string): string {
+  return path.replace(/\/+$/, '');
+}
+
+/** @ensures !result.includes('/') && path.endsWith(result) */
+export function fileName(path: string): string {
+  return path.split(/[\\/]/).pop()!;
+}
+```
+
+A match starts as far to the left as it can, and each quantifier takes as much as it can. RattleScript models this exactly, so it accepts only patterns where the choice is clear:
+
+- Characters and classes, each with a greedy quantifier or none. Groups, `|` and lazy quantifiers are rejected.
+- Without `$`, one optional part such as `\s*`, then a part of fixed length, then optional parts, as in `/\s*,\s*/`, `/\s+/` and `/\r?\n/`. The first optional part must not match the character after it. After `^`, all parts can be optional.
+- With `$`, a single part as in `/\/+$/`, a fixed length as in `/\.js$/`, or a first character that no later part matches, as in `/\.[^.]*$/`. With both `^` and `$`, any sequence of parts.
+
+The `i` and `s` flags work as in `test`. The `g` flag works for a pattern that matches a single text, as in `s.replace(/_/g, '-')`. `split` ignores it, and takes no `^` or `$`. The last part of a split needs a pattern that is one character class, as in `/[\\/]/` or `/\s+/`.
 
 ## Convert integers to strings
 
