@@ -153,8 +153,8 @@ test('an imported refinement is proved for a result with a contract', async () =
 });
 
 test.each([
-  ['type P = { readonly x: bigint };', 'P', 'found P'],
-  ['interface P { readonly x: bigint }', 'P', 'found P'],
+  ['type P = { readonly x: bigint };', 'P', 'To return a new object, declare the return type inline'],
+  ['interface P { readonly x: bigint }', 'P', 'To return a new object, declare the return type inline'],
   ['', 'Missing', "Cannot find name 'Missing'"],
 ])('the checker says what is wrong with a named return type: %s %s', async (declared, type, message) => {
   const { verified, messages } = await checkFiles({
