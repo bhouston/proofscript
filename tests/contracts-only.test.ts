@@ -185,6 +185,18 @@ test.each<[string, Record<string, string>, string, string]>([
     'f',
     'can change it',
   ],
+  [
+    'the exports of CommonJS',
+    { 'a.ts': one + 'declare const exports: any;\nexport function g(): void { exports.one = () => 2; }\n' },
+    'one',
+    'module.exports are unsupported',
+  ],
+  [
+    'the exports of CommonJS, which nothing declares',
+    { 'a.js': one.replace(': number', '') + 'export function g() { module.exports.one = () => 2; }\n' },
+    'one',
+    'module.exports are unsupported',
+  ],
 ])('code that is not checked still stops a proof if it changes %s', async (_, files, name, message) => {
   const report = await check(files);
   expect(report.verified).not.toContain(name);
@@ -223,7 +235,13 @@ test('rts check leaves functions without a contract out of a project, unless --a
   const run = (...args: string[]) => {
     const { stdout, stderr, status } = spawnSync(
       process.execPath,
-      ['--import', import.meta.resolve('tsx'), join(import.meta.dirname, '../packages/cli/src/cli.ts'), 'check', ...args],
+      [
+        '--import',
+        import.meta.resolve('tsx'),
+        join(import.meta.dirname, '../packages/cli/src/cli.ts'),
+        'check',
+        ...args,
+      ],
       { cwd, encoding: 'utf8' },
     );
     return { stdout, stderr, status };

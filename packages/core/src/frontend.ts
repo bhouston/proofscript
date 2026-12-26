@@ -18,7 +18,7 @@ import {
 import { genericStep } from './callback-context.js';
 import { calledParameter, functionType } from './function-parameters.js';
 // oxlint-disable-next-line import/no-cycle -- the verifier stages call each other; breaking the cycle needs a redesign
-import { commonJs, commonJsUnsupported, standardCalls } from './isolated.js';
+import { commonJs, commonJsUnsupported, replacedExports, standardCalls } from './isolated.js';
 import { contractClass, inert } from './methods.js';
 import { classStandIns, standInForClass } from './class-types.js';
 import { changes, moduleWrites, replacesDeclarations, type ModuleWrites } from './module-writes.js';
@@ -1212,6 +1212,7 @@ export function lower(
     const form =
       (/\.c[jt]s$/.test(file.fileName) ? commonJs(file) : undefined) ??
       commonJsModuleIndicator ??
+      (contractsOnly ? replacedExports(file, checker) : undefined) ??
       file.statements.find((s) => ts.isImportEqualsDeclaration(s) || (ts.isExportAssignment(s) && s.isExportEquals));
     if (form) attempt(() => fail(form, commonJsUnsupported));
   }
