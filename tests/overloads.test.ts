@@ -190,18 +190,23 @@ test('an arrow function with `@overload` tags follows the same rules', async () 
   });
 });
 
+const enumeration = (type: string, values: string) =>
+  `The overload gives g the result type ${type}. Numeric enums are unsupported, because TypeScript accepts any number for one. Declare a union of the values, such as ${values}`;
 test.each([
-  ['E', 'number', 'n', 'return g(n);'],
-  ['E.A', 'number', 'n', 'const v = g(n); return v;'],
-  ['E | null', 'number | null', 'n', 'return g(n) ?? 1;'],
+  ['E', 'number', 'n', 'return g(n);', enumeration('E', '1 | 2')],
+  ['E.A', 'number', 'n', 'const v = g(n); return v;', enumeration('E.A', '1')],
+  ['E | null', 'number | null', 'n', 'return g(n) ?? 1;', enumeration('E | null', '1 | 2')],
   ['{ readonly a: E; }', '{ readonly a: number }', '{ a: n }', 'const r = g(n); return r.a;'],
   ['readonly E[]', 'readonly number[]', '[n]', 'const r = g(n); return r.length;'],
-])('a number does not prove the overload result %s of a numeric enum', async (type, own, value, body) => {
-  const text = (last: string) =>
-    `enum E { A = 1, B = 2 }\n${overload(type, own, 'true', `return ${value};`)}export function f(n: number): number { ${last} }`;
-  expect(await check(text(body))).toEqual({ verified: ['g'], messages: [claim(type)] });
-  expect((await check(text('g(n); return 1;'))).verified).toEqual(['g', 'f']);
-});
+])(
+  'a number does not prove the overload result %s of a numeric enum',
+  async (type, own, value, body, message = claim(type)) => {
+    const text = (last: string) =>
+      `enum E { A = 1, B = 2 }\n${overload(type, own, 'true', `return ${value};`)}export function f(n: number): number { ${last} }`;
+    expect(await check(text(body))).toEqual({ verified: ['g'], messages: [message] });
+    expect((await check(text('g(n); return 1;'))).verified).toEqual(['g', 'f']);
+  },
+);
 
 test.each([
   [

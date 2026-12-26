@@ -241,3 +241,19 @@ export function a(n) { return points(/** @type {${type}} */ (${value})); }`,
     if (accepted === undefined) expect(messages[0]).toContain("'number' is not assignable");
   });
 });
+
+test.each([
+  ['{ A = 1, B = 2 }', 'E', '1 | 2'],
+  ['{ A = -1, B, C = 1.5 }', 'E | null', '-1 | 0 | 1.5'],
+  ["{ A = 1, B = 'b' }", 'E', '1 | "b"'],
+  ['{ A = 1, B = 2 }', 'E.B', '2'],
+  ['{ A, B, C, D, E, F, G, H, I }', 'E', '0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | ...'],
+  // The values that TypeScript does not know.
+  ["{ A = 7, B = 'x'.length }", 'E', '0 | 1'],
+  ['{ A = 7, B = 0 / 0 }', 'E', '0 | 1'],
+])('the message for enum E %s names the values', async (body, type, values) => {
+  const declaration = `enum E ${body}\n`;
+  const { verified, messages } = await check('', `${declaration}export function f(e: ${type}): number { return 0; }`);
+  expect(verified).toEqual([]);
+  expect(messages).toEqual([`${unsupported}. Declare a union of the values, such as ${values}`]);
+});
