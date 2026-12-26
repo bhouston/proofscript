@@ -294,7 +294,7 @@ export function recursive(c: Circle): bigint { return c.next.center.x; }`);
   start(): number { return g(this); }
 }
 function g(a: A): number { return a.w; }`);
-    expect(verified).toEqual(['g']);
+    expect(verified).toEqual([]);
   });
 });
 

@@ -405,13 +405,15 @@ function givenTypes(statement: ts.Node, checker: ts.TypeChecker): [node: ts.Node
 
 /**
  * Every top-level statement that no proof may rely on, because it can contain a hidden type error, uses one
- * of the overloads that the project adds to built-in methods, or uses such a statement through any name.
+ * of the overloads that the project adds to built-in methods, is one of the given classes with a problem, or uses such a
+ * statement through any name.
  * With `noUncheckedIndexedAccess` in the project, `indexed` has the types of the project. A contract could not read
  * `xs[0].x` with them, so the proofs use the types without the option, except where an inferred type differs.
  */
 export function untrustedStatements(
   program: ts.Program,
   overloads: ReadonlySet<ts.Declaration>,
+  classes: ReadonlyMap<ts.Node, Diagnostic>,
   indexed?: ts.TypeChecker,
 ): Untrusted {
   const checker = program.getTypeChecker();
@@ -497,7 +499,7 @@ export function untrustedStatements(
           (name) => ({ ...location(node), message: name + text + why });
         add(statement, report(' depends on '), report(' uses code that depends on '));
       });
-  if (!found.size) return new Map();
+  if (!found.size && !classes.size) return new Map();
   const users = new Map<Part, Set<Part>>();
   for (const source of files)
     for (const user of [...source.statements, source.endOfFileToken]) {
@@ -533,6 +535,15 @@ export function untrustedStatements(
         }
       });
     }
-  for (const { part, indirect } of pending) for (const user of users.get(part) ?? []) mark(user, indirect, indirect);
+  const spread = () => {
+    for (const { part, indirect } of pending) for (const user of users.get(part) ?? []) mark(user, indirect, indirect);
+  };
+  spread();
+  // The problem of a class comes second, because a hidden error can also be in the types of other files.
+  for (const [cls, problem] of classes) {
+    const distrust = () => problem;
+    add(topLevel(cls), distrust, distrust);
+  }
+  spread();
   return new Map([...found].flatMap(([part, distrust]) => ('kind' in part ? [[part, distrust] as const] : [])));
 }
