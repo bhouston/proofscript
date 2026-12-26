@@ -70,6 +70,7 @@ import { decode } from './bytes.js';
 import type { ProofTape } from './certificates.js';
 import {
   arrayName,
+  byPlace,
   children,
   collectionParts,
   declaredName,
@@ -1800,9 +1801,7 @@ class Execution {
    */
   private inOrder<T>(exprs: Expr[], evaluate: (e: Expr, i: number) => T): T[] {
     const values: T[] = [];
-    const order = [...exprs.entries()].toSorted(
-      ([, { loc: a }], [, { loc: b }]) => a.line - b.line || a.column - b.column,
-    );
+    const order = [...exprs.entries()].toSorted(([, a], [, b]) => byPlace(a.loc, b.loc));
     for (const [i, e] of order) values[i] = evaluate(e, i);
     return values;
   }

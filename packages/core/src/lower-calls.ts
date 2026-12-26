@@ -4,6 +4,8 @@ import { declared, holdsAny, primitive, scalarAnnotation } from './declared-sort
 import { errorChecks } from './error-budget.js';
 import { instantiateSort, NullableElements, type TypeArguments } from './generics.js';
 import {
+  byPlace,
+  children,
   declaredName,
   elementSort,
   excluded,
@@ -356,6 +358,44 @@ function indexCall(lowering: Lowering, node: ts.Expression | undefined): ts.Expr
   return hasCall(node.argumentExpression, lowering.checker) ? node.argumentExpression : undefined;
 }
 
+/** What a call ensures is a fact after it, because a call that throws does not return. A string has a longest length. */
+const informs = (e: Expr): boolean =>
+  ['call', 'external', 'increase', 'string'].includes(e.kind) || children(e).some(informs);
+
+/** Whether an expression has nothing to prove. */
+const unchecked = (e: Expr): boolean =>
+  (['literal', 'length', 'size', 'array', 'conditional'].includes(e.kind) ||
+    (e.kind === 'var' && !e.guard) ||
+    (e.kind === 'unary' && e.op === '!') ||
+    (e.kind === 'binary' && ['===', '!==', '<', '<=', '>', '>=', '&&', '||'].includes(e.op))) &&
+  children(e).every(unchecked);
+
+/**
+ * Refuse to evaluate `part`, whose value is `value`, before the call `node` that has become `result`. JavaScript
+ * evaluates what is to the left of `from` first. A check there could rely on what a call in `part` ensures.
+ */
+export function keepOrder(
+  node: ts.CallExpression,
+  from: ts.Expression,
+  part: ts.Expression,
+  value: Expr,
+  result: Expr,
+): void {
+  if (!informs(value)) return;
+  const [start, end] = [location(node), location(from)];
+  const visit = (e: Expr): void => {
+    if (e.kind !== 'call' || byPlace(e.loc, start)) return children(e).forEach(visit);
+    // The default of a parameter is a constant from another place.
+    const earlier = e.args.filter(({ loc }) => byPlace(loc, start) > 0 && byPlace(loc, end) < 0);
+    if (!earlier.every(unchecked))
+      fail(
+        part,
+        `JavaScript evaluates what is to the left of ${part.getText()} in this call first. Store ${part.getText()} in a const before the call`,
+      );
+  };
+  visit(result);
+}
+
 // A call by name: a proof operation, the callback parameter or a verified function.
 export function functionCall(lowering: Lowering, node: ts.CallExpression, scope: Scope, mode: Mode, use: Use): Typed {
   const { checker, declaration, fn, mutable } = lowering;
@@ -420,24 +460,23 @@ export function functionCall(lowering: Lowering, node: ts.CallExpression, scope:
     );
   // Each field of an object is an input, and all of them read the same element. A method could change what is read
   // before the index, and the call has to stay the outer expression for a result that is an object or an array.
-  const index =
-    lowering.nullable &&
-    !target.fn.fields &&
-    !target.fn.recordResult &&
-    !target.fn.arrayResult &&
-    inputs
-      .map((input, i) =>
-        target.fn.records?.some((r) => r.name === input && !r.array)
-          ? indexCall(lowering, node.arguments[offset + i])
-          : undefined,
-      )
-      .find(Boolean);
-  if (index) {
+  const moved =
+    lowering.nullable && !target.fn.fields && !target.fn.recordResult && !target.fn.arrayResult
+      ? inputs.flatMap((input, i) => {
+          const from = node.arguments[offset + i];
+          const index =
+            target.fn.records?.some((r) => r.name === input && !r.array) && from && indexCall(lowering, from);
+          return index ? [{ from: from!, index }] : [];
+        })[0]
+      : undefined;
+  if (moved) {
+    const { from, index } = moved;
     const value: Typed = { sort: 'number', expr: lowering.expected(index, scope, mode, 'number') };
     return once(lowering, value, (at) => {
       lowering.updates.set(index, at);
       const result = functionCall(lowering, node, scope, mode, use);
       lowering.updates.delete(index);
+      keepOrder(node, from, index, value.expr, result.expr);
       return result;
     });
   }
