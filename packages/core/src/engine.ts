@@ -746,7 +746,7 @@ class Execution {
       // A position such as `i` in `test(xs[i], i)` stays an integer, because the solver cannot search for a binary64 one.
       const { value } = given[i] as { value?: number };
       const literal = value !== undefined && ({ sort: 'number', z: this.ctx.Int.val(value) } as const);
-      const whole = arg.sort === 'float64' && !this.fractional.has(`${i} ${name}`) && (arg.integer || literal);
+      const whole = arg.sort === 'float64' && !this.fractional.has(`${i} ${name}`) && (arg.integer ?? literal);
       const input = whole || arg;
       // An integer has the sign of a zero apart.
       return input.sort === 'number' ? [input.z, minusZero(input)] : [input.z];
