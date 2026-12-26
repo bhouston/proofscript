@@ -114,7 +114,7 @@ import {
 } from 'z3-solver';
 import { parseRegex, regexTerm } from './regex.js';
 import { casedTest, literalPattern, type Cased } from './string-functions.js';
-import { stringOperation, type StringTerm } from './strings.js';
+import { exactReplacement, stringOperation, type StringTerm } from './strings.js';
 import { Heap, type FieldMap } from './heap.js';
 import { numericRefinement } from './numeric-refinement.js';
 import { admitted, instantiate, isValue, NullableElements, special, strictlyEqual } from './generics.js';
@@ -2303,6 +2303,9 @@ class Execution {
         );
         // Only the first matches are counted, so a counterexample with more of them can be impossible.
         if (e.regex && e.method === 'split().length') this.fresh++;
+        // The same holds for a replacement whose text is unknown.
+        if ((e.method === 'replace' || e.method === 'replaceAll') && !exactReplacement(e.method, args, e.regex))
+          this.fresh++;
         if (missing.length)
           return {
             sort: 'nullable',

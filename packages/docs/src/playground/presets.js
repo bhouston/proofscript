@@ -106,17 +106,17 @@ export function lowerBound(values, target) {
     name: 'Regular expression (unsupported)',
     language: 'js',
     expect: {
-      message: 'The g flag is supported only for a regular expression that matches a single text, such as /_/g',
+      message: 'Unsupported regular expression /^[/]+|[/]+$/: alternatives',
     },
     source: `/**
- * Collapse runs of whitespace. Replacing every match of this pattern is
- * outside the supported subset, so the checker says so instead of guessing.
- * @param {string} title
+ * Remove slashes at both ends. A pattern with alternatives is outside the
+ * supported subset, so the checker says so instead of guessing.
+ * @param {string} path
  * @returns {string}
- * @ensures result.length <= title.length
+ * @ensures result.length <= path.length
  */
-export function collapse(title) {
-  return title.replace(/\\s+/g, ' ');
+export function trimSlashes(path) {
+  return path.replace(/^[/]+|[/]+$/g, '');
 }
 `,
   },
