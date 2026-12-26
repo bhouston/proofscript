@@ -159,12 +159,24 @@ export function bindPath(lowering: Lowering, name: ts.BindingName, path: RecordP
   }
 }
 
-/** `const item = xs[i]` or `const { price } = xs[i]`. Undefined if the value is no object in an array of records. */
+/**
+ * `const item = xs[i]`, `const { price } = xs[i]` or `const { price } = p`. Undefined if the value is no record, and for a
+ * second name of a whole parameter.
+ */
 export function recordLocal(lowering: Lowering, d: ts.VariableDeclaration, scope: Scope): Stmt[] | undefined {
   const path = recordPath(lowering, d.initializer!, scope, executable);
-  if (!path?.index || typeof path.sort === 'string') return;
+  const pattern = ts.isObjectBindingPattern(d.name);
+  if (!path || typeof path.sort === 'string' || !(path.index || pattern)) return;
   if ((d.parent.flags & ts.NodeFlags.BlockScoped) !== ts.NodeFlags.Const)
-    fail(d, 'A name for an object in an array must be const');
+    fail(
+      d,
+      pattern ? 'Names for the fields of an object must be const' : 'A name for an object in an array must be const',
+    );
+  // Each use of a name reads the field, and proves that the tag allows it.
+  if (!path.index) {
+    bindPath(lowering, d.name, path, scope);
+    return [];
+  }
   const { name, sort, index: expr } = path;
   // The variables in the index can change while the name is in use.
   const loc = location(d);
@@ -299,9 +311,13 @@ export function checkFields(checker: ts.TypeChecker, arg: ts.Expression, wanted:
       compare(checker.getTypeAtLocation(node), want, path);
       return visit(node.expression, want, path);
     }
-    if (!ts.isObjectLiteralExpression(node)) return compare(checker.getTypeAtLocation(node), want, path);
+    const given = checker.getTypeAtLocation(node);
+    if (!ts.isObjectLiteralExpression(node)) return compare(given, want, path);
+    // An object that fits some members of a union has the tag of one of them, so the others are never read.
+    const members = objects(want);
+    const fitting = members.filter((to) => checker.isTypeAssignableTo(given, to));
     for (const [name, value] of dataFields(node))
-      for (const to of objects(want)) {
+      for (const to of fitting.length ? fitting : members) {
         const field = checker.getPropertyOfType(to, name);
         if (field) visit(value, checker.getTypeOfSymbol(field), path + name + '.');
       }
@@ -382,7 +398,12 @@ export function recordArgument(
     const path = fieldOf(source, field);
     // A test before the call can exclude a missing value, which the type of the record does not show.
     const given = { sort: field.sort, expr: read(path.name, path.index, loc) };
-    const value = sort === 'unknown' ? convert(given, sort, arg) : narrowTo(given, sort).expr;
+    const own = sort === 'unknown' ? convert(given, sort, arg) : narrowTo(given, sort).expr;
+    // The called function only reads it where its own tag allows that.
+    const value: Expr =
+      tag && sort !== field.sort
+        ? { kind: 'conditional', test: present(when, tag), yes: own, else: padding(sort, loc), loc }
+        : own;
     if (!path.when) return value;
     const test = present(path.when, read(path.when.tag, undefined, loc));
     const needed: Expr = tag ? { kind: 'binary', op: '||', left: not(present(when, tag)), right: test, loc } : test;

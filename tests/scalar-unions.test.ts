@@ -400,3 +400,41 @@ export function value(v: Value): number { return v.kind === 'n' ? v.value : 0; }
   ])
     expect(() => value!(v)).toThrow();
 });
+
+test('proves that every type is handled', async () => {
+  const text = (rest: string) => `function no(x: never): never { throw new Error(String(x)); }
+export function f(x: string | number): number { if (typeof x === 'number') return 1; ${rest} }`;
+  expect(await check(text("if (typeof x === 'string') return 2; return no(x);"))).toEqual({
+    verified: ['f'],
+    messages: [],
+  });
+  expect(await check(text('return no(x as never);'))).toEqual({
+    verified: [],
+    messages: ['Type invariant failed: never'],
+  });
+});
+
+test('a pattern in the body names a field that has a type per member', async () => {
+  const text = (result: string) => `${types}
+/** @ensures ${result} */
+export function f(v: Value): number { if (v.kind === 'none') return 0; const { kind, value } = v; return kind === 'n' ? value : value.length; }`;
+  expect(await check(text("v.kind !== 'n' || Object.is(result, v.value)"))).toMatchObject({ messages: [] });
+  expect((await check(text("v.kind !== 's' || result === 0"))).messages).toEqual(['Postcondition failed']);
+});
+
+test('the types of an overload are proved from the contract of the implementation', async () => {
+  const text = (ensures: string, body: string) => `
+export function f(x: number): number;
+export function f(x: string): string;
+/** @ensures ${ensures} */
+export function f(x: string | number): string | number { ${body} }
+export function g(): number { return f(3); }`;
+  expect(await check(text("(typeof result === 'number') === (typeof x === 'number')", 'return x;'))).toEqual({
+    verified: ['f', 'g'],
+    messages: [],
+  });
+  expect(await check(text('true', "return typeof x === 'number' ? 'a' : 1;"))).toEqual({
+    verified: ['f'],
+    messages: ['The implementation of f can return a value that the overload excludes. Exclude it in a postcondition'],
+  });
+});

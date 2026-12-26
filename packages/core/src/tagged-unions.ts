@@ -98,6 +98,30 @@ export function recordDeclaration(node: ts.Node, checker: ts.TypeChecker): boole
   }
 }
 
+/**
+ * Whether a statement says with the type `never` that it cannot run, as `const x: never = s`, `s satisfies never` and
+ * `return assertNever(s)` do. TypeScript decides this from the types, so the solver has to prove it.
+ */
+export function claimsNever(node: ts.Statement, checker: ts.TypeChecker): boolean {
+  const { Never } = ts.TypeFlags;
+  const never = (type: ts.TypeNode | undefined) => !!type && !!(checker.getTypeFromTypeNode(type).flags & Never);
+  if (ts.isVariableStatement(node))
+    return node.declarationList.declarations.some((d) => d.initializer && never(d.type ?? ts.getJSDocType(d)));
+  let value =
+    ts.isExpressionStatement(node) || ts.isReturnStatement(node) || ts.isThrowStatement(node)
+      ? node.expression
+      : undefined;
+  while (value && ts.isParenthesizedExpression(value)) value = value.expression;
+  if (!value) return false;
+  if (ts.isSatisfiesExpression(value)) return never(value.type);
+  if (!ts.isCallExpression(value)) return false;
+  const parameters = checker.getResolvedSignature(value)?.declaration?.parameters ?? [];
+  return value.arguments.some((_, i) => parameters[i] && takesNever(parameters[i], checker));
+}
+
+export const takesNever = (parameter: ts.Node, checker: ts.TypeChecker) =>
+  !!(checker.getTypeAtLocation(parameter).flags & ts.TypeFlags.Never);
+
 /** Whether the tag says that a field is present. */
 export const present = (when: When, tag: Expr): Expr => predicate(when.values, tag, when.sort)!;
 
