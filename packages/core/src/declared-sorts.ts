@@ -651,8 +651,8 @@ export function aliased(type: ts.TypeNode, checker: ts.TypeChecker): ts.TypeNode
   // `typeof import('./b.js').x` names a value, which can share the name of an alias.
   const named = ts.isImportTypeNode(type) && !type.isTypeOf ? type.qualifier : undefined;
   const name = ts.isTypeReferenceNode(type) ? type.typeName : named;
-  // TypeScript gives an alias that only leads back to itself the type any.
-  if (!name || isAny(checker.getTypeFromTypeNode(type))) return;
+  // An alias that only leads back to itself has the flag of any.
+  if (!name || checker.getTypeFromTypeNode(type).flags & ts.TypeFlags.Any) return;
   const alias = resolveSymbol(name, checker)?.declarations?.find(
     (d) => ts.isTypeAliasDeclaration(d) || ts.isJSDocTypedefTag(d),
   );
