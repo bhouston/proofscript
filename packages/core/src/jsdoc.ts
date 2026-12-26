@@ -10,6 +10,7 @@ import {
   expressionExpected,
   inBody,
   loopMarkers,
+  operations,
   quantifierEdits,
   quantifiers,
   strayTag,
@@ -36,17 +37,6 @@ import { fail, findJsx } from './unsupported.js';
 const markers = new Set(['requires', 'ensures', 'decreases']);
 /** In the order of their calls in the body. */
 const methodMarkers = new Set(['requires', 'snapshot', 'ensures']);
-const operations = [
-  ...quantifiers,
-  'uintRange',
-  'noNaN',
-  'someAtLeast',
-  'firstMinimum',
-  'firstMaximum',
-  'validCapacity',
-  'writableRanges',
-  'boundedSequence',
-];
 const prefix = '__rattlescript_js_';
 /** The method that {@link methodContracts} adds to the end of a class for its invariants. */
 export const invariantMethod = prefix + 'invariants';

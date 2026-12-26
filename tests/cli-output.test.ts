@@ -249,6 +249,27 @@ function project(name: string, files: Record<string, string>) {
   return path;
 }
 
+test('a project without null checks gets a warning', () => {
+  const run = (name: string, options: string, ...args: string[]) => {
+    const cwd = project(name, {
+      'tsconfig.json': `{ "compilerOptions": { "target": "es2022", "types": []${options} } }`,
+      'one.ts': source('1n'),
+    });
+    return spawnSync(process.execPath, [...cli, 'check', ...args], { cwd, encoding: 'utf8' });
+  };
+  const warning = /1 verified, 0 diagnostics\nWarning: strictNullChecks is off in this project/;
+  expect(run('nulls-off', ', "strictNullChecks": false')).toMatchObject({
+    status: 0,
+    stdout: expect.stringMatching(warning),
+  });
+  expect(run('strict-off', ', "strict": false').stdout).toMatch(warning);
+  expect(run('nulls-on', ', "strict": false, "strictNullChecks": true').stdout).toMatch(/0 diagnostics\n$/);
+  expect(run('strict-default', '').stdout).toMatch(/0 diagnostics\n$/);
+  expect(JSON.parse(run('nulls-json', ', "strict": false', '--json').stdout)).toMatchObject({
+    strictNullChecks: false,
+  });
+});
+
 test('commands without files use the nearest tsconfig.json', () => {
   const cwd = project('project', {
     // Comments and trailing commas are allowed.

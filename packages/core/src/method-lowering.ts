@@ -129,7 +129,7 @@ export function lowerMethod(
 
 /** A field that a body reads or writes, by the path from a parameter. The path is unknown for some locals. */
 /** For an element of a view, the key is the field that holds the view. */
-type Access = { root?: string; key: string; kind: 'read' | 'write'; element?: true };
+type Access = { root?: string; key: string; kind: 'read' | 'write'; element?: true; type?: ClassRef };
 /** The path of an object in its constructor, for the caller. */
 const fresh = '#new';
 /** What an assignment writes. The id names its temporaries. */
@@ -381,6 +381,67 @@ function lowerWith(
       ? value.getText()
       : path;
   };
+
+  /**
+   * The classes with an invariant that a write can break in an object that the method does not know: one that reads the
+   * field through another object, as `this.child.x` for a write to `x`.
+   */
+  function unknownObjects(accesses: Access[], at: Callable) {
+    const writes = accesses.filter(({ root: path, kind, element }) => kind === 'write' && !element && path !== fresh);
+    if (!writes.length) return [];
+    const refOf = (cls: ts.ClassDeclaration) => ({ file: cls.getSourceFile(), name: cls.name!.text });
+    /** The class and field that the object at a path comes from. */
+    const origin = (path = '') => {
+      const [first, ...steps] = path.split('.');
+      const param = at.parameters.find(({ name }) => name.getText() === first);
+      let owner = first === 'this' ? type : param && declaredType(ts.getJSDocType(param))?.type;
+      for (const key of steps.slice(0, -1)) {
+        const next: ReturnType<Methods['field']> = owner && methods.field(owner, key);
+        owner = typeof next === 'object' ? next : undefined;
+      }
+      const cls = steps.length && owner ? methods.classDeclaration(owner) : undefined;
+      return cls && { cls, key: steps.at(-1)! };
+    };
+    return methods.withInvariants().flatMap((cls) => {
+      const { copy } = withContracts(sources, cls);
+      const other = refOf(cls);
+      const own = new Set<string>();
+      let breaks = false;
+      const getters = new Set<ts.Node>();
+      const read = (node: ts.Node): boolean => {
+        const path = fieldPath(node);
+        const getter = path?.length && methods.accessor(other, path[0]!);
+        if (getter && getter.body && !getters.has(getter)) {
+          getters.add(getter);
+          some(getter.body, read);
+        }
+        if (!path || path.length < 2) return false;
+        const steps = path.length;
+        let owner: ClassRef | undefined = other;
+        for (const key of path.slice(0, -1)) {
+          const next: ReturnType<Methods['field']> = owner && methods.field(owner, key);
+          owner = typeof next === 'object' ? next : undefined;
+        }
+        const keys = methods.dataKeys(path.at(-1)!);
+        // A getter can read the field of any object that it reaches.
+        const direct = keys.size === 1;
+        const owned = !getter && methods.ownsField(cls, path[0]!);
+        if (owned) own.add(path[0]!);
+        // Two objects never share one that each of them makes itself. The engine compares those of one class.
+        const elsewhere = (path?: string) => {
+          const from = owned && direct && steps === 2 ? origin(path) : undefined;
+          return !!from && !methods.mayBeSame(refOf(from.cls), other) && methods.ownsField(from.cls, from.key);
+        };
+        breaks ||= writes.some(
+          (write) => keys.has(write.key) && (!direct || methods.mayBeSame(write.type, owner)) && !elsewhere(write.root),
+        );
+        return false;
+      };
+      some((copy.members.at(-1) as ts.MethodDeclaration).body!, read);
+      const id = breaks && classOf(other, at);
+      return id ? [{ class: id, own: [...own] }] : [];
+    });
+  }
 
   /** What the invariants of a class say about sequences. */
   function classSequences(type: ClassRef) {
@@ -738,7 +799,7 @@ function lowerWith(
           : setsField(declaration.body, key, node));
       if (kind === 'read' && !stored)
         for (const cls of object?.union ?? [object?.type]) if (cls) needsValue(cls, key, node);
-      if (!mode.inContract || inLoop(node)) accesses.push({ root: object?.path, key, kind });
+      if (!mode.inContract || inLoop(node)) accesses.push({ root: object?.path, key, kind, type: object?.type });
     }
 
     /** The type of a field, which the method then uses. */
@@ -1748,6 +1809,8 @@ function lowerWith(
     fail(notified, 'A notification that the application can replace is unsupported with try');
   const written = new Set(lowered.flatMap(({ file }) => [...moduleWrites(file).properties]));
   for (const { copy } of lowered) standardCalls(copy, written, own);
+  const others = unknownObjects(accessed.get(checked)!, root);
+  if (others.length) checked.others = others;
   const bodies = lowered.filter(({ copy }) => copy.name?.getText() !== invariantMethod);
   const usesObjects = bodies.some(
     ({ fn, copy }) =>
@@ -1762,6 +1825,7 @@ function lowerWith(
     // The method is an ordinary function.
     delete checked.heap;
     delete checked.invariants;
+    delete checked.others;
     delete checked.globals;
     delete checked.preserves;
     checked.params = checked.params.filter(({ sort }) => sort !== 'object');
@@ -1833,6 +1897,14 @@ function checkAccess(method: Callable, accesses: Access[], replaced: ReadonlySet
         fail(method, `Undeclared ${kind} of ${root}.${key} in ${method.name!.getText()}`);
     }
   }
+}
+
+/** The fields from `this` to the value of an expression, as `child` and `x` for `this.child.x`. */
+function fieldPath(node: ts.Node): string[] | undefined {
+  if (ts.isParenthesizedExpression(node)) return fieldPath(node.expression);
+  if (node.kind === ts.SyntaxKind.ThisKeyword) return [];
+  const path = ts.isPropertyAccessExpression(node) && fieldPath(node.expression);
+  return path ? [...path, (node as ts.PropertyAccessExpression).name.text] : undefined;
 }
 
 /** The class that contains the call `super.m()` in the method, or undefined for any other call. */

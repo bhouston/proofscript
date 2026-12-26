@@ -1,6 +1,6 @@
 import { writeFileSync } from 'node:fs';
 import { defineCommand } from 'yargs-file-commands';
-import { projectOf, sourceOptions, verificationOptions, printReport } from '../cli-shared.js';
+import { nullChecks, projectOf, sourceOptions, verificationOptions, printReport } from '../cli-shared.js';
 import { watch } from '../watch.js';
 import {
   verify,
@@ -81,7 +81,7 @@ export const command = defineCommand({
       const { tests, ...report } = await verifyWithTests(files, genTests, options);
       if (typeof tests === 'string') writeFileSync(genTests, tests, { flag: 'wx' });
       if (!json) console.error(tests ? 'Wrote ' + genTests : 'No replayable postcondition failures');
-      printReport({ ...report, summaries, skippedFiles }, json, github);
+      printReport({ ...report, summaries, skippedFiles, ...nullChecks(compilerOptions) }, json, github);
       return;
     }
     const run = args.evidence
@@ -92,7 +92,7 @@ export const command = defineCommand({
           ? reviewContracts
           : verify;
     printReport(
-      { ...(await run(files, options)), summaries, skippedFiles },
+      { ...(await run(files, options)), summaries, skippedFiles, ...nullChecks(compilerOptions) },
       args.evidence || args.assumptions || json,
       github,
     );

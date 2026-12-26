@@ -257,6 +257,8 @@ export type Expr = { loc: Location } & (
       /** Only in contracts: the exact value after this number of elements. */
       upper?: Expr;
     }
+  // A call of a parameter that is a function. Equal arguments give equal results, and nothing else is known.
+  | { kind: 'apply'; name: string; sort: Sort; args: Expr[] }
   // Array-valued forms: an existing binding, a literal, a join or a slice.
   | { kind: 'array'; name: string }
   | { kind: 'elements'; values: Expr[]; sort: ArraySort }
@@ -317,6 +319,7 @@ export function mapChildren(e: Expr, f: (child: Expr) => Expr): Expr {
     case 'math':
     case 'string':
     case 'sequence':
+    case 'apply':
     case 'call':
       return { ...e, args: e.args.map((x) => f(x)) };
     case 'elements':
@@ -527,8 +530,17 @@ export function displayName(name: string, { methodNames }: { methodNames?: boole
 /** Text about a function without the numbers that keep shadowing bindings apart, as in `x#1`. */
 export const sourceNames = (text: string) => text.replaceAll(/#\d+/g, '');
 
+/** The type of a parameter that is a function. */
+export interface FunctionType {
+  params: (Sort | ArraySort)[];
+  sort: Sort;
+  void?: true;
+}
+
 export interface Fn {
   effectKey?: string;
+  /** The parameters that are functions, which are not in `params`. */
+  functions?: { [name: string]: FunctionType };
   // Record parameters and arrays of records by source name, in declaration order. One that can be null or undefined has
   // an input of the sort `nil` under its own name, which is a boolean if there is an object.
   records?: (Shape[number] & { array?: true; nil?: Nullable })[];
@@ -554,6 +566,9 @@ export interface Fn {
   heap?: HeapField[];
   // What every object of a class satisfies at entry, over a variable `this`. Shared like the heap.
   invariants?: { class: string; expr: Expr }[];
+  // For each class whose invariant a write to an object in a field can break: one more object of the class, which the
+  // method does not know. No other object of the class shares the objects in its `own` fields.
+  others?: { class: string; own: string[] }[];
   // The private objects of the module, by the variable that holds each one everywhere. They have only these fields.
   globals?: { name: string; fields: [string, Expr][] }[];
   // The fields that no write may reach while the method runs. Each object is the one at the start of the method.

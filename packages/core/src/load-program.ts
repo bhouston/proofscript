@@ -54,6 +54,8 @@ export interface ClassInputs {
   wrongStore: WrongStore;
   /** The fields that `new` can leave without a value in that run. */
   unsetField: UnsetField;
+  /** Every file that runs, and the generated ones. */
+  running: readonly string[];
 }
 
 /** What a caller of {@link loadProgram} needs besides the program itself. */
@@ -270,6 +272,7 @@ function rewriteProgram(
     classes?.generated,
     classes?.wrongStore,
     classes?.unsetField ?? unsetField,
+    classes?.running ?? inputs.files,
   );
   // Functions that contracts call by name. Native clauses read only `implies` that way.
   const calls = new Set(native.size ? ['implies'] : []);

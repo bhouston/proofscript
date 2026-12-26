@@ -782,6 +782,7 @@ function classInputs(
       distrusted,
       wrongStore,
       unsetField: (file, ...field) => unsetField?.(written(resolve(file)), ...field),
+      running: [...running, ...generated.keys()],
     } satisfies ClassInputs,
   };
 }
