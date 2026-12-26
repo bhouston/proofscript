@@ -2267,9 +2267,9 @@ class Execution {
       case 'string': {
         // The frontend fixes each argument to a string or a safe integer.
         const args = e.args.map((x) => evaluate(x) as StringTerm | { sort: 'number'; z: Arith });
-        if (e.regex) {
-          const test = this.ctx.InRe(args[0]!.z as Seq, regexTerm(this.ctx, parseRegex(e.regex)));
-          this.testCased(args[0]!.z as Seq, test, e.regex);
+        if (e.method === 'test') {
+          const test = this.ctx.InRe(args[0]!.z as Seq, regexTerm(this.ctx, parseRegex(e.regex!)));
+          this.testCased(args[0]!.z as Seq, test, e.regex!);
           return { sort: 'boolean', z: test };
         }
         // The body of a quantifier or a callback must stay free of assumptions.
@@ -2281,19 +2281,23 @@ class Execution {
             throw new Unsupported(loc, `String method ${e.method} is unsupported in a quantifier or an array callback`);
           lemma(fact);
         };
-        // The part of a split is undefined in these cases. The frontend obliges it to be there where that matters.
+        // The part of a split or the code unit is undefined in these cases. The frontend obliges it to be there where
+        // that matters.
         const missing: Bool[] = [];
         const result = stringOperation(
           this.ctx,
           e.method,
           args,
           (message, violation) => {
-            if (e.method === 'split') missing.push(violation);
+            if (e.method === 'split' || e.method === 'at') missing.push(violation);
             else this.queries.push({ loc, message, formula: path.and(violation) });
           },
           define,
           lemma,
+          e.regex,
         );
+        // Only the first matches are counted, so a counterexample with more of them can be impossible.
+        if (e.regex && e.method === 'split().length') this.fresh++;
         if (missing.length)
           return {
             sort: 'nullable',
@@ -2320,7 +2324,7 @@ class Execution {
           );
         // The bound on a cased string makes the solver slow, so state it only where the length is read.
         if (e.method === 'length' && this.cased.has(args[0]!.z.id())) this.concat(args[0]!.z as Seq, path);
-        const grows = /^(?:replace|pad)/.test(e.method);
+        const grows = /^(?:replace|pad|repeat)/.test(e.method);
         return result.sort === 'string' && grows ? this.concat(result.z, path) : result;
       }
       case 'sequence': {

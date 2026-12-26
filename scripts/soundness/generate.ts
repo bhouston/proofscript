@@ -275,7 +275,8 @@ export function generate(seed: number): Program {
           if (texts.length)
             options.push(
               () => `${pick(texts).name}.length`,
-              () => `${pick(texts).name}.indexOf(${sub('str')})`,
+              () => `${pick(texts).name}.${pick(['indexOf', 'lastIndexOf'])}(${sub('str')})`,
+              () => `${pick(texts).name}.split(${pick(["'a'", "'aa'", "''"])}).length`,
             );
           if (typed && maps.length && chance(unsafe)) options.push(() => `${pick(maps).name}.get(${sub('str')})!`);
           if (maps.length)
@@ -388,6 +389,11 @@ export function generate(seed: number): Program {
             () => `${sub('str')}.replaceAll(${pick(["'a', ''", "'b', 'ab'", "'ab', 'b'"])})`,
             () => `${sub('str')}.${pick(['padStart', 'padEnd'])}(${pick(["2, '0'", '3'])})`,
             () => `${sub('str')}.split('a')[0]`,
+            () =>
+              `(${sub('str')}.${pick(['at(0)', 'at(-1)', "split('a')[1]", "split('b').at(1)", "split('').pop()", "split('a').pop()", "split('ab').at(-1)"])} ?? 'a')`,
+            () => `${sub('str')}.repeat(${pick([0, 1, 2])})`,
+            () => `${sub('str')}.replace(${pick(['/a+/', '/[ab]$/', '/^a*/', '/b/g'])}, ${pick(["''", "'b'"])})`,
+            () => `(${sub('str')}.split(/[ab]/)${pick(['[0]', '[1]', '.pop()'])} ?? 'a')`,
           );
         return pick(options)();
       }
