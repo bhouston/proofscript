@@ -121,10 +121,9 @@ export function variables(lowering: Lowering, list: ts.VariableDeclarationList, 
       sort,
     );
   };
-  return list.declarations.flatMap((d) => [
-    ...(!ghost && d.initializer ? unnamed(lowering, d.initializer, scope) : []),
-    ...lower(d),
-  ]);
+  return list.declarations.flatMap((d) =>
+    !ghost && d.initializer ? unnamed(lowering, d.initializer, scope, () => lower(d)) : lower(d),
+  );
 }
 
 // Returns undefined when `update` is not an assignment, ++ or -- expression.

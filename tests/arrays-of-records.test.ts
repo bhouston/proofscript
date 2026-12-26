@@ -937,6 +937,96 @@ export function wrong(n: int): boolean { ensures((r: boolean) => n <= 0); return
   expect(report.verified).not.toContain('wrong');
 });
 
+const order = `interface R { readonly a: int }
+function g(y: int): int { requires(y >= 0); ensures((r: int) => r === y); return y; }
+function z(y: int): int { ensures((r: int) => y >= 0 && r === y); if (y < 0) throw new Error(); return y; }
+function pos(y: int): int { ensures((r: int) => y > 0 && r === y); if (y <= 0) throw new Error(); return y; }
+function add(a: int, b: int): int { requires(a >= 0 && a < 1000 && b >= 0 && b < 1000); ensures((r: int) => r === a + b); return a + b; }
+function there(xs: readonly int[], i: int): readonly int[] {
+  ensures((r: readonly int[]) => i >= 0 && i < xs.length && r.length === xs.length);
+  if (i < 0 || i >= xs.length) throw new Error();
+  return xs;
+}
+function down(n: int): int {
+  requires(n > 0);
+  let i = n;
+  while (i !== 1) { invariant(i >= 1); decreases(i); i = i - 1; }
+  return i;
+}`;
+const chain = 'xs.slice(z(y)).slice(0)';
+// The parts to the left of the array run first, so what `z(y)` ensures is no fact for them.
+test.each([
+  ['a comparison', 'boolean', '', `return g(y) === ${chain}.length;`],
+  ['some', 'boolean', '', 'return (g(y) === 1) === xs.slice(z(y)).some((x) => x > 0);'],
+  ['an argument', 'int', '', `return add(g(y), ${chain}.length);`],
+  ['a field', '{ readonly p: int; readonly q: int }', '', `return { p: g(y), q: ${chain}.length };`],
+  ['a template', 'string', '', `return \`\${g(y)} \${${chain}.length}\`;`],
+  ['a sum of strings', 'string', '', `return 'a' + g(y) + ${chain}.length;`],
+  ['the test of a returned choice', 'readonly int[]', '', `return g(y) === ${chain}.length ? xs.slice(1) : xs;`],
+  ['if', 'int', '', `if (g(y) === ${chain}.length) return 1; return 2;`],
+  ['an assignment', 'boolean', '', `let r = false; r = g(y) === ${chain}.length; return r;`],
+  ['a local', 'boolean', '', `const r = g(y) === ${chain}.length; return r;`],
+  ['a store', 'readonly int[]', '', `const o: int[] = [0]; o[g(y) - g(y)] = ${chain}.length; return o;`],
+  ['an index', 'boolean', '', 'return xs[y]! === there(xs, y).slice(0).length;'],
+  ['an index in a template', 'string', '', 'return `${xs[y]!}${there(xs, y)[0]!}`;'],
+  ['a loop that does not end', 'boolean', 'y > 0', 'return down(y) === xs.slice(pos(y)).slice(0).length;'],
+  ['a division', 'boolean', 'y !== 0', 'return 6n / BigInt(y) === BigInt(xs.slice(pos(y)).slice(0).length);'],
+  ['repeat', 'boolean', 'y < 100', "return 'x'.repeat(y).length === xs.slice(z(y)).slice(0).length;"],
+  [
+    'recursion',
+    'boolean',
+    'y >= 0',
+    'if (y === 0) return true; return f(xs, y - 1) === xs.slice(pos(y)).some((x) => x > 3);',
+    'decreases(y); ',
+  ],
+])('an array without a name does not run before %s', async (_, result, needs, body, measure = '') => {
+  const reads = /(?:xs\.slice\((?:z|pos)\(y\)\)|there\(xs, y\))(?:\.slice\(0\))?/;
+  const f = (needed: string, text: string) =>
+    `${order}\nexport function f(xs: readonly int[], y: int): ${result} { ${needed}${measure}${text} }`;
+  const wrong = await check(f('', body));
+  expect(wrong.verified).not.toContain('f');
+  expect(wrong.diagnostics.map((d) => d.message).join('\n')).toContain('JavaScript evaluates what is to the left of');
+  // The same with a name for the array, and with what the parts to the left need.
+  const named = `const kept = ${reads.exec(body)![0]}; ` + body.replace(reads, 'kept');
+  const right = await check(
+    f(`requires(y >= 0 && y < xs.length && xs.length < 1000${needs && ` && ${needs}`}); `, named),
+  );
+  expect(right.diagnostics).toEqual([]);
+  expect(right.verified).toContain('f');
+});
+
+// Each function claims `y >= 0`, which holds only if every run evaluates `z(y)`.
+const always = (result: string, body: string) => `${order}
+export function f(xs: readonly int[], rs: readonly R[], n: int | null, y: int, b: boolean): ${result} { ensures((r) => y >= 0); ${body} }`;
+test.each([
+  ['R | undefined', 'return rs.slice(z(y))[0];'],
+  ['R | undefined', 'return rs.slice(z(y))[0] ?? rs[0];'],
+  ['boolean', 'const p = rs.slice(z(y))[0]; return p ? p.a > 0 : false;'],
+  ['boolean', 'return rs.slice(z(y)).some((x) => x.a > 0);'],
+  ['boolean', 'return (rs.slice(z(y))).some((x) => x.a > 0);'],
+  ['boolean', `return ${chain}.length > 0 && g(y) > 0;`],
+  ['boolean', `return (${chain}).length > 0 && g(y) > 0;`],
+  ['boolean', `return ${chain}.length > 0 ? g(y) > 0 : g(y) > 1;`],
+  ['boolean', `return (y > 3) === ${chain}.some((x) => x > 1);`],
+])('an array without a name can run first: %s, %s', async (result, body) => {
+  const report = await check(always(result, body));
+  expect(report.diagnostics).toEqual([]);
+  expect(report.verified).toContain('f');
+});
+test.each([
+  [`return b ? ${chain}.length > 0 : true;`],
+  [`return b && ${chain}.length > 0;`],
+  [`return b || ${chain}.length > 0;`],
+  [`return (n ?? ${chain}.length) > 0;`],
+  [`return xs.some((x) => ${chain}.length > x);`],
+  [`return g(y) > 0 && ${chain}.length > 0;`],
+  [`return g(y) > 0 ? ${chain}.length > 0 : true;`],
+])('an array without a name does not run where it may be left out: %s', async (body) => {
+  const report = await check(always('boolean', body));
+  expect(report.verified).not.toContain('f');
+  expect(report.diagnostics[0]!.message).toMatch(/Give this array a name|An array cannot get a name/);
+});
+
 test('a checked export runs slice in a precondition', async () => {
   const result = await compile(
     [

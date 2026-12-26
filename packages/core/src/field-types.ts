@@ -1,7 +1,7 @@
 import ts from 'typescript';
 import { bindingName, lostSignature, lostStatementType } from './jsdoc-numeric.js';
 import { isPattern, memberKey, moduleWrites, reflected, storing, wrapper } from './module-writes.js';
-import { bindingsOf, namesOf } from './scopes.js';
+import { bindingOf, bindingsOf, namesOf } from './scopes.js';
 import { declaredType } from './string-tokens.js';
 
 export function unwrapped(givenNode: ts.Expression) {
@@ -79,6 +79,31 @@ export function changed(node: ts.Expression): boolean {
   );
 }
 
+// Whether code gives the variable itself another value, and not an element of the array in it.
+function assigns(node: ts.Expression): boolean {
+  const { parent } = node;
+  if (wrapper(parent)) return assigns(parent);
+  return !ts.isPropertyAccessExpression(parent) && !ts.isElementAccessExpression(parent);
+}
+
+/** The field whose value a variable starts with, as in `const xs = p.xs` and `const { xs } = p`. */
+function heldField(use: ts.Identifier): Pick<FieldChange, 'key' | 'object'> | undefined {
+  const name = bindingOf(use);
+  if (!name) return;
+  const { parent } = name;
+  if (ts.isBindingElement(parent) && ts.isObjectBindingPattern(parent.parent)) {
+    const holder = parent.parent.parent;
+    if (!ts.isVariableDeclaration(holder) || !holder.initializer) return;
+    return { key: memberKey((parent.propertyName ?? name) as ts.PropertyName), object: holder.initializer };
+  }
+  if (!ts.isVariableDeclaration(parent) || !parent.initializer) return;
+  let value = parent.initializer;
+  while (wrapper(value)) value = value.expression;
+  if (ts.isIdentifier(value) && value.text !== name.text) return heldField(value);
+  if (ts.isPropertyAccessExpression(value) || ts.isElementAccessExpression(value))
+    return { key: accessKey(value), object: value.expression };
+}
+
 /** Where a file changes any field in any way, with the object that holds the field. */
 export function fieldChanges(file: ts.SourceFile): FieldChange[] {
   const found: FieldChange[] = [];
@@ -86,6 +111,11 @@ export function fieldChanges(file: ts.SourceFile): FieldChange[] {
     if (ts.isPropertyDeclaration(node)) found.push({ key: memberKey(node.name), node, object: node.parent });
     if ((ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) && changed(node))
       found.push({ key: accessKey(node), node, object: node.expression });
+    // `const xs = p.xs; xs[0] = 1`
+    if (ts.isIdentifier(node) && ts.isExpression(node.parent) && !assigns(node) && changed(node)) {
+      const field = heldField(node);
+      if (field) found.push({ ...field, node });
+    }
     ts.forEachChild(node, visit);
   };
   visit(file);

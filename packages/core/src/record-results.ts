@@ -1,6 +1,7 @@
 import ts from 'typescript';
 import { aliased, allKinds, arrayType, nilOf, type Policy } from './declared-sorts.js';
-import { elementSort, identities, nullable, sortParts } from './ir.js';
+import { canRunFirst } from './evaluation-order.js';
+import { elementSort, expressions, identities, nullable, sortParts, statements } from './ir.js';
 import type { ArraySort, Expr, Fn, Shape, Stmt } from './ir.js';
 import type { Scope } from './loop-inference.js';
 import { arrayValue, iterate, sliced, type Naming, type Source } from './lower-arrays.js';
@@ -258,15 +259,21 @@ export function makesArray(lowering: Lowering, given: ts.Expression): boolean {
 
 /**
  * Consts for the arrays without a name that an expression reads, as in `xs.filter(...)[0]`. They run before the
- * statement, so an array that the expression may not reach gets none. In a method, only the `whole` expression gets one,
- * because a call before another part can change a field that the part reads.
+ * statement that `lower` makes, so an array that the expression may not reach gets none, and `canRunFirst` has to allow
+ * it. A method gets none, because a call before another part can change a field that the part reads. Without `lower`,
+ * only the whole expression gets a const.
  */
-export function unnamed(lowering: Lowering, given: ts.Expression, scope: Scope, whole = false): Stmt[] {
+export function unnamed(lowering: Lowering, given: ts.Expression, scope: Scope, lower?: () => Stmt[]): Stmt[] {
   const before: Stmt[] = [];
-  const naming = chained(lowering, scope, before);
-  const name = (node: ts.Expression) => {
-    const part = naming(node);
-    if (part) lowering.parts.set(node, part);
+  const early: { node: ts.Expression; name: string; values: Expr[] }[] = [];
+  const name = (node: ts.Expression): boolean => {
+    const made: Stmt[] = [];
+    const part = chained(lowering, scope, made)(node);
+    before.push(...made);
+    if (!part) return false;
+    lowering.parts.set(node, part);
+    early.push({ node, name: part.records?.name ?? part.name, values: [...statements(made)].flatMap(expressions) });
+    return true;
   };
   const visit = (node: ts.Node): void => {
     if (ts.isFunctionLike(node)) return;
@@ -274,13 +281,25 @@ export function unnamed(lowering: Lowering, given: ts.Expression, scope: Scope, 
     if (ts.isConditionalExpression(node)) return visit(node.condition);
     if (ts.isBinaryExpression(node) && /^(?:&&|\|\||\?\?)$/.test(node.operatorToken.getText())) return visit(node.left);
     const read = (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) && !counted(node);
-    if (read && makesArray(lowering, node.expression)) name(node.expression);
+    if (read && makesArray(lowering, node.expression) && name(node.expression))
+      return ts.isElementAccessExpression(node) ? visit(node.argumentExpression) : undefined;
     ts.forEachChild(node, visit);
   };
-  if (!makesArray(lowering, given)) {
-    if (!lowering.methods) visit(given);
-  } else if (whole) name(given);
-  return before;
+  const whole = makesArray(lowering, given);
+  if (!lower) {
+    if (whole) name(given);
+    return before;
+  }
+  if (!whole && !lowering.methods) visit(given);
+  const after = lower();
+  const result = [...statements(after)].flatMap(expressions);
+  for (const { node, ...part } of early)
+    if (!canRunFirst(node, given.parent, { ...part, result }))
+      fail(
+        node,
+        `JavaScript evaluates what is to the left of ${node.getText()} first. Give this array a name, as in const kept = xs.filter(...)`,
+      );
+  return [...before, ...after];
 }
 
 /** A const for a new array of records or for the result of a call. */
@@ -316,7 +335,7 @@ export function returnedArms(
   const node = strip(given);
   const arm = (value: ts.Expression) => {
     const inner = new Map(scope);
-    return [...unnamed(lowering, value, inner), ...lower(value, inner)];
+    return unnamed(lowering, value, inner, () => lower(value, inner));
   };
   const loc = location(node);
   if (ts.isConditionalExpression(node)) {
