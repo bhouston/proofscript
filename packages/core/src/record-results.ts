@@ -78,7 +78,7 @@ export function resultPath(name: string, { sort, array }: RecordResult, node: ts
   return { name: name + '[]', sort, index: { kind: 'literal', value: 0, loc: location(node) } };
 }
 
-function strip(node: ts.Expression): ts.Expression {
+export function strip(node: ts.Expression): ts.Expression {
   return ts.isParenthesizedExpression(node) ? strip(node.expression) : node;
 }
 
@@ -141,7 +141,7 @@ function created(
   if (!['filter', 'slice'].includes(method.text)) return;
   const object = strip(expression);
   // An array without a name gets one.
-  const source = created(lowering, object, '#part' + object.end, scope);
+  const source = created(lowering, object, hidden(lowering, 'part'), scope);
   const records = source?.path ?? (ts.isIdentifier(object) && recordPath(lowering, object, scope, executable));
   if (!records || !records.array) return;
   if (ts.isOptionalChain(call)) fail(call, 'Optional chaining is unsupported');
@@ -152,6 +152,12 @@ function created(
   );
   return { path: { name, sort: records.sort, array: true }, made: [...(source?.made ?? []), ...made] };
 }
+
+/**
+ * A name of its own for a value without a name. A place in the source is not enough: a conditional and its last arm end
+ * at one place, and a conditional and its test start at one place.
+ */
+const hidden = (lowering: Lowering, kind: string) => `#${kind}${lowering.freshCallbackBinding()}`;
 
 /** `test ? xs.filter(...) : xs`, with a name for each array. Each arm runs only where the test leads to it. */
 function chosen(
@@ -165,7 +171,7 @@ function chosen(
   const values = [node.whenTrue, node.whenFalse].map(strip);
   if (!values.every((value) => checker.isArrayType(checker.getTypeAtLocation(value)))) return;
   const loc = location(node);
-  const test: Expr = { kind: 'var', name: '#test' + node.end, loc };
+  const test: Expr = { kind: 'var', name: hidden(lowering, 'test'), loc };
   const made: Stmt[] = [
     { kind: 'const', name: test.name, expr: lowering.condition(node.condition, scope, executable), loc },
   ];
@@ -173,7 +179,7 @@ function chosen(
   const isEmpty = (value: ts.Expression) => ts.isArrayLiteralExpression(value) && !value.elements.length;
   const arm = (value: ts.Expression, before: Stmt[], like?: Source): Source | undefined => {
     if (like?.records && isEmpty(value)) {
-      const path = { ...like.records, name: '#part' + value.end };
+      const path = { ...like.records, name: hidden(lowering, 'part') };
       for (const { name: field, sort } of fieldArrays(path.name, path.sort as Shape)) {
         scope.set(field, sort);
         before.push({ kind: 'const', name: field, expr: { kind: 'elements', values: [], sort, loc }, loc });
@@ -214,7 +220,7 @@ function chosen(
 /** Names for the arrays of a chain, such as `xs.filter(...)` in `xs.filter(...).slice(1)`. They go in `before`. */
 export function chained(lowering: Lowering, scope: Scope, before: Stmt[]): Naming {
   const naming: Naming = (node, target) => {
-    const name = '#part' + node.end;
+    const name = hidden(lowering, 'part');
     const records = created(lowering, node, name, scope);
     if (records?.path.array) {
       before.push(...records.made);

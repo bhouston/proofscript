@@ -89,6 +89,7 @@ import {
   returnedArms,
   returnedRecords,
   sameElement,
+  strip,
   unnamed,
 } from './record-results.js';
 import { forLoop, forOf, measure, whileLoop } from './lower-loops.js';
@@ -656,9 +657,13 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
     return functionCall(lowering, node, scope, mode, use);
   if (ts.isOptionalChain(node))
     fail(node, 'Optional chaining is unsupported. Compare the value with null or undefined first');
-  const read = ts.isCallExpression(node) ? node.expression : node;
-  if (ts.isPropertyAccessExpression(read) || ts.isElementAccessExpression(read))
-    if (makesArray(lowering, read.expression)) withoutName(read.expression, mode);
+  let read = ts.isCallExpression(node) ? node.expression : node;
+  while (ts.isPropertyAccessExpression(read) || ts.isElementAccessExpression(read)) {
+    read = read.expression;
+    const chosen =
+      ts.isConditionalExpression(strip(read)) && lowering.checker.isArrayType(lowering.checker.getTypeAtLocation(read));
+    if (chosen || makesArray(lowering, read)) withoutName(read, mode);
+  }
   return fail(node, `Unsupported expression: ${ts.SyntaxKind[node.kind]}`);
 }
 

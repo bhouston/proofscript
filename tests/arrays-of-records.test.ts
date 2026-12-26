@@ -603,6 +603,9 @@ test.each([
   ['return same(xs[0]).a;', 'Unsupported expression'],
   ['return xs.filter((x) => x.a > 0)[0].a;', 'Array index out of bounds'],
   ['return xs[0].a > 0 && xs.slice(1).some((x) => x.a > 0) ? 1 : 2;', 'Give this array a name'],
+  ['const b = xs[0].a > 0; return (b ? xs : xs.slice(1)).length;', 'Give this array a name'],
+  ['const b = xs[0].a > 0; return (b ? xs : xs.slice(1))[0].a;', 'Give this array a name'],
+  ['const b = xs[0].a > 0; return (b ? xs : xs.slice(1)).some((x) => x.a > 0) ? 1 : 2;', 'Give this array a name'],
   ['return xs.every((x) => !xs.slice(1).some((y) => y.a > x.a)) ? 1 : 2;', 'in a contract or a callback'],
   ['requires(xs.slice(1).some((x) => x.a > 0)); return 1;', 'in a contract or a callback'],
   ['return xs.indexOf(xs[0]);', 'Array method indexOf is unsupported on an array of objects'],
@@ -852,6 +855,73 @@ test('a const can choose between two arrays', async () => {
   expect(report.verified.filter((name) => /^(right|wrong)/.test(name))).toEqual(
     cases.map(([name]) => name).filter((name) => name.startsWith('right')),
   );
+  expect(new Set(report.diagnostics.map((d) => d.message))).toEqual(new Set(['Postcondition failed']));
+});
+
+test('conditionals inside one another keep their own tests', async () => {
+  const flags = 'n: int, t: boolean, u: boolean, v: boolean, ';
+  const ns = flags + 'xs: readonly int[], ys: readonly int[], zs: readonly int[]';
+  const objects = flags + 'xs: readonly S[], ys: readonly S[], zs: readonly S[]';
+  const by = 't ? xs.length : u ? ys.length : zs.length';
+  const swapped = 't || u ? xs.length : zs.length';
+  const cases: [name: string, params: string, right: string, wrong: string, body: string][] = [
+    ['Else', ns, by, swapped, 'const c = t ? xs : u ? ys : zs; return c.length;'],
+    ['Paren', ns, by, swapped, 'const c = t ? xs : (u ? ys : zs); return c.length;'],
+    [
+      'Then',
+      ns,
+      't ? (u ? xs.length : ys.length) : zs.length',
+      'u ? xs.length : zs.length',
+      'const c = t ? u ? xs : ys : zs; return c.length;',
+    ],
+    ['Objects', objects, by, swapped, 'const c = t ? xs : u ? ys : zs; return c.length;'],
+    [
+      'Three',
+      ns,
+      'n === 1 ? xs.length : n === 2 ? ys.length : n === 3 ? zs.length : 0',
+      'n === 1 || n === 3 ? xs.length : n === 2 ? ys.length : 0',
+      'const c = n === 1 ? xs : n === 2 ? ys : n === 3 ? zs : []; return c.length;',
+    ],
+    [
+      'Test',
+      ns,
+      '(t ? u : v) ? xs.length : ys.length',
+      't ? xs.length : ys.length',
+      'const c = (t ? u : v) ? xs : ys; return c.length;',
+    ],
+    [
+      'TestElse',
+      ns,
+      '(t ? u : v) ? xs.length : (u ? v : t) || u ? ys.length : zs.length',
+      '(t ? u : v) || u ? xs.length : zs.length',
+      'const c = (t ? u : v) ? xs : (u ? v : t) ? ys : u ? ys : zs; return c.length;',
+    ],
+    ['Start', ns, by, swapped, 'const c = (t ? xs : u ? ys : zs).slice(0); return c.length;'],
+    ['StartObjects', objects, by, swapped, 'const c = (t ? xs : u ? ys : zs).slice(0); return c.length;'],
+    ['Arms', ns, by, swapped, 'const c = t ? xs.slice(0) : u ? ys.slice(0) : zs.slice(0); return c.length;'],
+  ];
+  const source = cases.flatMap(([name, params, right, wrong, body]) =>
+    [`right${name}`, `wrong${name}`].map(
+      (own, i) =>
+        `export function ${own}(${params}): int { ensures((r: int) => r === (${i ? wrong : right})); ${body} }`,
+    ),
+  );
+  for (const [own, after] of [
+    ['right', by],
+    ['wrong', swapped],
+  ])
+    source.push(
+      `export class ${own}Method {
+  private n = 0;
+  /** @ensures result === (${after}) */
+  f(${ns}): int { const c = t ? xs : u ? ys : zs; return c.length; }
+}`,
+    );
+  const report = await check(source.join('\n'));
+  expect(report.verified.filter((name) => /^(right|wrong)/.test(name))).toEqual([
+    ...cases.map(([name]) => `right${name}`),
+    'rightMethod.f',
+  ]);
   expect(new Set(report.diagnostics.map((d) => d.message))).toEqual(new Set(['Postcondition failed']));
 });
 
