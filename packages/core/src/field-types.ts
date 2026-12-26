@@ -1,6 +1,6 @@
 import ts from 'typescript';
 import { bindingName, lostSignature, lostStatementType } from './jsdoc-numeric.js';
-import { memberKey, moduleWrites, reflected, storing } from './module-writes.js';
+import { isPattern, memberKey, moduleWrites, reflected, storing } from './module-writes.js';
 import { bindingsOf, namesOf } from './scopes.js';
 import { declaredType } from './string-tokens.js';
 
@@ -28,9 +28,8 @@ export function placesOf(file: ts.SourceFile) {
   };
   const access = (target: ts.Expression) => {
     const node = unwrapped(target);
-    if (ts.isPropertyAccessExpression(node)) add(node.name.text, target, node.expression);
-    else if (ts.isElementAccessExpression(node) && ts.isStringLiteralLike(node.argumentExpression))
-      add(node.argumentExpression.text, target, node.expression);
+    if (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node))
+      add(accessKey(node), target, node.expression);
   };
   const visit = (node: ts.Node): void => {
     if (ts.isPropertyDeclaration(node) && !(ts.getCombinedModifierFlags(node) & ts.ModifierFlags.Static))
@@ -50,6 +49,46 @@ export function placesOf(file: ts.SourceFile) {
   };
   visit(file);
   return places;
+}
+
+const accessKey = (node: ts.PropertyAccessExpression | ts.ElementAccessExpression) =>
+  ts.isPropertyAccessExpression(node)
+    ? node.name.text
+    : ts.isStringLiteralLike(node.argumentExpression)
+      ? node.argumentExpression.text
+      : undefined;
+
+const changers = new Set(['push', 'unshift', 'splice', 'fill']);
+
+/** Whether the code changes a variable or a field where it names it, or an element of the array in it. */
+export function changed(node: ts.Expression): boolean {
+  const { parent } = node;
+  if (ts.isParenthesizedExpression(parent) || (ts.isElementAccessExpression(parent) && parent.expression === node))
+    return changed(parent);
+  return (
+    isPattern(node) ||
+    (modifies(parent) && parent.left === node) ||
+    ((ts.isPrefixUnaryExpression(parent) || ts.isPostfixUnaryExpression(parent)) &&
+      [ts.SyntaxKind.PlusPlusToken, ts.SyntaxKind.MinusMinusToken].includes(parent.operator)) ||
+    ts.isDeleteExpression(parent) ||
+    (ts.isPropertyAccessExpression(parent) &&
+      changers.has(parent.name.text) &&
+      ts.isCallExpression(parent.parent) &&
+      parent.parent.expression === parent)
+  );
+}
+
+/** Where a file changes a field in any way, with the object that holds the field. */
+export function changesOf(file: ts.SourceFile, key: string): TypedPlace[] {
+  const found: TypedPlace[] = [];
+  const visit = (node: ts.Node): void => {
+    if (ts.isPropertyDeclaration(node) && memberKey(node.name) === key) found.push({ node, object: node.parent });
+    if ((ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) && accessKey(node) === key)
+      if (changed(node)) found.push({ node, object: node.expression });
+    ts.forEachChild(node, visit);
+  };
+  visit(file);
+  return found;
 }
 
 // The type that a comment gives the field at a place. The comment may precede

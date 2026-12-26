@@ -874,7 +874,12 @@ test.each([
   ['a write of this', same, 'this = other; return this;', 'Expected a field'],
   ['a replaced const', same, 'const o = this; o = other; return this;', 'Expected a let local'],
   ['a replaced parameter', same, 'other = this; return this;', 'Expected a let local'],
-  ['a number and an object', same, 'this.scale = 1 + other; return this;', 'Expected float64, got object'],
+  [
+    'a number and an object',
+    same,
+    'this.scale = 1 + other; return this;',
+    'Field scale is given a value of another type',
+  ],
   ['a negated object', same, 'this.scale = -other; return this;', 'Objects support only === and !=='],
   ['an optional call', same, 'this.rescale?.(1); return this;', 'Unsupported call'],
   ['an unknown function', same, 'this.scale = Math.half(k); return this;', 'Unsupported library method Math.half'],
@@ -882,7 +887,12 @@ test.each([
   ['a void call in an operand', same, 'const b = k > 0 && this.rescale(k); return this;', 'A void method has no value'],
   ['a call of a number', same, 'this.scale.rescale(1); return this;', 'Expected an object with a known class'],
   ['a missing argument', same, 'this.rescale(); return this;', 'Expected every argument of this.rescale'],
-  ['a value of another class', same, 'this.link = this.elements; return this;', 'Expected the declared class'],
+  [
+    'a value of another class',
+    same,
+    'this.link = this.elements; return this;',
+    'Field link is given a value of another type',
+  ],
   ['a returned null', same, 'return null;', 'Expected the declared class'],
   ['a write of a const', same, 'const c = 1; c = 2; return this;', 'Assignment only supported for let locals'],
   ['a return without a value', same, 'return;', 'Return value does not match'],
@@ -900,7 +910,12 @@ test.each([
     'for (let i; ; ) return this;',
     'Unsupported for loop without a condition',
   ],
-  ['a read of a local without a value', same, 'let c; this.scale = c; return this;', 'Unknown or unsupported variable'],
+  [
+    'a read of a local without a value',
+    same,
+    'let c; this.scale = c; return this;',
+    'Field scale is given a value of another type',
+  ],
   ['a local that needs itself', same, 'let c; c = c + 1; return this;', 'Unknown or unsupported variable'],
   ['an update of a local without a value', same, 'let c; c += 1; return this;', 'Assignment only supported for let'],
   [
@@ -2707,7 +2722,7 @@ describe('a field that is counted up or down', () => {
     );
   });
   test.each([
-    ['a string becomes a number', 'this.label++; return true;', 'Expected a number'],
+    ['a string becomes a number', 'this.label++; return true;', 'Field label is given a value of another type'],
     ['the value of an update', 'return this.count++ > 0;', 'Unsupported ++ as a value'],
     ['an accessor', 'this.price--; return true;', 'Accessor Cart.price cannot be written'],
   ])('stays unsupported: %s', async (_, body, message) => {
@@ -2902,7 +2917,8 @@ class Counter {
   indirect() {
     this.add(1);
   }
-  /** @return {void} */
+  /** @return {void}
+   * @ensures true */
   unlink() {
     this.next = this.link;
   }

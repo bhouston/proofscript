@@ -1,0 +1,186 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, expect, test } from 'vitest';
+import { verify } from '../packages/core/src/verify.js';
+
+// A method without a contract can store a value of another type than the declared one. Every proof about the field
+// relies on that type, so the methods that read the field are rejected.
+const dir = mkdtempSync(join(tmpdir(), 'rattlescript-field-stores-'));
+afterAll(() => rmSync(dir, { recursive: true, force: true }));
+let index = 0;
+async function check(code: string, others: Record<string, string> = {}) {
+  const folder = join(dir, String(++index));
+  mkdirSync(folder);
+  for (const [name, text] of Object.entries({ ...others, 'main.js': code })) writeFileSync(join(folder, name), text);
+  const { verified, diagnostics } = await verify([join(folder, 'main.js')], { isolated: true });
+  return { verified, messages: diagnostics.map((d) => d.message) };
+}
+
+/** What a reader of the field `f` returns and guarantees, for each type of the field. */
+const readers = {
+  boolean: ['false', 'this.f', 'result === true || result === false'],
+  number: ['0', 'this.f * 1', 'Object.is(result, this.f) || Number.isNaN(this.f)'],
+  int: ['0', 'Number.isInteger(this.f)', 'result'],
+  string: ["'a'", 'this.f', 'result === this.f'],
+  "'on'|'off'": ["'on'", "this.f === 'on' || this.f === 'off'", 'result'],
+  Point: ['new Point()', 'this.f !== null', 'result'],
+  'Array<number>': ['[1]', '1 + this.f[0]', 'Object.is(result, 1 + this.f[0])\n   * @requires this.f.length === 1'],
+} as const;
+type Type = keyof typeof readers;
+const field = (type: Type, name = 'f') => `/** @type {${type}} */\n    this.${name} = ${readers[type][0]};`;
+const reader = (type: Type) => `/** @ensures ${readers[type][2]} */\n  read() { return ${readers[type][1]}; }`;
+const method = (body: string) => `store(v) { ${body}; }`;
+const lamp = (type: Type, members: string, declared = field(type)) => `export class Lamp {
+  constructor() {
+    ${declared}
+    this.version = 0;
+  }
+  ${reader(type)}
+  ${members}
+}
+`;
+const point = 'class Point {}\n';
+
+const wrong =
+  /^Field f is (given a value of another type in line \d+: |declared as .* another type\. Declare one type)/;
+test.each<[Type, string]>([
+  ['boolean', 'this.f++'],
+  ['boolean', '--this.f'],
+  ['boolean', 'this.f = v * 2'],
+  ['boolean', 'this.f += 1'],
+  ['boolean', 'this.f |= true'],
+  ['boolean', 'this.f = `${v}`'],
+  ['boolean', 'const self = this; self.f++'],
+  ['boolean', '[this.f] = [1]'],
+  ['boolean', '({ a: [this.f] } = { a: [1] })'],
+  ['boolean', 'for (this.f of [1, 2]) ;'],
+  ['boolean', 'for (this.f in v) ;'],
+  ['number', "this.f = 'a' + v"],
+  ['number', "this.f += 'px'"],
+  ['number', 'this.f = this.f.toFixed(2)'],
+  ['number', 'this.f = v < 1'],
+  ['number', 'this.f = [1].find((n) => n > v)'],
+  ['number', "[this.f = 'a'] = v"],
+  ['number', "let n = 0; if (v) n = 'a'; this.f = n"],
+  ['number', 'delete this.f'],
+  ['int', 'this.f = 0.5'],
+  ['int', 'this.f = -0.5'],
+  ["'on'|'off'", "this.f = 'broken'"],
+  ["'on'|'off'", "this.f = v ? 'on' : 'no'"],
+  ['Point', 'this.f = null'],
+  ['Point', 'this.f = v ? new Point() : undefined'],
+  ['Array<number>', "this.f = ['7', '8']"],
+  ['Array<number>', "this.f[0] = 'a'"],
+  ['Array<number>', 'this.f[v] = !v'],
+  ['Array<number>', "this.f.push('a')"],
+  ['Array<number>', "this.f.splice(0, 1, 'a')"],
+  ['Array<number>', "this.f.fill('a')"],
+])('rejects the readers of a field of type %s after %s', async (type, body) => {
+  const { verified, messages } = await check(point + lamp(type, method(body)));
+  expect(verified).toEqual([]);
+  expect(messages).toEqual([expect.stringMatching(wrong)]);
+});
+
+test.each<[Type, string, string]>([
+  ['number', '@param {number} [v]', 'store(v) { this.f = v; }'],
+  ['number', '@param {number} v', "store(v) { v = v + 'px'; this.f = v; }"],
+  ['Point', '@param {?Point} v', 'store(v) { this.f = v; }'],
+  ['Point', '@param {Point} v', 'store(v = null) { this.f = v; }'],
+  // The solver assumes that a caller gives the argument.
+  ['number', '@param {number} [v]\n   * @ensures true', 'store(v) { this.f = v; }'],
+])('rejects the readers of a field of type %s after a store of %s in %s', async (type, doc, member) => {
+  const { verified, messages } = await check(point + lamp(type, `/** ${doc} */\n  ${member}`));
+  expect(verified).toEqual([]);
+  expect(messages).toContainEqual(expect.stringMatching(wrong));
+});
+
+test.each<[Type, string]>([
+  ['boolean', 'this.f = !this.f; this.f = v > 1 && !v; this.f = v'],
+  ['number', 'this.f++; this.f = v ?? 0; [this.f] = [2]; ({ a: this.f } = v); for (this.f of [1]) ;'],
+  ['number', 'const last = [1, 2].pop(); if (last !== undefined) this.f = last;'],
+  ['number', 'const n = [1].find((x) => x > v); if (!n) return; this.f = n;'],
+  ['number', "const m = new Map([['a', 1]]); this.f = m.get('a') ?? 0;"],
+  ['int', 'this.f = 1024 / 4; this.f = -1; this.f = 1e3; this.f = Math.floor(v / 2)'],
+  [
+    "'on'|'off'",
+    "const off = 'off'; this.f = off; this.f = this.f === 'on' ? 'off' : 'on'; if (v === 'on') this.f = v;",
+  ],
+  ['string', 'this.f = 1 + this.f; this.f = `${v}`'],
+  ['Point', 'this.f = new Point(); this.f = v'],
+  ['Array<number>', 'this.f = []; this.f = [v, 2]; this.f[0] = 5; this.f[v]++; this.f.push(v, 3)'],
+])('accepts stores of the type %s: %s', async (type, body) => {
+  expect(await check(point + lamp(type, method(body)))).toEqual({ verified: ['Lamp.read'], messages: [] });
+});
+
+// TypeScript does not know the precondition, but the solver does.
+test.each([
+  ['@requires this.g !== null', true],
+  ['@requires true', false],
+])('leaves null to the solver in a method with a contract: %s', async (clause, valid) => {
+  const members = `/** ${clause}\n   * @ensures true */\n  store() { this.f = this.g; }`;
+  const { verified, messages } = await check(
+    point + lamp('Point', members, `${field('Point')}\n    /** @type {Point|null} */\n    this.g = null;`),
+  );
+  expect({ verified, messages }).toEqual(
+    valid
+      ? { verified: ['Lamp.read', 'Lamp.store'], messages: [] }
+      : { verified: ['Lamp.read'], messages: ['The value can be null'] },
+  );
+});
+
+test('finds an error that a comment hides from TypeScript', async () => {
+  const base = `export class Base {
+  constructor() {
+    /**
+     * @type {number}
+     * @readonly
+     */
+    this.f = 0;
+  }
+  store(v) {
+    // @ts-ignore
+    this.f = v + 'a';
+  }
+}
+`;
+  const code = `import { Base } from './base.js';\nexport class Lamp extends Base {\n  ${reader('number')}\n}\n`;
+  expect((await check(code, { 'base.js': base })).verified).toEqual([]);
+  expect((await check(code, { 'base.js': base.replace("'a'", '1') })).verified).toEqual(['Lamp.read']);
+});
+
+const constants = {
+  'constants.js': "export const Once = 1;\nexport const Repeat = -1;\nexport const Name = 'a';\n",
+  'one.js': 'export class One {}\nexport const Once = 1;\n/** @typedef {number} Index */\n',
+  'flags.js': 'export const Bit = 1 << 2;\n/** @typedef {string} Both */\nexport const Both = 1;\n',
+  'all.js': "export * from './constants.js';\nexport * from './flags.js';\n",
+};
+test.each([
+  ['nothing', '(One|Two)', '', false],
+  ['one of the names', '(Once|Two)', "import { Once } from './constants.js';", false],
+  ['a package', '(Once|Repeat)', "import { Once, Repeat } from 'three';", false],
+  ['a string', '(Once|Name)', "import { Once } from './constants.js';", false],
+  ['a class', '(One|Once)', "import { One } from './one.js';", false],
+  ['a type parameter', '(T|number)', 'const T = 1;\n/** @template T */', false],
+  ['a type with the name of a constant', '(Both|number)', "import { Both } from './flags.js';", false],
+  ['a bit flag that another module exports', '(Bit|Once)', "import { Bit, Once } from './all.js';", true],
+  ['an imported class', '(I|number)', "/** @typedef {import('./one.js').One} I */", false],
+  ['a module that the file imports', '(Once|Repeat)', "import { Once } from './constants.js';", true],
+  ['a comment', '(Uno|Repeat)', "/** @import { Once as Uno, Repeat } from './constants.js' */", true],
+  ['constants of the file', '(Once|Repeat)', 'const Once = 1;\nconst Repeat = 2;', true],
+  ['an imported alias', '(Index|number)', "/** @import { Index } from './one.js' */", true],
+  ['an alias of an imported alias', '(I|number)', "/** @typedef {import('./one.js').Index} I */", true],
+])('takes a name for a number only if something shows it: %s', async (_, type, head, valid) => {
+  const code = `${head}
+export class H {
+  constructor(one) {
+    /** @type {${type}} */
+    this.f = one;
+  }
+  ${reader('number')}
+}
+`;
+  const { verified, messages } = await check(code, constants);
+  expect(verified).toEqual(valid ? ['H.read'] : []);
+  if (!valid) expect(messages).toEqual([expect.stringContaining('import their names with `import` or `@import`')]);
+});
