@@ -22,7 +22,7 @@ test.each([
   ],
   [
     fn('readonly Date[]', 'number', 'result >= 0', 'return 0;'),
-    'Date is unsupported. Use a timestamp number instead, such as date.getTime()',
+    'Date is supported only in parameters of top-level functions. Use a timestamp number here, such as date.getTime()',
   ],
   [fn('string', 'string', 'result.length >= 0', 'return x.normalize();'), 'String method normalize is unsupported'],
   [
@@ -169,7 +169,8 @@ export function f(x: number): { readonly start: number; readonly end: number } {
 });
 
 test('suggests a timestamp for a Date result', async () => {
-  const message = 'Date is unsupported. Use a timestamp number instead, such as date.getTime()';
+  const message =
+    'Date is supported only in parameters of top-level functions. Use a timestamp number here, such as date.getTime()';
   // Date parameters have getters in the ES contracts, but a Date result is unsupported.
   expect(
     await messages(fixture(fn('Date', 'number', 'result !== result || result <= 6', 'return x.getDay();'))),

@@ -202,7 +202,7 @@ test.each([
   ['xs: { a: int }[]', 'xs[0] = xs[1]; return 1;', changed],
   ['xs: { a: int }[]', 'xs.reverse(); return 1;', changed],
   ['xs: C[]', 'return xs[0].a;', elements],
-  ['xs: Date[]', 'return xs.length;', 'Date is unsupported'],
+  ['xs: Date[]', 'return xs.length;', 'Date is supported only in parameters of top-level functions'],
   ['xs: (S | null)[]', 'return xs.length;', 'Elements that are objects cannot be null or undefined'],
   ['xs: (S | undefined)[]', 'return xs.length;', 'Elements that are objects cannot be null or undefined'],
   ['xs: (S & Item)[]', 'return xs.length;', 'S & Item is unsupported for the elements of an array'],

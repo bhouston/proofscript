@@ -90,7 +90,7 @@ function display(ctx: Context, model: Model, term: AnyTerm | Coll): string {
     if (tag === 'undefined' || tag === 'null') return tag;
     const view = term.views[tag];
     if (view) return display(ctx, model, view) + (tag === 'bigint' ? 'n' : '');
-    if (ctx.isTrue(model.eval(isDate(term), true)))
+    if (tag === 'object' && ctx.isTrue(model.eval(isDate(term), true)))
       return `new Date(${fp.displayFloat(ctx, model, fp.dateTime(timeOf(term)).z)})`;
     return `${tag} ${term.identity ? evaluated(term.identity) : ''}`.trim();
   }

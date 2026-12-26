@@ -1725,8 +1725,11 @@ export function lower(
         fail(declaration, (e as Error).message);
       }
       // The source does not name the method that + and < call.
-      if (foreignNames.has('valueOf') && readsDate(fn))
-        fail(declaration, 'valueOf of a Date may be replaced: code that is not checked writes to this name');
+      if ((unknown || foreignNames.has('valueOf')) && readsDate(fn))
+        fail(
+          declaration,
+          `valueOf of a Date ${unknown ? mayReplace(unknown) : 'may be replaced: code that is not checked writes to this name'}`,
+        );
       const member = builtinUse(declaration, checker, constants, foreignNames);
       if (member) fail(member, `${member.getText()} may be replaced: code that is not checked writes to this name`);
     });

@@ -257,7 +257,6 @@ test.each([
   ['x: string | number', 'number', 'return Number(x);', test1('Number(x)')],
   ['x: string | int', 'number', 'return 0;', 'Use a numeric annotation directly, without aliases or unions'],
   ['p: { a: uint8 | string }', 'number', "return p.a === '' ? 0 : 1;", 'Use a numeric annotation directly'],
-  ['x: string | Date', 'number', 'return 0;', 'Date is unsupported'],
   ['x: string | symbol', 'number', 'return 0;', 'Expected bigint, number, boolean or string'],
   ['x: number | `a${string}`', 'number', 'return 0;', here],
   ['x: number | { readonly a: number }', 'number', 'return 0;', 'Expected bigint, number, boolean or string'],
