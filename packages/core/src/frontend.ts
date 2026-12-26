@@ -775,8 +775,6 @@ function statement(lowering: Lowering, node: ts.Statement, scope: Scope): Stmt[]
 }
 
 export function lowerBody(signature: Signature, environment: Environment) {
-  // Nothing calls it, so its body does not matter.
-  if (signature.uncallable) return void signature.fn.body.push(complete(signature.fn.loc));
   checkArrayReads(signature.declaration, environment.checker, environment.functions, signature.fn.params);
   checkVars(signature.declaration, environment.checker);
   const lowering = new Lowering(signature, environment, expression, statement);
@@ -1489,7 +1487,7 @@ export function lower(
             body: [],
           },
         });
-        if (!external) checkNames(node);
+        if (!external && !uncallable) checkNames(node);
       }, external);
     }
   // The predicate of each refinement, found where the refinement is declared.
@@ -1538,6 +1536,12 @@ export function lower(
   for (const entry of signatures.values()) {
     // An import that the function uses was already rejected.
     if (unsupported.has(entry.fn.name)) continue;
+    // No checked code calls it, so it is code that this check does not read, like a component.
+    if (entry.uncallable) {
+      unread.add(entry.declaration.getSourceFile());
+      skipped++;
+      continue;
+    }
     attempt(() => {
       owner = entry.fn.name;
       // In TypeScript code the type annotations decide, not the JSDoc types.
@@ -1654,8 +1658,9 @@ export function lower(
       if (!use && unknown && unknown !== written.get(own))
         reject(cls, `A built-in object that the methods use ${mayReplace(unknown)}`);
     });
-  for (const { fn, declaration } of signatures.values()) {
-    if ((!replaced.size && !unknown && !assigned.size) || fn.trusted || unsupported.has(fn.name)) continue;
+  for (const { fn, declaration, uncallable } of signatures.values()) {
+    if ((!replaced.size && !unknown && !assigned.size) || fn.trusted || uncallable || unsupported.has(fn.name))
+      continue;
     attempt(() => {
       owner = fn.name;
       const assignment = assigned.get(fn.name);
@@ -1690,7 +1695,9 @@ export function lower(
     diagnostics.push({ ...location(first), message: 'No functions to verify' });
   return {
     signatures,
-    functions: fatal ? [] : [...signatures.values()].map((s) => s.fn).filter((fn) => !unsupported.has(fn.name)),
+    functions: fatal
+      ? []
+      : [...signatures.values()].flatMap(({ fn, uncallable }) => (uncallable || unsupported.has(fn.name) ? [] : [fn])),
     diagnostics,
     unsupported,
     unmodeled,

@@ -174,7 +174,7 @@ export interface ObjectForms {
 export interface Signature {
   policy: Policy;
   returnsVoid: boolean;
-  /** Set for a function with a parameter of type `never`. No value has the type, so nothing can call it. */
+  /** Set for a function with a parameter of type `never`. No value has the type, so nothing can call it, and it is not checked. */
   uncallable?: true;
   // Set for a function of a package. Its declaration has a contract and no code.
   trusted?: TrustedDeclaration;

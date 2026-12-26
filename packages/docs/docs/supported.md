@@ -35,12 +35,12 @@ The difference matters. A default check fails if any function in the file is uns
 
 In default mode, a file can hold code that RattleScript does not read. The functions beside it are still checked:
 
-| Top-level code without a contract                                                                 | Effect on the check                                                                                                                                              |
-| ------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| A `const`, `let` or `var` with any initializer, such as an object, a regular expression or a call | None. A function that uses its value is an error, except a [constant](#imports-and-exports) that RattleScript can calculate and a [lookup table](#lookup-tables) |
-| An `interface`, a type alias, an enum, or a declaration with `declare`                            | None. A function that uses one that is unsupported is an error                                                                                                   |
-| A [component](#jsx), a function expression or a class expression                                  | Counted as not checked                                                                                                                                           |
-| An unsupported function or class, a namespace, or a statement that runs, such as `register(run)`  | Reported at the code, so the command fails                                                                                                                       |
+| Top-level code without a contract                                                                                                                    | Effect on the check                                                                                                                                              |
+| ---------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A `const`, `let` or `var` with any initializer, such as an object, a regular expression or a call                                                    | None. A function that uses its value is an error, except a [constant](#imports-and-exports) that RattleScript can calculate and a [lookup table](#lookup-tables) |
+| An `interface`, a type alias, an enum, or a declaration with `declare`                                                                               | None. A function that uses one that is unsupported is an error                                                                                                   |
+| A [component](#jsx), a function expression, a class expression or a function with a [parameter of type `never`](#a-check-that-every-case-is-handled) | Counted as not checked                                                                                                                                           |
+| An unsupported function or class, a namespace, or a statement that runs, such as `register(run)`                                                     | Reported at the code, so the command fails                                                                                                                       |
 
 A contract on such code is always an error. In a `.rts` file, every declaration has to be supported.
 
@@ -477,7 +477,7 @@ export function width(s: Shape): bigint {
 
 - The other forms are `const unhandled: never = s`, `s satisfies never`, and `assertNever(s)` without `return` or after `throw`. They work in a `switch`, after an `if` and anywhere else a statement can be.
 - If the statement can run, for example because of a cast, the check reports `Type invariant failed: never`. If it cannot, the rest of its block is not checked.
-- Nothing can call a function with a parameter of type `never`, so its body is not checked and it cannot have a contract.
+- Nothing can call a function with a parameter of type `never`, so it is counted as [not checked](#code-that-is-not-checked) and cannot have a contract.
 - As a part of an expression, as in `a ? b : assertNever(s)`, the call is rejected.
 
 ### Functions that throw

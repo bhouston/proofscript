@@ -160,9 +160,9 @@ test.each([
 export function f(s: Two): bigint { switch (s.kind) { case 'a': return s.v; ${second} default: { ${last} } } }
 /** @ensures result === (s.kind === 'a' ? s.v : 2n) */
 export function g(s: Two): bigint { if (s.kind === 'a') return s.v; ${second.replace("case 'b':", "if (s.kind === 'b')")} ${last} }`;
-  expect(await check(text(unreachable))).toEqual({ verified: ['no', 'f', 'g'], messages: [] });
+  expect(await check(text(unreachable))).toEqual({ verified: ['f', 'g'], messages: [] });
   // TypeScript accepts the cast although a case is missing.
-  expect(await check(text(claimed, ''))).toEqual({ verified: ['no'], messages: [never, never] });
+  expect(await check(text(claimed, ''))).toEqual({ verified: [], messages: [never, never] });
 });
 
 test.each([
@@ -173,15 +173,47 @@ test.each([
   ],
 ])('goes on after { %s }', async (body, post) => {
   const text = (given: string) => `${helper}/** @ensures ${given} */\nexport function f(s: Two): bigint { ${body} }`;
-  expect(await check(text(post))).toEqual({ verified: ['no', 'f'], messages: [] });
-  expect(await check(text(`!(${post})`))).toEqual({ verified: ['no'], messages: ['Postcondition failed'] });
+  expect(await check(text(post))).toEqual({ verified: ['f'], messages: [] });
+  expect(await check(text(`!(${post})`))).toEqual({ verified: [], messages: ['Postcondition failed'] });
+});
+
+test('a function with a parameter of type never is counted as not checked', async () => {
+  const library = fixture(
+    "import { log } from './log.js';\nexport function no(x: never): never { log(x); throw new Error(x); }",
+  );
+  writeFileSync(join(dir, 'log.ts'), 'export const log = (x: unknown): void => {};');
+  const user = fixture(
+    `import { no } from './${library.split('/').at(-1)!.replace('.ts', '.js')}';\n/** @ensures result > 0 */\nexport function f(k: 'a' | 'b'): number { if (k === 'a') return 1; if (k === 'b') return 2; return no(k); }`,
+  );
+  const summaries: string[] = [];
+  const report = await verify([library, user, join(dir, 'log.ts')], {
+    onSummary: ({ name }) => void summaries.push(name),
+  });
+  expect(report).toEqual({ verified: ['log', 'f'], diagnostics: [], unchecked: 1 });
+  expect(summaries).toEqual(['log', 'f']);
+  expect(await verify([library, join(dir, 'log.ts')])).toEqual({ verified: ['log'], diagnostics: [], unchecked: 1 });
+  // Code that is not checked can call it.
+  const { messages } = await check(
+    'function no(x: never): never { Math.max = () => 1; throw new Error(x); }\nexport function f(): number { return Math.max(1, 2); }',
+  );
+  expect(messages).toEqual([expect.stringMatching(/^Math may be replaced by code that is not checked/)]);
+  const { diagnostics, outputs } = await compile(
+    [
+      fixture(
+        `${helper.replace('function', 'export function')}/** @requires n > 0n */\nexport function g(n: bigint): bigint { return n; }`,
+      ),
+    ],
+    { checkedExports: true },
+  );
+  expect(diagnostics).toEqual([]);
+  expect(outputs[0]!.javascript).toContain('precondition failed');
 });
 
 test('a function with a parameter of type never has no contract and no value', async () => {
   const text = (body: string) =>
     `${helper}export function f(s: Two): bigint { if (s.kind === 'a') return 1n; if (s.kind === 'b') return 2n; ${body} }`;
   const place = 'Write the call of no as a statement of its own or after return, so that it can be proved unreachable';
-  expect(await check(text('const n: bigint = no(s); return n;'))).toEqual({ verified: ['no'], messages: [place] });
+  expect(await check(text('const n: bigint = no(s); return n;'))).toEqual({ verified: [], messages: [place] });
   expect(await check('/** @ensures result === 1 */\nexport function f(x: never): number { return 1; }')).toEqual({
     verified: [],
     messages: ['A function with a parameter of type never cannot have a contract, because no value has that type'],
