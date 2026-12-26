@@ -210,6 +210,9 @@ function walk(
     for (const store of declared ? [] : (property.declarations ?? []).filter(ts.isBinaryExpression)) {
       const stored = checker.getTypeAtLocation(store.right);
       if (hasValue(stored)) continue;
+      // Such a field is never used as a number, and `this.data.count` throws without a value.
+      const nilOrObject = ts.TypeFlags.Object | ts.TypeFlags.Null | ts.TypeFlags.Undefined;
+      if (stored.isUnion() && stored.types.every(({ flags }) => flags & nilOrObject)) continue;
       const from = checker.getSymbolAtLocation(unwrap(store.right));
       const source = from?.valueDeclaration;
       const circular = !!(stored.flags & ts.TypeFlags.Undefined) && !!source && ts.isBinaryExpression(source);
