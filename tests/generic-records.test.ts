@@ -242,7 +242,7 @@ export interface Child extends Broken<bigint> {}`,
   );
   expect(verified).toEqual(['date', 'opt', 'options']);
   expect(messages).toEqual([
-    'Expected bigint, number, boolean or string, found Callback',
+    expect.stringContaining('add @pure f to the contract'),
     "TS2304 Cannot find name 'Missing'.",
     "TS2304 Cannot find name 'Missing'.",
   ]);
