@@ -427,10 +427,19 @@ function lowerWith(
         // Two objects never share one that each of them makes itself. The engine compares those of one class.
         const elsewhere = (path?: string) => {
           const from = owned && steps === 2 ? origin(path) : undefined;
-          return !!from && !methods.mayBeSame(refOf(from.cls), other) && methods.ownsField(from.cls, from.key);
+          return (
+            !!from &&
+            from.cls.getSourceFile() === cls.getSourceFile() &&
+            !methods.mayBeSame(refOf(from.cls), other) &&
+            methods.ownsField(from.cls, from.key)
+          );
         };
         breaks ||= writes.some(
-          (write) => keys.has(write.key) && methods.mayBeSame(write.type, owner) && !elsewhere(write.root),
+          (write) =>
+            keys.has(write.key) &&
+            // A getter can read the field of any object that it reaches.
+            (write.key !== path.at(-1) || methods.mayBeSame(write.type, owner)) &&
+            !elsewhere(write.root),
         );
         return false;
       };

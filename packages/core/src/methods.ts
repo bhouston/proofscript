@@ -296,6 +296,24 @@ function storedValues(cls: ts.ClassDeclaration, key: string) {
   return values;
 }
 
+const returns = (node: ts.Node): boolean =>
+  (ts.isReturnStatement(node) && !!node.expression) || !!ts.forEachChild(node, returns);
+
+const copying =
+  /\b(?:assign|definePropert(?:y|ies)|setPrototypeOf|fromEntries|structuredClone|Reflect|Proxy|__proto__)\b/;
+/** Whether code of a file may store in a field, or make an object of a class, without naming the field. */
+function copiesFields(file: ts.SourceFile) {
+  const visit = (node: ts.Node): boolean =>
+    (ts.isIdentifier(node) && copying.test(node.text)) ||
+    ts.isSpreadAssignment(node) ||
+    (ts.isBindingElement(node) && !!node.dotDotDotToken) ||
+    ts.isForInStatement(node) ||
+    (ts.isElementAccessExpression(node) && !literalKey(node.argumentExpression) && changed(node)) ||
+    !!ts.forEachChild(node, visit);
+  return visit(file);
+}
+const literalKey = (node: ts.Expression) => ts.isStringLiteralLike(node) || ts.isNumericLiteral(node);
+
 function assigns(node: ts.Node): node is ts.BinaryExpression {
   return ts.isBinaryExpression(node) && storing.has(node.operatorToken.getText());
 }
@@ -946,10 +964,29 @@ export class Methods {
       .filter((cls) => cls.name && classInvariants(cls).length);
   }
 
-  /** Whether an object of one class may be one of the other. An unknown class may be any. */
+  /**
+   * Whether an object of one class may be one of the other. An unknown class may be any. TypeScript also accepts an
+   * object for a class that is not a base class of its own, if it has the members.
+   */
   mayBeSame(a: ClassRef | undefined, b: ClassRef | undefined) {
     const [x, y] = [a, b].map((ref) => ref && this.classDeclaration(ref));
-    return !x || !y || this.related(x, y) || this.related(y, x);
+    if (!x || !y || this.related(x, y) || this.related(y, x)) return true;
+    const [xs, ys] = [this.memberNames(x), this.memberNames(y)];
+    return [...xs].every((name) => ys.has(name)) || [...ys].every((name) => xs.has(name));
+  }
+
+  /** The members of the objects of a class, by name. */
+  private memberNames(cls: ts.ClassDeclaration) {
+    const names = new Set<string>();
+    const visit = (node: ts.Node): void => {
+      if (ts.isClassElement(node) && !isStaticMember(node) && !ts.isConstructorDeclaration(node))
+        names.add((node.name && memberKey(node.name)) ?? node.getText());
+      if (assigns(node) && ts.isPropertyAccessExpression(node.left) && isOwnField(node.left, node.left.name.text))
+        names.add(node.left.name.text);
+      ts.forEachChild(node, visit);
+    };
+    for (const c of this.chain(cls)) ts.forEachChild(c, visit);
+    return names;
   }
 
   /** The fields that a read of `key` may read: the field itself, or those that a getter of that name reads. */
@@ -967,16 +1004,45 @@ export class Methods {
     return seen;
   }
 
-  /** Whether each object of the class makes the object in its field itself, so that no two of them share one. */
+  /**
+   * Whether each object of the class makes the object in its field itself, so that no two of them share one. Every store
+   * in a field of this name has to be `= new C()` or `= null`, on any object in the files that are read.
+   */
   ownsField(cls: ts.ClassDeclaration, key: string) {
-    const places = this.places(cls, key).filter(({ object }) => this.mayHold(object, cls) !== false);
-    const values = [...this.chain(cls)].flatMap((c) => storedValues(c, key));
-    return (
-      values.length > 0 &&
-      [...values, ...places.map(placeValue)].every(
-        (value) => value && results(value).every((v) => ts.isNewExpression(v) || v.kind === ts.SyntaxKind.NullKeyword),
-      )
+    const files = new Set([...this.lineage(cls).map((c) => c.getSourceFile()), ...this.roots]);
+    if (!cls.name || ![...this.chain(cls)].some((c) => storedValues(c, key).length)) return false;
+    return [...files].every(
+      (file) =>
+        !copiesFields(file) &&
+        fieldChanges(file).every(({ key: name, node }) => name !== key || this.makes(node, file)),
     );
+  }
+
+  /** Whether a place that changes a field stores a new object of a class there, or null. */
+  private makes(node: ts.Node, file: ts.SourceFile): boolean {
+    if (ts.isPropertyDeclaration(node)) return !node.initializer || this.isNew(node.initializer, file);
+    const { parent } = node;
+    return (
+      assigns(parent) &&
+      parent.left === node &&
+      ts.isExpressionStatement(parent.parent) &&
+      this.isNew(parent.right, file)
+    );
+  }
+
+  /** Whether each value of an expression is null or an object that a class of the program makes there. */
+  isNew(value: ts.Expression, file: ts.SourceFile): boolean {
+    return results(value).every((v) => {
+      if (v.kind === ts.SyntaxKind.NullKeyword) return true;
+      // `this.k = o.k = new C()` stores one object twice.
+      const stored = ts.findAncestor(v, (node) => node === value || assigns(node))!;
+      if (!ts.isNewExpression(v) || !ts.isIdentifier(v.expression) || assigns(stored)) return false;
+      const cls = this.classDeclaration({ file, name: v.expression.text });
+      // A constructor can return another object.
+      return (
+        !!cls && ![...this.chain(cls)].some((c) => c.members.some((m) => ts.isConstructorDeclaration(m) && returns(m)))
+      );
+    });
   }
 
   // The checked file may also patch or derive from a class that it imports.
