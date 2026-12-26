@@ -382,7 +382,8 @@ m(xs) { ${code} }
 
     test.each([
       ['Grid', 'Arrays of Row are unsupported here'],
-      ['readonly Point[]', 'Arrays of Point are unsupported here'],
+      ['readonly Point[]', 'For objects of a class C, write Array<C>'],
+      ['Array<Row>', 'Objects need a class that can be found'],
       ['Row | null', 'Expected a parameter with a supported JSDoc type'],
     ])('%s is rejected', async (type, message) => {
       const method: Method = () => ({ tags: ['@ensures true'], result: 'number', code: 'return 1;' });

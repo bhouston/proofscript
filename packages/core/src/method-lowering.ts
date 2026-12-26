@@ -329,9 +329,13 @@ function lowerWith(
     const numeric = !!(numericAnnotationName(element, checker) ?? jsdocNumericName(element));
     if (numeric) elementTypes.add(text);
     const scalar = numeric || scalars.has(element.kind);
+    const objects =
+      readonly || ts.isArrayTypeNode(type)
+        ? 'For objects of a class C, write Array<C>'
+        : 'Objects need a class that can be found';
     const problem = scalar
       ? `Declare array results as readonly ${text}[]`
-      : `Arrays of ${text} are unsupported here. The elements can be numbers, strings, booleans, bigints or of a numeric type such as uint8. For objects of a class C, write Array<C>`;
+      : `Arrays of ${text} are unsupported here. The elements can be numbers, strings, booleans, bigints or of a numeric type such as uint8. ${objects}`;
     return { declared, supported: !!declared || (scalar && (readonly || !!param)), problem };
   }
 
