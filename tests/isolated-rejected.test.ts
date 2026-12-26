@@ -208,8 +208,16 @@ describe('a function that is left out', () => {
     ['a type error', 'function bad(x) { return missing; }', "4:33 TS2304 Cannot find name 'missing'."],
     ['a call of a function without a contract', 'function bad(x) { return other(x); }', '4:33 TS2304'],
     ['an unsupported statement', 'function bad(x) { a: for (;;) { break a; } return x; }', '4:26 Labeled'],
-    ['a reserved name', 'function bad(x) { const a$ = x; return a$; }', '4:1 Reserved $'],
-    ['a reserved name in an arrow function', 'const bad = (x) => { const a$ = x; return a$; };', '4:1 Reserved $'],
+    [
+      'a reserved name',
+      'function bad(x) { const a$ = x; return a$; }',
+      '4:1 Names and comments in an isolated function',
+    ],
+    [
+      'a reserved name in an arrow function',
+      'const bad = (x) => { const a$ = x; return a$; };',
+      '4:1 Names and comments in an isolated function',
+    ],
     ['a second value', 'function bad(x) { return x; }\nbad = null;', '4:1 bad is assigned or declared again'],
     ['JSX', 'function bad(x) { return <a />; }', '4:33 JSX is unsupported'],
   ])('is reported because of %s, and stops its callers only', async (_name, code, problem) => {
@@ -290,4 +298,42 @@ export class Queue {
     expect(verified).toEqual([]);
     expect(problems).toHaveLength(1);
   }
+});
+
+describe('a $ or an escape', () => {
+  const text = (body: string, ensures: string) => [
+    `/** @param {string} s
+ * @returns {string}
+ * @ensures ${ensures} */
+export function f(s) { ${body} }
+`,
+    `export class C {
+  /** @param {string} s
+   * @returns {string}
+   * @ensures ${ensures} */
+  f(s) { ${body} }
+}
+`,
+  ];
+
+  test.each([
+    ["return s.replace(/\\/+$/, '');", 'result.length <= s.length', 'result === s'],
+    ["return s + '$';", 'result === s + "$"', 'result === s'],
+    ['return `$${s}`;', 'result === "$" + s', 'result === s'],
+    ["return /^a$/.test(s) ? 'b' : s;", 'result === s || result === "b"', 'result === s'],
+  ])('is accepted in a literal: %s', async (body, holds, wrong) => {
+    for (const source of text(body, holds)) expect((await check(source)).verified).toHaveLength(1);
+    for (const source of text(body, wrong)) expect((await check(source)).verified).toEqual([]);
+  });
+
+  test.each(["const s$ = 'x'; return s;", 'const \\u0061 = s; return a;', '/* a$ */ return s;', "return this['a$b'];"])(
+    'is refused in a name or a comment: %s',
+    async (body) => {
+      for (const source of text(body, 'true')) {
+        const { verified, problems } = await check(source);
+        expect(verified).toEqual([]);
+        expect(problems.join('\n')).toMatch(/Names and comments in .* cannot contain \$ or an escape/);
+      }
+    },
+  );
 });
