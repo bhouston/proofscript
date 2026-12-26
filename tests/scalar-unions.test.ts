@@ -22,7 +22,7 @@ const load = async (javascript: string) =>
     string,
     (...args: unknown[]) => unknown
   >;
-const types = `import type { int, uint8 } from '@rattlescript/core';
+const types = `import type { FiniteNumber, int, uint8 } from '@rattlescript/core';
 type Gap = 'auto' | number;
 type Size = 'small' | 'large' | 1 | 2;
 interface Props { readonly gap: string | number; readonly pad?: Gap | null; readonly size: number }
@@ -282,6 +282,25 @@ test.each([
     "return v.kind === 'a' ? v.v : 0;",
     'In a union, give this field the same scalar type',
   ],
+  [
+    "v: { kind: 'a'; v: int } | { kind: 'b'; v: string }",
+    'number',
+    "return v.kind === 'b' ? v.v.length : 0;",
+    'In a union, give this field the same scalar type',
+  ],
+  [
+    "v: { kind: 'a'; v: FiniteNumber } | { kind: 'b'; v: string }",
+    'number',
+    "return v.kind === 'b' ? v.v.length : 0;",
+    'In a union, give this field the same scalar type',
+  ],
+  [
+    "v: { kind: 'a'; v?: number } | { kind: 'b'; v: string }",
+    'number',
+    "return v.kind === 'b' ? v.v.length : 0;",
+    'In a union, give this field the same scalar type',
+  ],
+  ["v: { kind: 'a' | 1; v: bigint } | { kind: 'b' | 2 }", 'number', 'return 0;', 'A union of object types needs a tag'],
 ])('rejects f(%s): %s { %s }', async (params, result, body, message) => {
   const { verified, messages } = await check(f(params, result, body));
   expect(verified).not.toContain('f');
@@ -307,24 +326,35 @@ test('a class method cannot take one', async () => {
 test('a specification tests each type that it uses', async () => {
   const source = (test: string) => `spec function small(x: string | number): boolean
 { return typeof x === 'string' ? x === 'a' : ${test}x < 5; }
+spec function one(x: string | number): boolean { return typeof x === 'string' ? false : x === 1; }
 function f(x: string | number): string | number
   requires small(x);
   ensures result !== 'b';
 { return x; }
 function g(): string | number { return f('a'); }`;
   const good = await check(source("typeof x === 'number' && "), 'rts');
-  expect(good).toEqual({ verified: ['small', 'f', 'g'], messages: [] });
+  expect(good).toEqual({ verified: ['small', 'one', 'f', 'g'], messages: [] });
   expect((await check(source(''), 'rts')).messages[0]).toBe('x can be something other than number');
 });
 
 test('a refinement in a union is not lost', async () => {
-  const { messages } = await check(
-    `spec function above(x: number): boolean { return x > 0; }
-type Positive = number where above;
-export function f(x: { readonly p: Positive | string }): number { return 0; }`,
+  const refined = fixture(
+    `export spec function above(x: number): boolean { return x > 0; }
+export type Positive = number where above;`,
     'rts',
   );
-  expect(messages).toEqual(['Use a refinement directly on a parameter, return or local']);
+  const name = refined.split('/').at(-1);
+  const { diagnostics } = await verify([
+    fixture(
+      `import type { Positive } from './${name}';
+export function f(x: Positive | string): number { return 0; }
+export function g(x: { readonly p: Positive | string }): number { return 0; }`,
+      'rts',
+    ),
+  ]);
+  expect(diagnostics.map((d) => d.message)).toEqual(
+    Array(2).fill('Use a refinement directly on a parameter, return or local'),
+  );
 });
 
 test('JSDoc types', async () => {
