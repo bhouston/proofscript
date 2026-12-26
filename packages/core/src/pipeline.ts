@@ -1,5 +1,6 @@
 import { basename, isAbsolute, join, relative, resolve } from 'node:path';
 import ts from 'typescript';
+import { hasContractTag } from './contract-expression.js';
 import { declarationIndex, collectAssumptions, numericAssumptions, type Assumptions } from './assumptions.js';
 import type { ProofTape } from './certificates.js';
 import type { ProofPass } from './incremental.js';
@@ -25,7 +26,7 @@ import { methodReplay } from './method-replay.js';
 import { regressionCase, replayPath } from './regression.js';
 import type { ProofGoal } from './answer.js';
 import { mayThrow, solve } from './engine.js';
-import { contractClass, hasContractTag } from './methods.js';
+import { contractClass } from './methods.js';
 import { foreignInstance } from './class-types.js';
 import { classesAsJavaScript } from './ts-classes.js';
 import { fileSuppression, uncheckedFile } from './untrusted.js';

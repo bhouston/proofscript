@@ -3,6 +3,7 @@ import {
   anything,
   arrayElement,
   declared,
+  literalValues,
   nilIn,
   nilOf,
   primitive,
@@ -20,8 +21,8 @@ type Fail = (node: ts.Node, reason: string) => never;
 
 // A type such as uint8 restricts its sort. Lowering turns this into a premise
 // for a parameter field and an obligation for a result field.
-function refined(type: string | undefined) {
-  return type && numericRefinement(type, '', { file: '', line: 0, column: 0 }, false) ? { refinement: type } : {};
+function refined(type: string | undefined, sort?: Sort) {
+  return type && numericRefinement(type, '', { file: '', line: 0, column: 0 }, false, sort) ? { refinement: type } : {};
 }
 
 /** A member of an object type. A utility type such as Partial<T> can change what its declaration says. */
@@ -327,9 +328,10 @@ function recordField(
   if (nested && names)
     unsupported(prop, 'A nested record cannot be optional, null or undefined. Only a field with a scalar can');
   if (nested) return { name, sort: nested };
+  const type = checker.getNonNullableType(checker.getTypeFromTypeNode(prop.type));
   let base: Sort;
   try {
-    base = primitive(checker.getNonNullableType(checker.getTypeFromTypeNode(prop.type)), prop.type, names);
+    base = primitive(type, prop.type, names);
   } catch {
     if (anything(checker.getTypeFromTypeNode(prop.type)))
       unsupported(
@@ -341,7 +343,8 @@ function recordField(
       'Record fields must be number, int, float64, float32, bigint, boolean, string or a nested record',
     );
   }
-  return { name, sort: admit(declared(base, value, checker, policy)), ...mark };
+  const own = declared(base, value, checker, policy);
+  return { name, sort: admit(own), ...refined(literalValues(type), own), ...mark };
 }
 
 /** Say at a use why a declared field is not in the shape of its record. */

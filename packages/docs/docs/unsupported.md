@@ -117,7 +117,7 @@ export function points(level: Level): number {
 }
 ```
 
-A [union of literals](supported.md#values-and-types) is checked as any number or string. Add a `@requires` if the proof needs the exact values.
+The proof knows that a parameter with a [union type](supported.md#literal-types) has one of the listed values.
 
 The declaration of an enum does not affect the rest of a `.ts` file. What counts is what checked code does with it:
 

@@ -374,13 +374,15 @@ export type Stmt = { loc: Location; calls?: boolean } & (
   | { kind: 'throw'; values: Expr[] }
   // The caught value is unknown. A rethrow is a `throw` without values.
   | { kind: 'try'; body: Stmt[]; catch?: Stmt[]; finally?: Stmt[] }
-  // Unlabeled jumps to the innermost loop.
+  // The clauses of a `switch`, each behind its test. A `break` in them leaves it.
+  | { kind: 'switch'; body: Stmt[] }
+  // Unlabeled jumps to the innermost loop, or switch for `break`.
   | { kind: 'break' }
   | { kind: 'continue' }
 );
 /** The statement lists directly inside a statement. Every traversal of statements depends on it. */
 export function blocks(s: Stmt): Stmt[][] {
-  if (s.kind === 'while') return [s.body];
+  if (s.kind === 'while' || s.kind === 'switch') return [s.body];
   if (s.kind === 'if') return [s.yes, s.else];
   return s.kind === 'try' ? [s.body, s.catch ?? [], s.finally ?? []] : [];
 }
@@ -413,6 +415,7 @@ export function expressions(s: Stmt): Expr[] {
     case 'lemma':
       return [s.expr];
     case 'try':
+    case 'switch':
     case 'break':
     case 'continue':
       return [];

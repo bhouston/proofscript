@@ -2622,6 +2622,17 @@ class Execution {
         path = this.attempt(stmt, env, path, exits);
         continue;
       }
+      if (stmt.kind === 'switch') {
+        const left: Leave[] = [];
+        this.jumps.push({ break: left, continue: this.jumps.at(-1)?.continue ?? [] });
+        try {
+          path = this.block(stmt.body, env, path, exits);
+        } finally {
+          this.jumps.pop();
+        }
+        path = this.meet(env, [{ path, env, loc: stmt.loc }, ...left]);
+        continue;
+      }
       path = this.begin(stmt, env, path);
       if (stmt.kind === 'if') {
         const value = this.expr(stmt.test, env, path);
@@ -2886,11 +2897,13 @@ class Execution {
     // Nothing is proved about an expanded function on its own, so each call must run its body.
     if (fn.expanded && previous)
       throw new Unsupported(loc, 'Recursion through ' + declaredName(fn.name) + ' is unsupported');
+    // A result type alone, such as `-1 | 0 | 1`, says too little about the result, so callers use the body too.
+    const refined = fn.ensures.length > 0 && fn.ensures.every((post) => post.refinement);
     // Measured functions keep their induction boundary.
     const inline =
       call &&
       !fn.expanded &&
-      (fn.inline || (this.options.inlineCalls && this.callDepth === 1)) &&
+      (fn.inline || refined || (this.options.inlineCalls && this.callDepth === 1)) &&
       !fn.decreases &&
       !fn.lemma &&
       !fn.trusted;
@@ -3262,7 +3275,7 @@ const calledIn = (body: Stmt[]) => dependencies({ requires: [], ensures: [], bod
 function escaping(body: Stmt[]): Stmt[] {
   return body.flatMap((s): Stmt[] => {
     if (s.kind === 'try') return escaping([...(s.catch ?? s.body), ...(s.finally ?? [])]);
-    if (s.kind === 'while') return [{ ...s, body: escaping(s.body) }];
+    if (s.kind === 'while' || s.kind === 'switch') return [{ ...s, body: escaping(s.body) }];
     return s.kind === 'if' ? [{ ...s, yes: escaping(s.yes), else: escaping(s.else) }] : [s];
   });
 }

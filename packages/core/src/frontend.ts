@@ -16,7 +16,7 @@ import {
 import { genericStep } from './callback-context.js';
 // oxlint-disable-next-line import/no-cycle -- the verifier stages call each other; breaking the cycle needs a redesign
 import { commonJs, commonJsUnsupported, standardCalls } from './isolated.js';
-import { contractClass, hasContractTag, inert } from './methods.js';
+import { contractClass, inert } from './methods.js';
 import { moduleWrites, replacesDeclarations } from './module-writes.js';
 import {
   assignments,
@@ -71,6 +71,7 @@ import { forLoop, forOf, measure, whileLoop } from './lower-loops.js';
 import { functionCall, rangedParameters } from './lower-calls.js';
 import { tableRead, wholeTable } from './lower-tables.js';
 import { conversion, mathCall, numberConstant } from './lower-math.js';
+import { switchStatement } from './lower-switch.js';
 import { known, typeTest } from './lower-unknown.js';
 import { refuseFeatures } from './refused-features.js';
 import { fail, findJsx, jsxUnsupported, location, replacesNames, Unsupported } from './unsupported.js';
@@ -132,6 +133,7 @@ import { literalDeclaration, topLevel, type Untrusted } from './untrusted.js';
 import { checkVars, isModule } from './var-scope.js';
 import { basename } from 'node:path';
 import ts from 'typescript';
+import { hasContractTag } from './contract-expression.js';
 
 /** Whether code has a clause of a contract. */
 export const contracted = (node: ts.Node, checker: ts.TypeChecker): boolean =>
@@ -679,7 +681,7 @@ function statement(lowering: Lowering, node: ts.Statement, scope: Scope): Stmt[]
   if (ts.isLabeledStatement(node)) fail(node, 'Labeled statements, break and continue are unsupported');
   if (ts.isBreakStatement(node) || ts.isContinueStatement(node)) {
     const jump = ts.isBreakStatement(node) ? 'break' : 'continue';
-    if (!lowering.loops) fail(node, `Unsupported ${jump} outside a loop`);
+    if (!lowering.loops && !(jump === 'break' && lowering.switches)) fail(node, `Unsupported ${jump} outside a loop`);
     return [{ loc, kind: jump }];
   }
   if (ts.isForInStatement(node))
@@ -692,6 +694,7 @@ function statement(lowering: Lowering, node: ts.Statement, scope: Scope): Stmt[]
   }
   if (ts.isThrowStatement(node)) return [thrown(lowering, node, scope)];
   if (ts.isTryStatement(node)) return [attempt(lowering, node, scope)];
+  if (ts.isSwitchStatement(node) && !methods) return switchStatement(lowering, node, scope);
   // A plain block runs once. Its own scope keeps shadowing locals apart.
   if (ts.isBlock(node))
     return [

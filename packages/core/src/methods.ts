@@ -11,6 +11,7 @@ import {
   storing,
   type Stored,
 } from './module-writes.js';
+import { hasContractTag } from './contract-expression.js';
 import { declaredType, stringFields } from './string-tokens.js';
 import {
   anyType,
@@ -92,9 +93,6 @@ export function contractClass(node: ts.Node): node is ts.ClassDeclaration {
 /** The invariants that every method of a class assumes. */
 export const classInvariants = (cls: ts.ClassDeclaration) =>
   ts.getJSDocTags(cls).filter(({ tagName }) => tagName.text === 'invariant');
-
-export const hasContractTag = (node: ts.Node) =>
-  /@(?:requires|ensures|invariant|snapshot|reads|writes|preserves)\b/.test(node.getFullText());
 
 // Declarations that run no code when the module loads, so no proof can
 // depend on them. They are reported but do not stop other functions.
