@@ -92,6 +92,8 @@ export interface MemberUse {
   data: boolean;
   /** Whether it is only used of the object that the method is called on. */
   self: boolean;
+  /** Whether it is used through `super`, which no derived class can change. */
+  above?: boolean;
   at: ts.Node;
 }
 
@@ -103,12 +105,12 @@ export interface MemberUse {
 export function usedClasses(user: ts.ClassDeclaration, checker: ts.TypeChecker, files: Iterable<ts.SourceFile>) {
   const found = new Map<ts.ClassDeclaration, ts.Node>();
   const members: MemberUse[] = [];
-  const add = (d: ts.Declaration, key: string, self: boolean, at: ts.Node) => {
+  const add = (d: ts.Declaration, key: string, self: boolean, at: ts.Node, above = false) => {
     const data = !ts.isMethodDeclaration(d) && !ts.isAccessor(d);
     // In JavaScript an assignment in the constructor declares a field.
     const cls = data ? ts.findAncestor(d, ts.isClassDeclaration) : d.parent;
     if (!cls || !ts.isClassDeclaration(cls) || cls.getSourceFile().isDeclarationFile) return;
-    members.push({ cls, key, data, self, at });
+    members.push({ cls, key, data, self, above, at });
     if (data || cls === user || found.has(cls)) return;
     found.set(cls, at);
     search(cls, at);
@@ -116,9 +118,10 @@ export function usedClasses(user: ts.ClassDeclaration, checker: ts.TypeChecker, 
   function search(cls: ts.ClassDeclaration, at?: ts.Node) {
     const visit = (node: ts.Node): void => {
       if (ts.isPropertyAccessExpression(node)) {
-        const self = [ts.SyntaxKind.ThisKeyword, ts.SyntaxKind.SuperKeyword].includes(node.expression.kind);
+        const above = node.expression.kind === ts.SyntaxKind.SuperKeyword;
+        const self = above || node.expression.kind === ts.SyntaxKind.ThisKeyword;
         for (const d of checker.getSymbolAtLocation(node.name)?.declarations ?? [])
-          add(d, node.name.text, self, at ?? node);
+          add(d, node.name.text, self, at ?? node, above);
       }
       ts.forEachChild(node, visit);
     };
@@ -175,7 +178,8 @@ export function mayDerive(
 }
 
 /** Whether a derived class declares another member in place of one that a checked class uses. */
-export const overrides = (cls: ts.ClassLikeDeclaration, { key, data }: MemberUse) =>
+export const overrides = (cls: ts.ClassLikeDeclaration, { key, data, above }: MemberUse) =>
+  !above &&
   cls.members.some(
     (m) =>
       m.name &&
