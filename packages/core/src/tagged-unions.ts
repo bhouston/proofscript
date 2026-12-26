@@ -28,6 +28,8 @@ function kinds({ sort, refinement }: Shape[number], policy: Policy): string | un
   return [refinement ?? kind, nil.null && 'null', nil.undefined && 'undefined'].filter(Boolean).join('|');
 }
 
+const nilOnly = /^(null|undefined)(\|undefined)?$/;
+
 /** The fields of a tagged union of object types, or undefined for any other type. */
 export function taggedShape(type: ts.TypeNode | undefined, checker: ts.TypeChecker, policy: Policy): Shape | undefined {
   const types = type ? membersOf(type, checker) : [];
@@ -60,19 +62,28 @@ export function taggedShape(type: ts.TypeNode | undefined, checker: ts.TypeCheck
     { name: tag, sort, refinement: tags.join('|'), tag: true },
     ...names.flatMap((name): Shape => {
       const fields = named(name);
-      const field = fields.find((f) => f)!;
       // A read of any other field is an error. See `recordPath`.
-      if (name === tag || typeof field.sort !== 'string') return [];
-      const values = tags.filter((_, i) => fields[i]).join('|');
-      const when = !fields.every((f) => f) && { when: { tag, sort, values } };
-      if (fields.every((f) => !f || JSON.stringify(f) === JSON.stringify(field))) return [{ ...field, ...when }];
+      if (name === tag || typeof fields.find((f) => f)!.sort !== 'string') return [];
+      const alike = (given: typeof fields): Shape | undefined => {
+        const field = given.find((f) => f);
+        if (!field || !given.every((f) => !f || JSON.stringify(f) === JSON.stringify(field))) return;
+        const values = tags.filter((_, i) => given[i]).join('|');
+        return [{ ...field, ...(!given.every((f) => f) && { when: { tag, sort, values } }) }];
+      };
+      const same = alike(fields);
+      if (same) return same;
       const cases = fields.flatMap((f, i) =>
         f ? [{ refinement: kinds(f, policy), when: { tag, sort, values: tags[i]! } }] : [],
       );
-      if (fields.some((f) => f && f.optional !== field.optional)) return [];
-      if (!cases.every((one): one is { refinement: string; when: When } => !!one.refinement)) return [];
-      const { optional } = field;
-      return [{ name, sort: 'unknown', cases, ...(optional && { optional }), ...when }];
+      // A type such as uint8 beside members with only null or undefined can be read in its own members.
+      if (!cases.every((one): one is { refinement: string; when: When } => !!one.refinement))
+        return alike(fields.map((f) => (f?.sort === 'unknown' && nilOnly.test(f.refinement!) ? undefined : f))) ?? [];
+      // The type of each member says whether it can lack the field.
+      const optional = fields.some((f) => f?.optional) && { optional: true as const };
+      const values = cases.map(({ when }) => when.values).join('|');
+      return [
+        { name, sort: 'unknown', cases, ...optional, ...(!fields.every((f) => f) && { when: { tag, sort, values } }) },
+      ];
     }),
   ];
 }

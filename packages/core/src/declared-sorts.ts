@@ -58,6 +58,12 @@ export function nilIn(type: ts.TypeNode, checker: ts.TypeChecker) {
   return given.isUnion() ? nilOf(given) : { null: false, undefined: false };
 }
 
+/** Whether null and undefined are the only values of a type. The type `never` of an optional field has none. */
+export const onlyNil = (type: ts.Type) =>
+  (type.isUnion() ? type.types : [type]).every(
+    ({ flags }) => flags & (ts.TypeFlags.Null | ts.TypeFlags.Undefined | ts.TypeFlags.Never),
+  );
+
 /** Reject a type that can be null or undefined. */
 function refuseNil(type: ts.TypeNode, checker: ts.TypeChecker, what: string) {
   const nil = nilIn(type, checker);

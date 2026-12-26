@@ -461,8 +461,9 @@ function select(
     };
   if (a.sort === 'unknown' && b.sort === 'unknown') {
     const views = { ...b.views, ...a.views };
-    // Where only one side has a view, nothing reads it on the other side.
-    for (const [tag, view] of Object.entries(views))
+    // Where only one side has a view, nothing reads it on the other side. It keeps what is known of it, such as that a
+    // number is an integer.
+    for (const [tag, view] of Object.entries(a.views))
       if (b.views[tag]) views[tag] = select<Term>(ctx, test, view, b.views[tag], loc);
     const identity = a.identity && b.identity ? ctx.If(test, a.identity, b.identity) : (a.identity ?? b.identity);
     return { sort: 'unknown', tag: ctx.If(test, a.tag, b.tag), views, ...(identity && { identity }) };

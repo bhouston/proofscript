@@ -1,5 +1,5 @@
 import ts from 'typescript';
-import { knownSort, plain } from './declared-sorts.js';
+import { allKinds, knownSort, plain } from './declared-sorts.js';
 import { isGeneric, sortParts, type Expr, type Stmt } from './ir.js';
 import { platformFile } from './library.js';
 import type { Scope } from './loop-inference.js';
@@ -30,10 +30,11 @@ export function platformGlobal(node: ts.Node, checker: ts.TypeChecker): node is 
 export function known(lowering: Lowering, node: ts.Expression, value: Typed): Typed {
   // typeof has an answer for every value, so nothing has to be proved for it.
   if (ts.isTypeOfExpression(outer(node).parent)) return value;
-  const sort = knownSort(lowering.checker.getTypeAtLocation(node));
+  const type = lowering.checker.getTypeAtLocation(node);
+  const sort = knownSort(type);
   if (!sort) return value;
   const { loc } = value.expr;
-  return { sort, expr: { kind: 'convert', target: sort, operand: value.expr, loc } };
+  return { sort, kinds: allKinds(type), expr: { kind: 'convert', target: sort, operand: value.expr, loc } };
 }
 
 /** The declaration `const type = typeof x` of a name, and the variable that keeps the value which `x` has there. */
