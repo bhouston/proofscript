@@ -137,11 +137,14 @@ test.each([
   60_000,
 );
 
-test('a constructor that may not set a field establishes no invariant, and no method can read the field', async () => {
+test('a constructor that may not set a field is reported, and no method can read the field', async () => {
   const file = save(floor('if (v > 0) {\n      ' + declared + '1;\n    }', 'v'));
   const unset = expect.stringContaining('n can be undefined in a new Floor');
   const report = await verify([file]);
-  expect(report.diagnostics.map((d) => d.message)).toEqual(['The field n can have no value here', unset]);
+  expect(report.diagnostics.map((d) => d.message)).toEqual([
+    expect.stringMatching(/^Cannot check the constructor\. n can be undefined in a new Floor/),
+    unset,
+  ]);
   expect(report.verified).toEqual(['Base.one']);
   expect(await verify([file], { isolated: true })).toMatchObject({
     verified: ['Base.one'],

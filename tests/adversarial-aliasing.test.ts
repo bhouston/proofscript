@@ -272,6 +272,7 @@ class Span {
 describe('notifications', () => {
   const preserving = '@requires preservesState( this.notify )';
   const source = (notify = 'notify() {}', grant = preserving) => `class Vector {
+  x = 0;
   ${notify}
   /** @param {number} n
    * ${grant}

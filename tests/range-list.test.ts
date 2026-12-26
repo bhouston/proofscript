@@ -21,7 +21,7 @@ const append = `class Queue {
    */
   add(start,count){this.list.push({start,count});}
 }`;
-const clear = `class Queue { /** @type {Array<{start: number, count: number}>} */ list = [];
+const clear = `class Queue {
   /** @requires writableRanges(this.list)
    * @ensures this.list.length === 0
    */
@@ -40,13 +40,16 @@ test('appends one range without changing the existing prefix', async () => {
   expect(bad.diagnostics[0]?.counterexample).toBeDefined();
 });
 test('clears an existing list', async () => {
-  for (const text of [clear, clear.replace('this.list.length=0', 'this.list=[]')])
+  // A method that stores the list makes it a field of the class, which needs a value in a new object.
+  const field = '/** @type {Array<{start: number, count: number}>} */\n  list = [];';
+  const store = clear.replace('class Queue {', 'class Queue {\n  ' + field);
+  for (const text of [clear, store.replace('this.list.length=0', 'this.list=[]')])
     expect(await check(text)).toEqual({ verified: ['Queue.clear'], diagnostics: [] });
   const labeled = await check(clear.replace('@ensures ', '@ensures empty: ').replace('length=0', 'length=1'));
   expect(labeled.diagnostics[0]).toMatchObject({ clause: 'empty', line: 3 });
   for (const replacement of ['length=1', 'length=4294967296', 'length+=0', 'other=0', 'length=start'])
     expect((await check(clear.replace('length=0', replacement))).verified).toEqual([]);
-  expect((await check(clear.replace('this.list.length=0', 'this.list=[1]'))).verified).toEqual([]);
+  expect((await check(store.replace('this.list.length=0', 'this.list=[1]'))).verified).toEqual([]);
 });
 test.each([
   ['this.list.length < 4294967295', 'this.list.length <= 4294967295'],
