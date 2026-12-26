@@ -559,7 +559,7 @@ export function f(y: int, us: readonly U[]): void {
     ['kk({ k: g(y), u: us[z(y)]! });', 'y >= 0'],
     ['num(g(y), us[Math.min(0, y)]!);', 'y >= 0'],
     ['const i = z(y - 1); return num(rec(y - 1, us), us[i]!);'],
-  ])('accepts %s', async (body, requires) => {
+  ])('accepts %s', async (body, requires?: string) => {
     expect(await check(source(body, requires))).toEqual({ verified: [...helpers, 'rec', 'f'], messages: [] });
   });
 });
