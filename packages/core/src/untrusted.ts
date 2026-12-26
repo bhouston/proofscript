@@ -207,7 +207,7 @@ function namesMember({ parent }: ts.Node) {
 }
 
 /** Every class and interface that a class or interface derives from, also through an alias, a call or another class. */
-function baseClasses(node: ts.ClassLikeDeclaration | ts.InterfaceDeclaration, checker: ts.TypeChecker) {
+export function baseClasses(node: ts.ClassLikeDeclaration | ts.InterfaceDeclaration, checker: ts.TypeChecker) {
   const found = new Set<ts.Declaration>();
   const addType = (type: ts.Type): void => {
     if (type.isUnionOrIntersection()) type.types.forEach(addType);

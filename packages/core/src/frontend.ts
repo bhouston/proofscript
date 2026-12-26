@@ -4,6 +4,7 @@ import { boundNames, lostType, numericAnnotationName } from './jsdoc-numeric.js'
 import {
   elementShape,
   leaves,
+  classFieldTypes,
   packageRecord,
   patternInputs,
   patternShape,
@@ -54,7 +55,15 @@ import {
 import { optionalRead, text } from './lower-strings.js';
 import { namesOf } from './scopes.js';
 import { collectionRead, collectionUpdate } from './lower-collections.js';
-import { bindRecord, changedRecord, checkDefaults, missingBinding, ofRecord, recordValue } from './lower-records.js';
+import {
+  bindRecord,
+  changedRecord,
+  checkDefaults,
+  hasElement,
+  missingBinding,
+  ofRecord,
+  recordValue,
+} from './lower-records.js';
 import { arrayValue, iterate, push, recordCall, reduce, search } from './lower-arrays.js';
 import { assign, variables } from './lower-locals.js';
 import { forLoop, forOf, measure, whileLoop } from './lower-loops.js';
@@ -125,6 +134,7 @@ import { importProblem, type LibraryImport, type LibraryImports, type LibraryUse
 import { literalDeclaration, topLevel, type Untrusted } from './untrusted.js';
 import { checkVars, isModule } from './var-scope.js';
 import { basename } from 'node:path';
+import { classChain } from './class-fields.js';
 import ts from 'typescript';
 import { hasContractTag } from './contract-expression.js';
 
@@ -298,6 +308,7 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
   const { checker, constants, functions, mixed, float64, ghosts, records, methods } = lowering;
   const updated = lowering.updates.get(node);
   if (updated) return updated;
+  if (use.position) return recordCall(lowering, node as ts.CallExpression, scope, mode)!;
   const own = methods?.expression(lowering, node, scope, mode);
   if (own) return own;
   const loc = location(node);
@@ -371,6 +382,8 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
   }
   const always = (value: boolean): Typed => ({ sort: 'boolean', expr: { kind: 'literal', value, loc } });
   if (use.condition && neverMissing(lowering, node, scope)) return always(true);
+  const exists = use.condition && hasElement(lowering, node, scope, mode, true);
+  if (exists) return exists;
   if (
     ts.isBinaryExpression(node) &&
     node.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken &&
@@ -386,6 +399,13 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
       (missing(node.left) && neverMissing(lowering, node.right, scope))
     )
       return always(differs);
+    const [side, other] = missing(node.right) ? [node.left, node.right] : [node.right, node.left];
+    const element = missing(other) && hasElement(lowering, side, scope, mode);
+    if (element) {
+      // The element is undefined, which equals null only with `==`.
+      if (other.kind === ts.SyntaxKind.NullKeyword && node.operatorToken.getText().length === 3) return always(differs);
+      return differs ? element : { sort: 'boolean', expr: { kind: 'unary', op: '!', operand: element.expr, loc } };
+    }
     const nil = (side: ts.Expression) => side.kind === ts.SyntaxKind.NullKeyword;
     const present = nil(node.right)
       ? presence(lowering, node.left)
@@ -1075,13 +1095,17 @@ export function lower(
     ts.forEachChild(node, (child) => checkNames(child, seen));
     if (!ts.isIdentifier(node)) return;
     const typeOf = (d: ts.Declaration | undefined) => {
-      if (!d || seen.has(d) || (!ts.isTypeAliasDeclaration(d) && !ts.isInterfaceDeclaration(d))) return;
-      const file = d.getSourceFile();
-      if (file.isDeclarationFile) return;
+      if (!d || seen.has(d)) return;
+      const cls = ts.isClassDeclaration(d);
+      if (!cls && !ts.isTypeAliasDeclaration(d) && !ts.isInterfaceDeclaration(d)) return;
+      if (d.getSourceFile().isDeclarationFile) return;
       seen.add(d);
-      const problem = sources.includes(file) ? undefined : library?.typeProblem(d);
-      if (problem) fail(d, problem);
-      checkNames(d, seen);
+      for (const part of cls ? classChain(d, checker) : [d]) {
+        const problem = sources.includes(part.getSourceFile()) ? undefined : library?.typeProblem(part);
+        if (problem) fail(part, problem);
+      }
+      // The methods of a class do not matter to a function that reads its fields.
+      for (const part of cls ? classFieldTypes(d, checker) : [d]) checkNames(part, seen);
     };
     const use = importUse(node, [...sources, ...types], checker);
     const type = ts.isPartOfTypeNode(use?.node ?? node);
@@ -1100,7 +1124,7 @@ export function lower(
       fail(node, 'Import the names of @rattlescript/core directly, not through another file');
     // A constant can share the name of a type.
     let declaration = type
-      ? use.symbol?.declarations?.find((d) => d !== use.symbol!.valueDeclaration)
+      ? use.symbol?.declarations?.find((d) => d !== use.symbol!.valueDeclaration || ts.isClassDeclaration(d))
       : use.symbol?.valueDeclaration;
     if (use.module && library) {
       if (use.name === '*' && use.node === node)
@@ -1124,7 +1148,14 @@ export function lower(
       }
     }
     if (type) {
-      if (!declaration || (!recordDeclaration(declaration, checker) && !scalarAlias(declaration, checker)))
+      if (
+        !declaration ||
+        !(
+          ts.isClassDeclaration(declaration) ||
+          recordDeclaration(declaration, checker) ||
+          scalarAlias(declaration, checker)
+        )
+      )
         fail(node, typeImport);
       return typeOf(declaration);
     }
@@ -1228,6 +1259,14 @@ export function lower(
             unread.add(file);
             owner = '';
             if (ts.isEnumDeclaration(node) && !contracted(node, checker)) return;
+            // There is nothing to add a contract to.
+            if (
+              ts.isClassDeclaration(node) &&
+              !node.members.some((m) => ts.isMethodDeclaration(m) || ts.isAccessor(m))
+            ) {
+              skipped++;
+              return;
+            }
           }
         }
         // The signature of the implementation is the one that is checked.
