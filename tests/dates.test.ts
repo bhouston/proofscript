@@ -236,6 +236,18 @@ export function f(x: number): number { const d = new Date(x); return Math.sign(x
   expect((await check(source(0))).messages).toEqual(['Postcondition failed']);
 });
 
+test('a loop invariant that is found only for the binary64 value', async () => {
+  const source = `/** @requires ${time}
+ * @ensures result */
+export function f(x: number, ns: readonly number[]): boolean {
+  const d = new Date(x);
+  let same = true;
+  for (let i = 0; i < ns.length; i++) if (-x !== 0 - x) same = false;
+  return same;
+}`;
+  expect(await check(source)).toEqual({ verified: ['f'], messages: [] });
+});
+
 test('a setter in a loop, with integers', async () => {
   const source = (bound: string) => `/** @numeric int
  * @requires 0 <= +x && +x <= 10000000000000 && 0 <= n && n <= 1000
