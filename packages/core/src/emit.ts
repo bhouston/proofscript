@@ -1,4 +1,4 @@
-import { dirname, join, relative } from 'node:path';
+import { basename, dirname, join, relative, resolve } from 'node:path';
 import { sourceProgram } from './class-types.js';
 import { contractDocs, Inexpressible, type ContractSource } from './contract-docs.js';
 import { isLemma, isNative, proofOnly } from './syntax.js';
@@ -186,16 +186,21 @@ export const markers = new Set([
   'exists',
 ]);
 
-/** Emit a verified standalone module. The checker must own the original AST. */
+/**
+ * Emit a verified standalone module. The checker must own the original AST.
+ * `imported` has the .rts sources whose types the declarations import from the same folder.
+ */
 export function emit(
   source: ts.SourceFile,
   checker: ts.TypeChecker,
   contracts?: ContractSource,
-): { javascript: string; declarations: string } {
+): { javascript: string; declarations: string; imported: string[] } {
   // Collect local import symbols before visiting bodies. The normalizer appends
   // its import, and a spelling alone cannot distinguish an alias or shadow.
   const imports = new Set<ts.ImportDeclaration>();
   const bindings = new Set<ts.Symbol>();
+  const types = new Map<ts.ImportDeclaration, ts.ImportSpecifier[]>();
+  const imported: string[] = [];
   for (const node of source.statements) {
     if (!ts.isImportDeclaration(node)) continue;
     const names = node.importClause?.namedBindings;
@@ -206,6 +211,16 @@ export function emit(
     }
     for (const spec of names.elements) {
       const binding = checker.getSymbolAtLocation(spec.name);
+      const typeOnly = node.importClause!.phaseModifier === ts.SyntaxKind.TypeKeyword || spec.isTypeOnly;
+      if (
+        typeOnly &&
+        binding &&
+        node.moduleSpecifier.text.endsWith('.rts') &&
+        !checker.getAliasedSymbol(binding).declarations?.some(proofOnly)
+      ) {
+        types.set(node, [...(types.get(node) ?? []), spec]);
+        continue;
+      }
       if (
         !binding ||
         (node.moduleSpecifier.text === '@rattlescript/core'
@@ -216,6 +231,7 @@ export function emit(
       bindings.add(binding);
     }
     imports.add(node);
+    if (types.has(node)) imported.push(resolve(dirname(source.fileName), node.moduleSpecifier.text));
   }
 
   // The variables of the output, in its order.
@@ -231,7 +247,24 @@ export function emit(
         if (binding && bindings.has(binding)) return context.factory.createKeywordTypeNode(ts.SyntaxKind.NumberKeyword);
       }
       if ((ts.isVariableStatement(node) || ts.isFunctionDeclaration(node)) && proofOnly(node)) return undefined;
-      if (ts.isImportDeclaration(node) && imports.has(node)) return undefined;
+      if (ts.isImportDeclaration(node) && imports.has(node)) {
+        const names = types.get(node);
+        if (!names) return undefined;
+        const { factory } = context;
+        // Every output goes to one folder, under the name of its source.
+        const module = `./${basename((node.moduleSpecifier as ts.StringLiteral).text, '.rts')}.js`;
+        return factory.createImportDeclaration(
+          undefined,
+          factory.createImportClause(
+            ts.SyntaxKind.TypeKeyword,
+            undefined,
+            factory.createNamedImports(
+              names.map(({ propertyName, name }) => factory.createImportSpecifier(false, propertyName, name)),
+            ),
+          ),
+          factory.createStringLiteral(module, true),
+        );
+      }
       if (ts.isExpressionStatement(node) && ts.isCallExpression(node.expression)) {
         const binding = checker.getSymbolAtLocation(node.expression.expression);
         if (binding && (bindings.has(binding) || (binding.valueDeclaration && isLemma(binding.valueDeclaration)))) {
@@ -274,7 +307,7 @@ export function emit(
     const error = output.diagnostics?.find((d) => d.category === ts.DiagnosticCategory.Error);
     if (error) throw new Error(ts.flattenDiagnosticMessageText(error.messageText, '\n'));
   }
-  return { javascript: js.outputText, declarations: dts.outputText };
+  return { javascript: js.outputText, declarations: dts.outputText, imported };
 }
 
 /**

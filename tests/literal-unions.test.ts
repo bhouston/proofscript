@@ -30,6 +30,14 @@ export function flip(d: Dir): Dir { return d === 'up' ? 'down' : 'up'; }
 `;
 const helpers = ['step', 'bit', 'flip'];
 
+test('a result type alone does not hide the body from the callers', async () => {
+  const cmp = `function cmp(a: number, b: number): -1 | 0 | 1 { return a < b ? -1 : a > b ? 1 : 0; }
+/** @ensures result === (a OP b) */
+export function less(a: number, b: number): boolean { return cmp(a, b) < 0; }`;
+  expect(await check(cmp.replace('OP', '<'))).toEqual({ verified: ['cmp', 'less'], messages: [] });
+  expect(await check(cmp.replace('OP', '<='))).toEqual({ verified: ['cmp'], messages: ['Postcondition failed'] });
+});
+
 test.each([
   ['d: Dir', "d === 'up' || d === 'down'"],
   ["d: 'a'", "d === 'a'"],

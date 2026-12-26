@@ -103,7 +103,7 @@ test.each([
   ["s.split(',')", 'TS2322'],
   ["s.split(',').length === 1 ? s : ''", split],
   ['s.split(/,/)[0]', split],
-  ["s.split(',')[1]", 'split may have no part at this index (the result would be undefined)'],
+  ["s.split(',')[1]", "s.split(',')[1] can be undefined"],
   ["s.replaceAll('', '-')", 'String method replaceAll needs a nonempty string literal pattern'],
   ["s.replaceAll(s, '-')", 'String method replaceAll needs a nonempty string literal pattern'],
   ["s.replaceAll(/a/g, '-')", 'String method replaceAll needs a nonempty string literal pattern'],
@@ -235,7 +235,7 @@ test('the model agrees with Node on random inputs', async () => {
   const report = await check(`import { ensures, requires } from '@rattlescript/core';\n${lines.join('\n')}`);
   expect(report.verified).toEqual(proved);
   expect(new Set(report.messages.map((m) => m.replace(/^Inconclusive.*/, 'Postcondition failed')))).toEqual(
-    new Set(['Postcondition failed', 'split may have no part at this index (the result would be undefined)']),
+    new Set(['Postcondition failed', "s.split('aa')[1] can be undefined", "s.split(',')[2] can be undefined"]),
   );
 }, 300_000);
 
@@ -301,7 +301,7 @@ export function unguarded(s: string): string {
 }`);
   expect(report).toMatchObject({
     verified: ['required', 'padded', 'value'],
-    messages: ['Postcondition failed', 'split may have no part at this index (the result would be undefined)'],
+    messages: ['Postcondition failed', "s.split('=')[1] can be undefined"],
   });
 });
 

@@ -29,7 +29,9 @@ test('rejects invalid options before attempting to read sources', async () => {
 
 test('rejects non-native builds and case-insensitive output collisions', async () => {
   await expect(compile(['input.js'])).rejects.toThrow('Build expects .rts source files');
-  await expect(compile(['a/Input.rts', 'b/input.rts'])).rejects.toThrow('Duplicate output file names');
+  await expect(compile(['a/Input.rts', 'b/input.rts'])).rejects.toThrow(
+    'Duplicate output file names: a/Input.rts and b/input.rts both compile to input.js',
+  );
 });
 
 test('distinguishes missing declaration files from syntax errors in declarations', async () => {

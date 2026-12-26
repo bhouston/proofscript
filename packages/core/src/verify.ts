@@ -382,14 +382,22 @@ export interface CompileOptions extends Options {
 /** Result of compiling all requested modules together. */
 export interface CompileReport extends Report {
   /**
-   * One output per requested module, and one per .ts or .js module that it imports. An empty array on failure.
+   * One output per requested module, one per .rts module whose types it imports, and one per .ts or .js module that it
+   * imports. An empty array on failure.
    */
   outputs: Output[];
 }
 
-function distinct(names: string[]) {
-  if (new Set(names.map((name) => name.toLowerCase())).size < names.length)
-    throw new Error('Duplicate output file names');
+function distinct(outputs: { name: string; source: string }[]) {
+  const sources = new Map<string, string>();
+  for (const { name, source } of outputs) {
+    const other = sources.get(name.toLowerCase());
+    if (other)
+      throw new Error(
+        `Duplicate output file names: ${other} and ${source} both compile to ${name}.js. Rename one, or build them separately into different folders`,
+      );
+    sources.set(name.toLowerCase(), source);
+  }
 }
 
 /**
@@ -414,9 +422,9 @@ export async function compile(paths: string[], config: CompileOptions = {}): Pro
   const native = sources.filter((file) => file.endsWith('.rts'));
   if (native.length < sources.length && !config.checkedExports)
     throw new Error('Build expects .rts source files. Other files need checked exports');
-  distinct(native.map((path) => basename(path)));
+  distinct(native.map((source) => ({ name: basename(source, '.rts'), source })));
   const report = await analyze(paths, true, config);
-  distinct(report.outputs.map(({ name }) => name));
+  distinct(report.outputs);
   return report;
 }
 

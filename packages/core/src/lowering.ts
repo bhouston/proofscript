@@ -67,6 +67,8 @@ export interface Use {
   bind?: string;
   /** An array result is bound to a const or returned. */
   array?: boolean;
+  /** Only whether the value is true matters. */
+  condition?: boolean;
 }
 
 // Recognize the local binding (including import aliases), never the spelling
@@ -549,7 +551,7 @@ export class Lowering {
     if (ts.isParenthesizedExpression(node)) return this.condition(node.expression, scope, mode);
     const op = ts.isBinaryExpression(node) ? node.operatorToken.getText() : '';
     if (!ts.isBinaryExpression(node) || !/^(?:&&|\|\|)$/.test(op))
-      return truth(this.expression(node, scope, mode), node, fail);
+      return truth(this.expression(node, scope, mode, { condition: true }), node, fail);
     const [left, right] = [node.left, node.right].map((side) => this.condition(side, scope, mode));
     return { kind: 'binary', op, left: left!, right: right!, loc: location(node) };
   }

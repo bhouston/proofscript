@@ -46,7 +46,7 @@ String parameters, locals, results and literals work in TypeScript, JSDoc and `.
 | `s.substring(start, end?)`                       | Positions clamp to `0..s.length` and swap when reversed.                                                       |
 | `s.replace(pattern, "literal")`                  | Replaces the first occurrence of a string pattern. An empty pattern prepends the replacement.                  |
 | `s.replaceAll("text", "literal")`                | Replaces every occurrence, from left to right.                                                                 |
-| `s.split("text")[k]`                             | The part at a literal index `k` from 0 to 8. You must prove that it exists, except for part 0.                 |
+| `s.split("text")[k]`                             | The part at a literal index `k` from 0 to 8. See [missing parts](#parts-of-a-split).                           |
 | `s.trim()`, `s.trimStart()`, `s.trimEnd()`       | Removes all JavaScript white space and line terminators, including non-ASCII ones such as U+00A0 and U+FEFF.   |
 | `s.toLowerCase()`, `s.toUpperCase()`             | Known facts for all strings, and more for ASCII. See [upper and lower case](#upper-and-lower-case).            |
 | `s.padStart(n, "c")`, `s.padEnd(n, "c")`         | Pads to `n` code units with one code unit, a space by default. A longer string is unchanged.                   |
@@ -61,6 +61,21 @@ Some arguments must be literals, because the solver cannot decide the general fo
 - The filler of `padStart` and `padEnd` must be a string literal of one code unit.
 
 `trim`, `trimStart`, `trimEnd`, `toLowerCase`, `toUpperCase`, `padStart` and `padEnd` cannot be used inside a quantifier or an array callback. The checker reports `String method X is unsupported in a quantifier or an array callback`.
+
+### Parts of a split
+
+`s.split('?')[1]` is `undefined` if `s` has no `?`, although TypeScript gives it the type `string`. Code can test for that with a condition, `!`, `===` or `??`:
+
+```ts
+/** @ensures sourceUrl.includes('?') || result === targetUrl */
+export function copySearchParams(targetUrl: string, sourceUrl: string): string {
+  const searchParams = sourceUrl.split('?')[1];
+  if (searchParams) targetUrl += `?${searchParams}`;
+  return targetUrl;
+}
+```
+
+Where the code uses the part as a string, you must prove that it exists, with such a test or with `s.includes('?')`. Otherwise the checker reports `s.split('?')[1] can be undefined`. A local without a type annotation can hold the missing part if later code tests the local. A class method has no `undefined` values, so there the part must always exist.
 
 ### Upper and lower case
 
@@ -109,7 +124,7 @@ Mixing membership with other string operations can exceed the solver budget, for
 
 ## Convert integers to strings
 
-`String(n)`, `n.toString()`, `` `${n}` ``, `s + n` and `n + s` are exact when `n` is a safe integer or a bigint. The result is the decimal digits with a leading `-` for negatives. `-0` prints as `"0"`, and a bigint has no `n` suffix.
+`String(n)`, `n.toString()`, `` `${n}` ``, `s + n` and `n + s` are exact when `n` is a safe integer or a bigint. The result is the decimal digits with a leading `-` for negatives. `-0` prints as `"0"`, and a bigint has no `n` suffix. `String(s)` of a string is `s`.
 
 ```ts
 export function label(n: int): string {
