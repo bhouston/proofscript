@@ -142,7 +142,7 @@ test.each([['/** @invariant this.x >= 0 */ class B {}', 'Expected a parameter wi
 
 test('rejects field paths continuing through a numeric scalar', async () => {
   const source = `class A {
-    /** @type {int} */ x;
+    /** @type {int} */ x = 0;
     /** @ensures true */
     get(){return this.x.y}
   }`;

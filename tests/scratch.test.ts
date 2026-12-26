@@ -14,6 +14,7 @@ function check(body: string, contract = 'result === this.x', declaration = temp)
     path,
     `
     class Point {
+      x = 0;
       /** @param {number} x */
       set(x){this.x = x;return this;}
       /** @param {Point} p */

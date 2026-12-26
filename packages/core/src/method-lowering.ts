@@ -51,6 +51,7 @@ import {
   scalarDefault,
   stable,
 } from './methods.js';
+import { setsField } from './class-fields.js';
 import { constant, type Constants } from './module-scope.js';
 import { moduleWrites } from './module-writes.js';
 import { notNumber, nullableDomain, type NullableDomain } from './null-guard.js';
@@ -408,6 +409,11 @@ function lowerWith(
       fail(node, 'Conflicting declared types for the field ' + name);
   }
 
+  function needsValue(cls: ClassRef, key: string, node: ts.Node) {
+    const problem = methods.unset(cls, key);
+    if (problem) fail(node, problem);
+  }
+
   /** `stated` is what a contract says that the field holds. */
   function data(object: Typed, key: string, node: ts.Node, stated?: Stated): Declared {
     const { type: cls, array, view, field: from } = object.object ?? {};
@@ -647,8 +653,11 @@ function lowerWith(
       const fields = ts.isMethodDeclaration(method) ? methods.stringFields(type) : undefined;
       const readsField = !!fields && stringDefault(param, fields);
       // A call records what the default reads. The method itself can be called without the argument too.
-      if (readsField && !expanded)
-        accesses.push({ root: 'this', key: (fallback as ts.PropertyAccessExpression).name.text, kind: 'read' });
+      if (readsField) {
+        const key = (fallback as ts.PropertyAccessExpression).name.text;
+        needsValue(type, key, param);
+        if (!expanded) accesses.push({ root: 'this', key, kind: 'read' });
+      }
       const created = declared?.type && !declared.union && methods.freshDefault(param);
       const fresh = !!created && methods.sameType(created, declared.type!);
       if (fallback && !scalarDefault(param) && !readsField && !fresh && !(declared?.array && isEmptyArray(fallback)))
@@ -718,6 +727,19 @@ function lowerWith(
       ts.isIdentifier(node) ? counters.get(checker.getSymbolAtLocation(node)!) : undefined;
     const sequences = sequencePaths(declaration.body!, checker, storedIn(type));
     let temporaries = 0;
+
+    /** Note that the code or a contract reads or writes a field. Only a write can use a field without a value. */
+    function access({ object }: Typed, key: string, kind: Access['kind'], node: ts.Node, mode: Mode) {
+      // A postcondition can say what the method stores.
+      const stored =
+        object?.path === 'this' &&
+        (mode.inContract
+          ? mode.post && !mode.entry && setsField(declaration.body, key)
+          : setsField(declaration.body, key, node));
+      if (kind === 'read' && !stored)
+        for (const cls of object?.union ?? [object?.type]) if (cls) needsValue(cls, key, node);
+      if (!mode.inContract || inLoop(node)) accesses.push({ root: object?.path, key, kind });
+    }
 
     /** The type of a field, which the method then uses. */
     function use(object: Typed, key: string, node: ts.Node, stated?: Stated) {
@@ -812,7 +834,7 @@ function lowerWith(
         // The capacity and the length are integers.
         if (stated && stated !== 'array') found.numeric = true;
         const declared = use(object, key, node, stated);
-        if (!mode.inContract || inLoop(node)) accesses.push({ root: path, key, kind });
+        access(object, key, kind, node, mode);
         return { object, key, declared };
       }
       if (object.object?.sequence) fail(node, 'The elements of an array of records are unsupported');
@@ -984,7 +1006,7 @@ function lowerWith(
     }
 
     /** The state of `object.key` if its declaration or a precondition says that it can be null or undefined. */
-    function nullableField(object: Typed, key: string, node: ts.Node, mode: Mode, access: Access['kind'] = 'read') {
+    function nullableField(object: Typed, key: string, node: ts.Node, mode: Mode, kind: Access['kind'] = 'read') {
       const { type, path } = object.object ?? {};
       if (!type || type.record || type.element) return;
       const annotation = methods.fieldTypeNode(type, key);
@@ -995,8 +1017,8 @@ function lowerWith(
       if (methods.accessor(type, key) || (stated && (methods.stringFields(type)?.has(key) || methods.field(type, key))))
         fail(node, 'Expected an ordinary untyped null field');
       if (stated) absent.set(key, node);
-      const kind: Declared = { sort: 'bigint' };
-      field(key + '.kind', kind, node);
+      const state: Declared = { sort: 'bigint' };
+      field(key + '.kind', state, node);
       const { numeric } = domain;
       let declared: Declared | undefined;
       if (numeric === 'number') declared = number;
@@ -1006,13 +1028,13 @@ function lowerWith(
         declared = { sort: numericSort(numeric)!, numeric: true, ...(refined && { refinement: numeric }) };
       }
       if (declared) field(key, declared, node);
-      if (!mode.inContract || inLoop(node)) accesses.push({ root: path, key, kind: access });
+      access(object, key, kind, node, mode);
       const read = (name: string, as: Declared) => load(object, name, as, location(node), mode.entry);
       return {
         domain,
         declared,
         object: object.expr,
-        kind: read(key + '.kind', kind).expr,
+        kind: read(key + '.kind', state).expr,
         value: declared && read(key, declared),
       } satisfies Nullish;
     }

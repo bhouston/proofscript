@@ -86,6 +86,7 @@ test('a successful probe cannot establish a general property', async () => {
 });
 test('suggestions use vector widths and actual buffer writes and identify relational checks', async () => {
   const file = fixture(`class Vector2{
+ x=0; y=0;
  /** @param {Vector2} v
   * @return {Vector2} */
  copy(v){this.x=v.x;this.y=v.y;return this;}
