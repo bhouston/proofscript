@@ -771,14 +771,17 @@ export class Methods {
     return fn;
   }
 
-  /** Set `inherited` to look in the base classes too. */
-  method(type: ClassRef, name: string, inherited = false) {
+  /** Set `inherited` to look in the base classes too, or `user` to the class with the code `super.name()`. */
+  method(type: ClassRef, name: string, inherited = false, user?: ts.ClassDeclaration) {
     const own = this.resolve(type);
     const find = (cls: ts.ClassDeclaration) =>
       cls.members.find(
         (member) => member.name && ts.isIdentifier(member.name) && member.name.text === name && !isStaticMember(member),
       );
-    const cls = (inherited && [...this.chain(own)].find(find)) || own;
+    const [above, ...others] = user ? [...this.chain(user)].slice(1) : [];
+    if (user && !above) throw new Error('Expected a base class of ' + user.name?.text);
+    const from = above ? [above, ...others] : inherited ? [...this.chain(own)] : [];
+    const cls = from.find(find) ?? above ?? own;
     const m = find(cls);
     if (
       !m ||
@@ -789,10 +792,10 @@ export class Methods {
       m.asteriskToken ||
       ts.getJSDocTags(m).some((t) => t.tagName.text === 'numeric')
     )
-      throw new Error('Expected a unique synchronous instance method ' + type.name + '.' + name);
+      throw new Error('Expected a unique synchronous instance method ' + (above?.name?.text ?? type.name) + '.' + name);
     if (reserved(m))
       throw new Error(`Names and comments in the method ${type.name}.${name} cannot contain $ or an escape`);
-    this.checkMember(cls, m, own);
+    this.checkMember(cls, m, above ?? own, !!above);
     return m;
   }
 
@@ -900,6 +903,24 @@ export class Methods {
     }
   }
 
+  /**
+   * Whether an object of the class `type` can stand where its base class `base` is declared. The code there knows only
+   * `base`. So it must find each override, which it looks for in the checked files and the file that declares the
+   * member. It would not check an invariant of a derived class, and a derived class does not keep that of `base`.
+   */
+  derives(type: ClassRef, base: ClassRef) {
+    const [cls, above] = [type, base].map((ref) => this.classDeclaration(ref));
+    if (!cls || !above || cls === above) return false;
+    const chain = [...this.chain(cls)];
+    const index = chain.indexOf(above);
+    if (index < 0 || chain.slice(0, index + 1).some((c) => classInvariants(c).length)) return false;
+    const files = new Set(chain.slice(index).map((c) => c.getSourceFile()));
+    return chain
+      .slice(0, index)
+      .map((c) => c.getSourceFile())
+      .every((file) => this.roots.includes(file) || (files.size === 1 && files.has(file)));
+  }
+
   // The checked file may also patch or derive from a class that it imports.
   private *writers(chain: Iterable<ts.ClassDeclaration>) {
     const own = new Set([...chain].map((c) => c.getSourceFile()));
@@ -992,8 +1013,14 @@ export class Methods {
 
   // A method or accessor runs as declared only if nothing in the file, the
   // class or its base classes can replace it.
-  // `receiver` is the class whose instance runs it, if that is a derived class.
-  checkMember(cls: ts.ClassDeclaration, member: ts.MethodDeclaration | ts.AccessorDeclaration, receiver = cls) {
+  // `receiver` is the class whose instance runs it, if that is a derived class. Set `above` if it runs through
+  // `super`, which looks in `receiver` first. Then no derived class can override it.
+  checkMember(
+    cls: ts.ClassDeclaration,
+    member: ts.MethodDeclaration | ts.AccessorDeclaration,
+    receiver = cls,
+    above = false,
+  ) {
     rejectLostType(member);
     const key = memberKey(member.name)!;
     const label = (cls.name?.text ?? 'class') + '.' + key;
@@ -1010,7 +1037,7 @@ export class Methods {
       if (c.members.some((m) => ts.isPropertyDeclaration(m) && !isStaticMember(m) && couldBe(m.name, key)))
         throw new Error(label + ' is replaced by a field of ' + c.name?.text);
     }
-    const derived = this.override(cls, key, () => true);
+    const derived = above ? undefined : this.override(cls, key, () => true);
     if (derived)
       throw new Error(label + ' is overridden in ' + (derived.name?.text.replace(/\$$/, '') ?? 'a class expression'));
   }
