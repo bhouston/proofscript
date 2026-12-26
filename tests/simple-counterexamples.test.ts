@@ -108,6 +108,12 @@ test('a binary32 input keeps its precision where only an assumption mentions it'
   expect((await failure(source('float64'))).counterexample).toMatchObject({ a: '0.1', $result: '0.1' });
 });
 
+test('a goal without a binary32 input can rely on a call that ran after the input was read', async () => {
+  await verifies(`
+    function same(n: int): int ensures result === n; { return n; }
+    export function f(n: int, a: float32): int requires n > 0; ensures result > 0; { let twice = a * 2; return same(n); }`);
+});
+
 test('impossible preconditions on a binary32 input are reported', async () => {
   const d = await failure(
     'export function f(x: float64, a: float32): float64 requires a === 0.1; ensures result === x; { return x; }',
