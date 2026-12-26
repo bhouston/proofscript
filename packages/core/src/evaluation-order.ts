@@ -4,7 +4,8 @@ import { location } from './unsupported.js';
 
 /**
  * What an expression can leave behind as a fact: what a call ensures, because a call that throws does not return, and
- * the longest length of a string or an array, because a longer one throws.
+ * the longest length of a string or an array, because a longer one throws. A sum of two strings leaves nothing, because
+ * the lengths of two strings that exist are far below the limit that the engine assumes.
  */
 const informs = (e: Expr): boolean =>
   ['call', 'external', 'increase', 'string', 'parts', 'join'].includes(e.kind) || children(e).some(informs);
