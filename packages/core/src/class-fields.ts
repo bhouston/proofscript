@@ -46,7 +46,8 @@ const nameOf = (cls: ts.ClassLikeDeclaration) => cls.name?.text ?? 'a class with
 const has = (node: ts.Node, kind: ts.SyntaxKind) =>
   ts.canHaveModifiers(node) && !!node.modifiers?.some((m) => m.kind === kind);
 const decorated = (node: ts.Node) => ts.canHaveDecorators(node) && !!ts.getDecorators(node)?.length;
-const ambient = (node: ts.Node) =>
+/** Whether a declaration has no source here, as in a `.d.ts` file. */
+export const ambient = (node: ts.Node) =>
   node.getSourceFile().isDeclarationFile ||
   !!(ts.getCombinedModifierFlags(node as ts.Declaration) & ts.ModifierFlags.Ambient);
 

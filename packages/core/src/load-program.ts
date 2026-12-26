@@ -34,6 +34,7 @@ import {
   type Untrusted,
 } from './untrusted.js';
 import { classStandIns, standInForClass, sourceProgram } from './class-types.js';
+import { earlyReads } from './early-reads.js';
 import { usedClasses } from './patches.js';
 import { location } from './unsupported.js';
 import type { Diagnostic } from './ir.js';
@@ -208,7 +209,19 @@ function rewriteProgram(
   };
   const sourceHost = { ...host, getSourceFile: read };
   let written: ts.Program | undefined;
-  // An ordinary run has looked for these before it checks its classes.
+  // An ordinary run has looked for these two before it checks its classes.
+  let early: ReturnType<typeof earlyReads> | undefined;
+  const readsEarly = (path: string) => {
+    written ??= sourceProgram(inputs.files, options, sourceHost);
+    const checker = written.getTypeChecker();
+    const files = written.getSourceFiles().filter((file) => !file.isDeclarationFile);
+    early ??= earlyReads(files, checker);
+    return written.getSourceFile(path)!.statements.flatMap((node) => {
+      if (!ts.isClassDeclaration(node) || !node.name || !hasContractTag(node) || !early!.size) return [];
+      const used = [node, ...usedClasses(node, checker, files).members.map((m) => m.cls)].find((c) => early!.has(c));
+      return used ? [{ node, problem: early!.get(used)! }] : [];
+    });
+  };
   const literalInstance = (path: string, { statements }: ts.SourceFile): Diagnostic | undefined => {
     if (classes || !statements.some((node) => ts.isClassDeclaration(node) && hasContractTag(node))) return;
     written ??= sourceProgram(inputs.files, options, sourceHost);
@@ -285,6 +298,8 @@ function rewriteProgram(
       if (config.mixed === true)
         for (const node of untrusted ? original.statements.filter(ts.isClassDeclaration) : [])
           if (node.name && hasContractTag(node)) untrusted!.set(node.name.text, { node, problem: mixedClass(node) });
+      if (untrusted && original.statements.some((node) => ts.isClassDeclaration(node) && hasContractTag(node)))
+        for (const early of readsEarly(path)) untrusted.set(early.node.name!.text, early);
       let annotated = annotate(
         path,
         proposal !== undefined && path === inputs.proposed ? proposal : original.text,
@@ -392,15 +407,20 @@ function inspectProgram(
         ...diagnostic(error),
         ...(!error.file && options.configFilePath && { file: options.configFilePath as string }),
       });
-  const untrusted: Untrusted = projected ? new Map() : untrustedStatements(program, overloads, indexed);
-  // An augmentation changes the types of other files, so every proof may depend on it.
+  const early = projected ? new Map() : earlyReads(program.getSourceFiles(), program.getTypeChecker());
+  const untrusted: Untrusted = projected ? new Map() : untrustedStatements(program, overloads, early, indexed);
+  const fields = new Set(early.values());
+  // An augmentation changes the types of other files, so every proof may depend on it. A field without a value does not
+  // make a type wrong: it only matters where a name leads to its class.
   for (const [node, distrust] of untrusted)
     if (
       ts.isModuleDeclaration(node) &&
       (ts.isStringLiteral(node.name) || node.flags & ts.NodeFlags.GlobalAugmentation) &&
       !node.getSourceFile().isDeclarationFile
-    )
-      problems.push(distrust(node.name.getText()));
+    ) {
+      const problem = distrust(node.name.getText());
+      if (!fields.has(problem)) problems.push(problem);
+    }
   return { problems, untrusted };
 }
 
