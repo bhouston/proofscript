@@ -314,7 +314,7 @@ test.each([
   ['an optional field of the caller', 'g(p)', 'p.a can be undefined'],
   // The object behind q can have a field `a` that its type does not mention.
   ['a type without the field', 'g(q)', 'needs a field a of a supported type'],
-  ['undefined', 'g({ a: undefined })', 'Expected bigint, got undefined'],
+  ['a value that can be undefined', 'g({ a: x > 1n ? x : undefined })', 'Expected bigint, got bigint|undefined'],
   // The object would inherit the field from the value.
   ['a prototype', 'g({ __proto__: q })', 'Expected a named data field'],
   ['a spread', 'g({ ...p })', 'Expected a named data field'],
@@ -427,7 +427,7 @@ test('a recursive type can be compiled unless a contract comment has to spell it
   expect(messages(bad)).toEqual(['A recursive type has no JSDoc form']);
 });
 
-test('a default replaces undefined only, so a value that can be missing is not passed for a field', async () => {
+test('a default replaces undefined in a literal, but a value that can be missing is not passed for a field', async () => {
   const source = (call: string, param = 'n: bigint | undefined') => `
 /** @ensures result === scale */
 function scaled({ scale = 1n }: { scale?: bigint }): bigint { return scale; }
@@ -440,14 +440,15 @@ export function f(${param}): bigint { ${call} }`;
   const code = source(wrong);
   expect(messages(await verify([save(code)]))).toEqual(['Postcondition failed']);
   expect((await load(code)).f(undefined)).toBe(2n);
-  for (const [call, message] of [
-    ['return scaled({ scale: n });', 'Expected bigint, got bigint|undefined'],
-    ['return scaled({ scale: undefined });', 'Expected bigint, got undefined'],
-  ] as const) {
-    const { verified, diagnostics } = await verify([save(source(call))]);
-    expect(verified).toEqual(['scaled']);
-    expect(diagnostics[0]!.message).toContain(message);
-  }
+  const literal = source('return scaled({ scale: undefined });');
+  expect(await verify([save(literal)])).toEqual({ verified: ['scaled', 'f'], diagnostics: [] });
+  expect((await load(literal)).f(undefined)).toBe(1n);
+  expect(messages(await verify([save(literal.replace('result === 1n', 'result === 2n'))]))).toEqual([
+    'Postcondition failed',
+  ]);
+  const { verified, diagnostics } = await verify([save(source('return scaled({ scale: n });'))]);
+  expect(verified).toEqual(['scaled']);
+  expect(diagnostics[0]!.message).toContain('Expected bigint, got bigint|undefined');
 });
 
 test.each([
@@ -556,7 +557,7 @@ test.each([
   ['o.log()', 'is a function of an object parameter'],
   ['o.names.size', 'Record fields must be'],
   ['o.tags[0]', 'Record fields must be'],
-  ['o.maybe?.tags', 'Record fields must be'],
+  ['o.maybe?.tags', 'A nested record cannot be optional'],
   ['o.index[o.total.toString()]', 'Read record fields by name'],
   ['total', "Unknown or unsupported variable 'total'"],
   ['new Map()', 'Unsupported expression'],

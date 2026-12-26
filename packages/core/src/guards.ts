@@ -104,6 +104,7 @@ function predicate(e: Expr): string | undefined {
       return e.test === 'isArray' ? `globalThis.Array.isArray(${value})` : `(${value} instanceof globalThis.${e.of})`;
     }
     case 'date': {
+      if (e.of !== 'time' && e.of !== 'new') return;
       const value = predicate(e.operand);
       return (
         value && `globalThis.Date.prototype.getTime.call(${e.of === 'new' ? `new globalThis.Date(${value})` : value})`
@@ -153,6 +154,11 @@ function predicate(e: Expr): string | undefined {
       return (
         sourceNames(`globalThis.Array.prototype.${e.method}.call(${arrayName(e.name)}, (${params}) => `) + `${body})`
       );
+    }
+    case 'slice': {
+      const args = [e.from, e.to].flatMap((x) => (x ? [predicate(x)] : []));
+      if (args.includes(undefined)) return;
+      return `globalThis.Array.prototype.slice.call(${[written(arrayName(e.name)), ...args].join(', ')})`;
     }
     case 'math': {
       if (errorChecks.includes(e.method)) return;

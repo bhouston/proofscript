@@ -91,7 +91,7 @@ function display(ctx: Context, model: Model, term: AnyTerm | Coll): string {
     const view = term.views[tag];
     if (view) return display(ctx, model, view) + (tag === 'bigint' ? 'n' : '');
     if (tag === 'object' && ctx.isTrue(model.eval(isDate(term), true)))
-      return `new Date(${fp.displayFloat(ctx, model, fp.dateTime(timeOf(term)).z)})`;
+      return `new Date(${fp.displayFloat(ctx, model, timeOf(term).z)})`;
     return `${tag} ${term.identity ? evaluated(term.identity) : ''}`.trim();
   }
   if (term.sort === 'nullable') {
@@ -153,6 +153,8 @@ export interface Problem {
   unitTests: [Bool, Bool][];
   /** Some query uses a square root or a trigonometric function. */
   hasExpensiveMath: boolean;
+  /** The array parameters that something reads. */
+  touched: Set<string>;
   /** Some binary64 value was tested to be a safe integer. */
   hasGuardedIntegers: boolean;
   /** Some symbol is not an input, so a model can describe an unreachable state. */
@@ -496,48 +498,64 @@ export class Answering {
             for (const { name, nil } of fn.records ?? [])
               if (nil && /^(?:true|false)$/.test(counterexample[name]!)) counterexample[name] = '{…}';
             const records = new Map<string, Fields[]>();
-            const objects: { at: string; same: string }[] = [];
+            const objects: { at: string; id: string; fields: Fields }[] = [];
             for (const [array, name] of problem.inputs) {
-              if (name === identities(arrayName(name))) {
-                // Elements are different objects unless a line says otherwise.
-                const fields = [...problem.inputs].filter(([, other]) => other.startsWith(arrayName(name) + '[].'));
-                for (const { array: read, index, path } of problem.reads) {
-                  if (read !== array || !this.ctx.isTrue(model.eval(path, true))) continue;
-                  const shown = (from: ArrayValue) => display(this.ctx, model, from.read(index));
-                  const at = elementName(name, display(this.ctx, model, { sort: 'number', z: index }));
-                  const same = [shown(array), ...fields.map(([from, own]) => own.split('[]')[1] + shown(from))].join();
-                  const other = objects.find((o) => o.same === same && o.at !== at);
-                  if (other && !objects.some((o) => o.at === at)) counterexample[`${other.at} === ${at}`] = 'true';
-                  objects.push({ at, same });
-                }
-                continue;
-              }
               const length = Number(display(this.ctx, model, { sort: 'number', z: array.length }));
               const cell = (k: number) => display(this.ctx, model, array.read(this.ctx.Int.val(k)));
+              // Long arrays list only the cells read on the failing path.
+              const cells = new Set<number>(length <= CELLS ? Array(length).keys() : []);
+              for (const read of length <= CELLS ? [] : problem.reads) {
+                if (read.array !== array || !this.ctx.isTrue(model.eval(read.path, true))) continue;
+                const k = Number(display(this.ctx, model, { sort: 'number', z: read.index }));
+                if (Number.isInteger(k) && k >= 0 && k < length) cells.add(k);
+              }
+              if (name === identities(arrayName(name))) {
+                if (!problem.touched.has(name)) continue;
+                const fields = [...problem.inputs].filter(([, other]) => other.startsWith(arrayName(name) + '[].'));
+                for (const k of cells)
+                  objects.push({
+                    at: elementName(name, String(k)),
+                    id: cell(k),
+                    fields: new Map(
+                      fields.map(([from, own]) => [
+                        own.split('[]')[1]!,
+                        display(this.ctx, model, from.read(this.ctx.Int.val(k))),
+                      ]),
+                    ),
+                  });
+                continue;
+              }
               if (length <= CELLS) {
-                const cells = Array.from({ length }, (_, k) => cell(k));
+                const values = [...cells].map(cell);
                 const [root, path] = name.split('[].') as [string, string?];
                 // Each field of an array of records is an array of its own.
                 if (path && !records.has(root))
                   records.set(
                     root,
-                    cells.map((): Fields => new Map()),
+                    values.map((): Fields => new Map()),
                   );
-                if (path) records.get(root)!.forEach((fields, k) => setField(fields, path.split('.'), cells[k]!));
-                counterexample[root] = '[' + (path ? records.get(root)!.map(showFields) : cells).join(', ') + ']';
+                if (path) records.get(root)!.forEach((fields, k) => setField(fields, path.split('.'), values[k]!));
+                counterexample[root] = '[' + (path ? records.get(root)!.map(showFields) : values).join(', ') + ']';
                 continue;
-              }
-              // Long arrays list only the cells read on the failing path.
-              const cells = new Set<number>();
-              for (const read of problem.reads) {
-                if (read.array !== array || !this.ctx.isTrue(model.eval(read.path, true))) continue;
-                const k = Number(display(this.ctx, model, { sort: 'number', z: read.index }));
-                if (Number.isInteger(k) && k >= 0 && k < length) cells.add(k);
               }
               for (const k of [...cells].toSorted((a, b) => a - b).slice(0, CELLS))
                 counterexample[elementName(name, String(k))] = cell(k);
               if (cells.size > CELLS) counterexample[elementName(name, '…')] = '…';
             }
+            // Elements are different objects unless a line says otherwise.
+            type Element = (typeof objects)[number];
+            const same = (a: Element, b: Element) =>
+              a.id === b.id && [...a.fields].every(([field, value]) => (b.fields.get(field) ?? value) === value);
+            for (const [i, one] of objects.entries()) {
+              const other = objects.slice(0, i).find((o) => same(o, one));
+              if (other) counterexample[`${other.at} === ${one.at}`] = 'true';
+            }
+            // Of elements with different types, the first can be equal to the second and the second to the third, but
+            // the first not to the third. No objects are like that.
+            const impossible = objects.some((b) => {
+              const equal = objects.filter((o) => same(o, b));
+              return equal.some((a) => equal.some((c) => !same(a, c)));
+            });
             for (const [key, value] of q.state ?? [])
               counterexample[sourceNames(key)] = display(this.ctx, model, value);
             q.fields?.forEach((value, i) => {
@@ -556,7 +574,7 @@ export class Answering {
               (array) =>
                 !problem.inputs.has(array) || !Object.hasOwn(counterexample, arrayName(problem.inputs.get(array)!)),
             );
-            const abstract = problem.hasFreshSymbols || partial || fn.params.some((p) => p.range);
+            const abstract = problem.hasFreshSymbols || partial || impossible || fn.params.some((p) => p.range);
             return { counterexample, ...(abstract ? { abstract: true } : {}) };
           };
           let shown: ReturnType<typeof describe>;

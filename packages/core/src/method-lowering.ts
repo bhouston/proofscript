@@ -46,7 +46,7 @@ import {
   isStaticMember,
   Methods,
   namedType,
-  sameFile,
+  supportedClass,
   scalarDefault,
   stable,
 } from './methods.js';
@@ -335,8 +335,8 @@ function lowerWith(
     const scalar = numeric || scalars.has(element.kind);
     const named = namedType(element);
     const objects =
-      named && methods.foreign(named)
-        ? sameFile
+      named && methods.hasNoForm(named)
+        ? supportedClass
         : readonly || ts.isArrayTypeNode(type)
           ? 'For objects of a class C, write Array<C>'
           : 'Objects need a class that can be found';

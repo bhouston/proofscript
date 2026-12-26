@@ -74,7 +74,7 @@ test('does not apply a contract pack to a type that a project declaration file a
   const report = await check('/// <reference path="./global.d.ts" />\n' + ts(''), 'ts', dom);
   expect(report.verified).toEqual([]);
   expect(report.diagnostics.map((d) => d.message)).toEqual([
-    'Expected a record interface without extends or merged declarations',
+    'Range is a built-in object. Pass the values that the function needs instead',
   ]);
 });
 

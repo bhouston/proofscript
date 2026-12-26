@@ -1,4 +1,4 @@
-import { basename, isAbsolute, join, relative, resolve } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import ts from 'typescript';
 import { hasContractTag } from './contract-expression.js';
 import { declarationIndex, collectAssumptions, numericAssumptions, type Assumptions } from './assumptions.js';
@@ -26,8 +26,8 @@ import { methodReplay } from './method-replay.js';
 import { regressionCase, replayPath } from './regression.js';
 import type { ProofGoal } from './answer.js';
 import { mayThrow, solve } from './engine.js';
-import { contractClass } from './methods.js';
-import { classesAsJavaScript } from './ts-classes.js';
+import { classInvariants, contractClass } from './methods.js';
+import { classesAsJavaScript, keptClasses, type ImportClass } from './ts-classes.js';
 import { leaveCallers } from './isolated.js';
 import { fileSuppression, uncheckedFile, type Distrust, type Untrusted } from './untrusted.js';
 import { checkSettings, type Settings } from './settings.js';
@@ -75,7 +75,15 @@ function connectedFiles(
   const edges = new Map<string, Set<string>>();
   const types = new Set<string>();
   function* imports(file: string) {
-    for (const node of program.getSourceFile(file)?.statements ?? []) {
+    const source = program.getSourceFile(file);
+    const written = [
+      ...(source?.statements ?? []),
+      // `@import` tags, and types such as `import('./b.js').T`. TypeScript lists every specifier that it resolves.
+      ...((source as { imports?: ts.StringLiteralLike[] } | undefined)?.imports ?? [])
+        .map(({ parent }) => parent)
+        .filter((node) => ts.isJSDocImportTag(node) || ts.isLiteralTypeNode(node)),
+    ];
+    for (const node of written) {
       const specifier = moduleSpecifier(node);
       const target = specifier && checker.getSymbolAtLocation(specifier)?.declarations?.find(ts.isSourceFile);
       if (!target || (!relativePath(specifier.text) && !aliased(target))) continue;
@@ -636,6 +644,42 @@ function classInputs(
   const generated = new Map<string, { text: string; origin: (offset: number) => number; source: ts.SourceFile }>();
   const roots: string[] = [];
   const distrusted = new Map<string, Set<string>>();
+  // The TypeScript files of the classes that the rewritten ones import.
+  const imported = new Set<string>();
+  const importClass =
+    (user: string): ImportClass =>
+    (cls) => {
+      const declared = cls.getSourceFile();
+      const file = resolve(declared.fileName);
+      const from = (path: string) => './' + relative(dirname(user), path).split(sep).join('/');
+      const source = classFiles.get(file);
+      const original = source?.statements[declared.statements.indexOf(cls)];
+      if (!source || !original || !cls.name) return;
+      if (javascriptFile.test(file)) {
+        const { text } = cls.name;
+        const standard =
+          cls.modifiers?.some((m) => m.kind === ts.SyntaxKind.DefaultKeyword) ||
+          declared.statements.some(
+            (s) => ts.isExportAssignment(s) && ts.isIdentifier(s.expression) && s.expression.text === text,
+          );
+        return { from: from(file), name: standard ? 'default' : text };
+      }
+      if (!keptClasses(source).includes(original as ts.ClassDeclaration)) return;
+      imported.add(file);
+      return { from: from(file + '.js'), name: cls.name.text };
+    };
+  const rewrite = (file: string, source: ts.SourceFile) => {
+    try {
+      const rewritten = classesAsJavaScript(source, program.getSourceFile(file)!, checker, importClass(file));
+      if ('text' in rewritten) {
+        generated.set(file + '.js', { ...rewritten, source });
+        return true;
+      }
+      diagnostics.push({ ...location(rewritten.unsupported), file, message: rewritten.message });
+    } catch (e) {
+      diagnostics.push({ file, line: 1, column: 1, message: (e as Error).message });
+    }
+  };
   for (const [file, source] of classFiles) {
     const names = new Set<string>();
     const checked = program.getSourceFile(file)!;
@@ -657,21 +701,10 @@ function classInputs(
       continue;
     }
     if (classFiles.has(file + '.js')) throw new Error('Reserved compiler path already exists: ' + file + '.js');
-    let rewritten;
-    try {
-      rewritten = classesAsJavaScript(source, checked, checker);
-    } catch (e) {
-      diagnostics.push({ file, line: 1, column: 1, message: (e as Error).message });
-      continue;
-    }
-    if ('unsupported' in rewritten) {
-      const { line, character } = source.getLineAndCharacterOfPosition(rewritten.unsupported.getStart());
-      diagnostics.push({ file, line: line + 1, column: character + 1, message: rewritten.message });
-      continue;
-    }
-    generated.set(file + '.js', { ...rewritten, source });
-    roots.push(file + '.js');
+    if (rewrite(file, source)) roots.push(file + '.js');
   }
+  // Rewriting a file can add the files that it imports.
+  for (const file of imported) if (!generated.has(file + '.js')) rewrite(file, classFiles.get(file)!);
   return { diagnostics, classes: { roots, generated, globals, distrusted } };
 }
 
@@ -817,12 +850,14 @@ function unreadContracts({ loaded, groups, types }: NonNullable<Checked['checked
   return types.flatMap((path) => {
     const source = read.has(path) ? undefined : program.getSourceFile(path);
     if (!source || source.isDeclarationFile) return [];
-    const contracts = source.statements
+    const members = source.statements
       .flatMap((node): ts.Node[] => (ts.isClassDeclaration(node) ? [...node.members] : [node]))
       .filter(
         (node) => !ts.isInterfaceDeclaration(node) && !ts.isTypeAliasDeclaration(node) && !ts.isImportDeclaration(node),
       )
-      .filter((node) => hasContractTag(node) || contracted(node, checker)).length;
+      .filter((node) => hasContractTag(node) || contracted(node, checker));
+    const invariants = source.statements.filter((node) => ts.isClassDeclaration(node) && classInvariants(node).length);
+    const contracts = members.length + invariants.length;
     return contracts ? [{ file: native.has(path) ? path.slice(0, -3) : path, contracts }] : [];
   });
 }
@@ -866,7 +901,8 @@ export async function analyze(
     kinds,
   });
   const { review, assumptions, evidence, tests } = collectors;
-  const typesOnly = checked ? unreadContracts(checked) : [];
+  // An isolated check reports only on its own files, also for an import that runs.
+  const typesOnly = checked && !config.isolated ? unreadContracts(checked) : [];
   let total = typesOnly.reduce((sum, { contracts }) => sum + contracts, unchecked);
   assumptions?.push(...found.assumptions);
   evidence?.push(...found.evidence);

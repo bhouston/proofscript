@@ -79,13 +79,21 @@ import {
 } from './lower-records.js';
 import { arrayValue, count, iterate, push, recordCall, reduce, search } from './lower-arrays.js';
 import { assign, variables } from './lower-locals.js';
-import { literalResult, noElement, recordResult, resultPath, returnedRecords, sameElement } from './record-results.js';
+import {
+  chained,
+  literalResult,
+  noElement,
+  recordResult,
+  resultPath,
+  returnedRecords,
+  sameElement,
+} from './record-results.js';
 import { forLoop, forOf, measure, whileLoop } from './lower-loops.js';
 import { functionCall, rangedParameters } from './lower-calls.js';
 import { tableRead, wholeTable } from './lower-tables.js';
 import { conversion, mathCall, numberConstant } from './lower-math.js';
 import { switchStatement } from './lower-switch.js';
-import { dateValue } from './lower-dates.js';
+import { dateUse, dateUpdate, dateValue } from './lower-dates.js';
 import { known, typeTest } from './lower-unknown.js';
 import { refuseFeatures } from './refused-features.js';
 import {
@@ -249,10 +257,10 @@ function narrowed(lowering: Lowering, node: ts.Expression, value: Typed, mode: M
   const { base, ...nil } = sortParts(value.sort);
   const { checker } = lowering;
   const symbol = nil.undefined && ts.isIdentifier(node) && checker.getSymbolAtLocation(node);
-  if (symbol && !nilOf(checker.getTypeOfSymbol(symbol)).undefined && takesUndefined(lowering, node)) return value;
+  const hidden = !!symbol && hidesUndefined(symbol, checker) && takesUndefined(lowering, node);
   const found = checker.getTypeAtLocation(node);
   // Only null or undefined is left, which has to be proved like any other claim.
-  if (base && !isGeneric(base) && !sortParts(knownSort(found) ?? base).base)
+  if (!hidden && base && !isGeneric(base) && !sortParts(knownSort(found) ?? base).base)
     return {
       sort: value.sort,
       expr: convert(
@@ -262,12 +270,20 @@ function narrowed(lowering: Lowering, node: ts.Expression, value: Typed, mode: M
       ),
     };
   const type = nilOf(found);
-  const admits = { null: nil.null && type.null, undefined: nil.undefined && type.undefined };
+  const admits = { null: nil.null && type.null, undefined: nil.undefined && (type.undefined || hidden) };
   return base ? narrowTo(value, nullable(base, admits), message) : value;
 }
 
 /** A read that gives undefined if there is nothing to read, although its type may not say so. */
 const maybeMissing = (...read: Parameters<typeof tableRead>) => tableRead(...read) ?? optionalRead(...read);
+
+/** Whether a name can be undefined where TypeScript says it is not, because of its type or its first value. */
+function hidesUndefined(symbol: ts.Symbol, checker: ts.TypeChecker): boolean {
+  const d = symbol.valueDeclaration;
+  const types = [checker.getTypeOfSymbol(symbol)];
+  if (d && ts.isVariableDeclaration(d) && d.initializer) types.push(checker.getTypeAtLocation(d.initializer));
+  return types.some((type) => !nilOf(type).undefined);
+}
 
 /**
  * Whether the code around an expression has a meaning for undefined. TypeScript leaves it out of the type of `T[key]`,
@@ -278,25 +294,28 @@ function takesUndefined(lowering: Lowering, node: ts.Expression): boolean {
   if (ts.isParenthesizedExpression(parent)) return takesUndefined(lowering, parent);
   if (ts.isBinaryExpression(parent)) {
     const op = parent.operatorToken.getText();
+    if (op === '=') return nilOf(lowering.checker.getTypeAtLocation(parent.left)).undefined;
     if (!/^([!=]==?|\?\?|&&|\|\|)$/.test(op)) return false;
-    return parent.left === node || /^[!=]/.test(op) || takesUndefined(lowering, parent);
+    // The left operand of && can be the result.
+    return (parent.left === node && op !== '&&') || /^[!=]/.test(op) || takesUndefined(lowering, parent);
   }
+  if (ts.isConditionalExpression(parent)) return parent.condition === node || takesUndefined(lowering, parent);
   if (ts.isReturnStatement(parent) || parent === lowering.declaration) return sortParts(lowering.fn.sort).undefined;
   if (ts.isCallExpression(parent)) return takesMissing(lowering, parent, parent.arguments.indexOf(node));
   if (ts.isVariableDeclaration(parent)) {
-    if (parent.type || ts.getJSDocType(parent) || !ts.isIdentifier(parent.name)) return false;
+    const type = parent.type ?? ts.getJSDocType(parent);
+    if (type) return nilOf(lowering.checker.getTypeFromTypeNode(type)).undefined;
+    if (!ts.isIdentifier(parent.name)) return false;
     // Without a test, the place to report is the one that reads the value.
     const symbol = lowering.checker.getSymbolAtLocation(parent.name);
-    const uses = namesOf(node.getSourceFile()).get(parent.name.text) ?? [];
-    return uses.some(
-      (use) =>
-        use.pos > parent.end && lowering.checker.getSymbolAtLocation(use) === symbol && takesUndefined(lowering, use),
+    const uses = (namesOf(node.getSourceFile()).get(parent.name.text) ?? []).filter(
+      (use) => use.pos > parent.end && lowering.checker.getSymbolAtLocation(use) === symbol,
     );
+    return !uses.length || uses.some((use) => takesUndefined(lowering, use));
   }
   return (
     ts.isTypeOfExpression(parent) ||
     (ts.isPrefixUnaryExpression(parent) && parent.operator === ts.SyntaxKind.ExclamationToken) ||
-    (ts.isConditionalExpression(parent) && parent.condition === node) ||
     ((ts.isIfStatement(parent) || ts.isWhileStatement(parent)) && parent.expression === node)
   );
 }
@@ -537,6 +556,7 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
     if (!sort) missingBinding(lowering, node);
     if (!sort) return fail(node, `Unknown or unsupported variable '${node.text}'`);
     if (isArray(sort)) fail(node, 'Arrays support only .length and indexed reads');
+    if (lowering.dates.has(name)) fail(node, dateUse(node.text));
     if (isCollection(sort))
       fail(node, 'Use a Map or Set only through size, has, get and its update methods. It cannot be aliased');
     return narrowed(lowering, node, { sort, expr: { loc, kind: 'var', name }, object: methods?.known.get(name) }, mode);
@@ -656,10 +676,19 @@ function returned(lowering: Lowering, value: ts.Expression, scope: Scope, loc: L
   const { fn } = lowering;
   if (fn.recordResult) return returnedRecords(lowering, value, scope, fn.recordResult);
   if (fn.arrayResult) {
-    const array = arrayValue(lowering, value, scope, executable, fn.arrayResult, true);
+    const before: Stmt[] = [];
+    const array = arrayValue(
+      lowering,
+      value,
+      scope,
+      executable,
+      fn.arrayResult,
+      true,
+      chained(lowering, scope, before),
+    );
     if (!array)
       fail(value, 'Expected an array binding, a dense literal, map, filter, slice or an array-returning call');
-    return [{ loc, kind: 'return', expr: array.expr }];
+    return [...before, { loc, kind: 'return', expr: array.expr }];
   }
   if (fn.fields) {
     const fields = recordValues(value, fn.fields, (e, sort) => lowering.expected(e, scope, executable, sort), fail);
@@ -825,6 +854,8 @@ function statement(lowering: Lowering, node: ts.Statement, scope: Scope): Stmt[]
     }
     const updated = collectionUpdate(lowering, call, scope);
     if (updated) return updated;
+    const dated = dateUpdate(lowering, call, scope);
+    if (dated) return dated;
     const pushed = push(lowering, call, scope);
     if (pushed) return pushed;
     const method = external(lowering, call, scope, executable);
@@ -1196,13 +1227,15 @@ export function lower(
       const cls = ts.isClassDeclaration(d);
       if (!cls && !ts.isTypeAliasDeclaration(d) && !ts.isInterfaceDeclaration(d)) return;
       if (d.getSourceFile().isDeclarationFile) return;
-      seen.add(d);
-      for (const part of cls ? classChain(d, checker) : [d]) {
+      // The type has the members of each declaration of an interface.
+      const all = ts.isInterfaceDeclaration(d) ? checker.getSymbolAtLocation(d.name)!.declarations! : [d];
+      all.forEach((one) => seen.add(one));
+      for (const part of cls ? classChain(d, checker) : all) {
         const problem = sources.includes(part.getSourceFile()) ? undefined : library?.typeProblem(part);
         if (problem) fail(part, problem);
       }
       // The methods of a class do not matter to a function that reads its fields.
-      for (const part of cls ? classFieldTypes(d, checker) : [d]) checkNames(part, seen);
+      for (const part of cls ? classFieldTypes(d, checker) : all) checkNames(part, seen);
     };
     const use = importUse(node, [...sources, ...types], checker);
     const type = ts.isPartOfTypeNode(use?.node ?? node);
@@ -1249,8 +1282,8 @@ export function lower(
         !declaration ||
         !(
           ts.isClassDeclaration(declaration) ||
-          recordDeclaration(declaration, checker) ||
-          plainAlias(declaration, checker)
+          ts.isInterfaceDeclaration(declaration) ||
+          ts.isTypeAliasDeclaration(declaration)
         )
       )
         fail(node, typeImport);
@@ -1603,9 +1636,7 @@ export function lower(
           proofOnly(node) ||
           (float64 && !numericPolicy.mixed)
         );
-        const recordsResult = first
-          ? recordResult(node.type ?? ts.getJSDocReturnType(node), checker, numericPolicy)
-          : undefined;
+        const recordsResult = first ? recordResult(node, result, checker, numericPolicy) : undefined;
         // TypeScript accepts any object here, but only inline type syntax declares record fields.
         const returnTag = !node.type && !arrayResult && !recordsResult && ts.getJSDocReturnTag(node);
         if (returnTag && result.getProperties().length && result.symbol?.flags & ts.SymbolFlags.TypeLiteral)

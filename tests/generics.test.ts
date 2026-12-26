@@ -307,7 +307,7 @@ test.each([
   ['<T>(x: T | null = null): boolean', 'return x === null;', 'type parameter cannot have a default'],
   ['<T extends uint8>(x: T): T', 'return x;', 'Use a numeric annotation directly'],
   ['<T extends string | uint8>(x: T): T', 'return x;', 'Use a numeric annotation directly'],
-  ['<T>(x: { readonly a: T }): boolean', 'return true;', 'Record fields must be'],
+  ['<T>(x: { readonly a: T }): boolean', 'return x.a === x.a;', 'Record fields must be'],
   ['<T>(x: ReadonlyMap<string, T>): number', 'return x.size;', 'Map and Set keys and values must be'],
   ['<T>(xs: readonly (T | null)[]): number', 'return xs.length;', 'An array cannot combine a type parameter with null'],
   [
@@ -466,7 +466,7 @@ test.each([
   ['<T>(x: T): x is NonNullable<T> { return true; }', 'cannot prove that the value has this type'],
   ['<T extends E>(x: T): boolean { return x === 0; }', 'Numeric enums are unsupported'],
   ['<T>({ a }: { a: T }): boolean { return a === a; }', 'Record fields must be'],
-  ['<T extends { b: string }>({ b }: T): boolean { return b === b; }', 'without type parameters'],
+  ['<T extends { b: string }>({ b }: T): boolean { return b === b; }', 'a type alias of one'],
 ])('rejects %s', async (code, message) => {
   const { verified, messages } = await check(`enum E { A, B }\n/** @ensures true */ export function f${code}`);
   expect(verified).toEqual([]);

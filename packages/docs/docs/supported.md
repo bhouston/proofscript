@@ -80,8 +80,8 @@ export default function unit(x: number): number {
 ```
 
 - A file that is imported or re-exported by a relative path or a [path alias](tsconfig.md#path-aliases) is checked too, even if nothing in it is used, because importing it runs it.
-- `import type`, `export type` and an import whose names all have `type` load nothing, so RattleScript reads the types of that file but does not check it. If it has contracts, the report counts them as not checked, with a line such as `b.ts: 1 contract not checked. Only its types are imported`. With `verbatimModuleSyntax`, only the first two load nothing. Node.js also runs `./b.ts` for `import { type T } from './b.ts'`. The file is still not checked, but RattleScript looks for [changes to built-in objects](#code-that-is-not-checked) in it.
-- An imported name that no checked function uses can be anything, such as a hook, a class or a constant. A checked function can use only checked functions, constants, package functions with contracts, record types and aliases of arrays and of `bigint`, `number`, `boolean` and `string` types, such as `type Unit = 'kg' | 'lb'`. Any other name is an error where the function uses it.
+- `import type`, `export type` and an import whose names all have `type` load nothing, so RattleScript reads the types of that file but does not check it. The same holds for a type such as `import('./b.js').T`, and for a JSDoc `@import` tag in JavaScript. If it has contracts, the report counts them as not checked, with a line such as `b.ts: 1 contract not checked. Only its types are imported`. With `verbatimModuleSyntax`, only the first two load nothing. Node.js also runs `./b.ts` for `import { type T } from './b.ts'`. The file is still not checked, but RattleScript looks for [changes to built-in objects](#code-that-is-not-checked) in it.
+- An imported name that no checked function uses can be anything, such as a hook, a class or a constant. A checked function can use only checked functions, constants, package functions with contracts, interfaces, classes and type aliases, such as `type Unit = 'kg' | 'lb'`. Any other name is an error where the function uses it.
 - An imported constant needs an initializer whose value RattleScript can calculate: numbers, `bigint`s, strings, booleans, operators, earlier constants of its own file, [powers](#powers-of-constants), and `Math` or `Number` members, as in `export const minutesInDay = 24 * minutesInHour`. An imported `var` follows [rules of its own](#variables-declared-with-var). An imported `let`, and a constant of a package, are errors where a function uses them. An imported [lookup table](#lookup-tables) needs `Object.freeze`.
 - Importing a package is assumed to leave JavaScript's built-ins as they are.
 - A namespace can only be used to name its exports, as in `m.unit(x)`. It cannot be passed, copied or indexed.
@@ -271,14 +271,33 @@ export function timeOf(date: Date | null): number {
 ```
 
 - **Time value.** `date.getTime()`, `date.valueOf()`, `+date` and `<`, `<=`, `>`, `>=` between two dates read it, in code and in contracts. It is `NaN` or a whole number of at most 8.64e15 in size, and two reads of one `Date` agree. `===` compares the objects, as in JavaScript.
-- **`new Date(x)`** takes one number, string or `Date`. A number is cut to a whole number, and one that is out of range gives `NaN`. Use the time value at once, as in `+new Date(x)` or `new Date(x).getTime()`. A `new Date(x)` in a local, as an argument or as a result is unsupported.
+- **`new Date(x)`** takes one number, string or `Date`. A number is cut to a whole number, and one that is out of range gives `NaN`. Use the time value at once, as in `+new Date(x)` or `new Date(x).getTime()`, or keep the `Date` in a [`const`](#change-a-date). A `new Date(x)` as an argument or as a result is unsupported.
 - **Strings.** The result of parsing a string is `NaN` or any time value. Two parses of the same string are unrelated, so no proof can use that they agree. Parse the string once and keep the number, or take a number or a `Date` as the parameter. `new Date(x)` for a string is unsupported in an array callback and in a `spec` function.
 - **Getters** such as `getMonth()`, `getUTCDay()` and `getTimezoneOffset()` are supported in executable code. Each result is in [its range](https://github.com/bhouston/rattlescript/blob/main/packages/core/contracts/es/README.md#dates), and is `NaN` exactly if the time value is. Two calls are unrelated, so keep the result in a local. The local getters do not follow from the time value: a subclass such as `TZDate` of date-fns uses a time zone of its own, so it can give another day than a `Date` with the same time.
 - **Tests.** `date instanceof Date`, `typeof date === 'number'` and `date === null` tell the types apart.
-- **Unsupported.** Setters are rejected, because a checked function cannot change a `Date`. So are `new Date()`, `Date.now()`, `Date.parse`, `Date.UTC`, `new Date(year, month)`, methods that give text, and a `Date` as a result, in a record or an array, in a class method, for a type parameter or for a function of a package. Pass the time as a number there.
+- **Unsupported.** A checked function can change only a `Date` that it [makes itself](#change-a-date). Also unsupported are `new Date()`, `Date.now()`, `Date.parse`, `Date.UTC`, `new Date(year, month)`, methods that give text, and a `Date` as a result, in a record or an array, in a class method, for a type parameter or for a function of a package. Pass the time as a number there.
 - With [`--checked-exports`](jsdoc.md#check-calls-at-run-time), an exported function tests that the value is a `Date`.
 
 A proof [assumes](verification.md#what-you-still-have-to-trust) that a subclass does not override `getTime` or `valueOf`.
+
+#### Change a Date
+
+A function can make a `Date` in a `const`, and call setters on it as statements:
+
+```ts
+/** @ensures Number.isNaN(result) || (result <= +date && +date - result < 86400000) */
+export function startOfUTCDay(date: Date): number {
+  const day = new Date(date);
+  day.setUTCHours(0, 0, 0, 0);
+  return day.getTime();
+}
+```
+
+- **Uses.** The `Date` must stay in the function. Call its methods, write `+d` or `new Date(d)`, and compare it with `<`, `<=`, `>` and `>=`. A second name for it, a use in a nested function, and the `Date` as a result, as an argument or in another value are rejected. Return `d.getTime()` instead. The result of a setter is unsupported.
+- **UTC setters** and `setTime` are exact, and so are the UTC getters of such a `Date`, which contracts of loops and assertions can use too. An hour, a day or a month that is out of range moves the date, as in `setUTCMonth(12)` or `setUTCDate(0)`. An argument that is `NaN` or infinite, and a time beyond 8.64e15, give an invalid date. Only `setUTCFullYear` and `setTime` make an invalid date valid.
+- **Local setters** depend on the time zone, and a proof covers every one. A change of the clock can skip or repeat an hour, and Samoa skipped the whole of 30 December 2011. So after `setHours(0, 0, 0, 0)`, `getHours()` can be 1, and the time can be later than before. A proof knows that the local time follows the setter, but not the offset from UTC before and after it, only that each is at most 26 hours and a whole number of seconds. That is enough to prove that a date stays valid, or to limit how far it moves. Use the UTC setters where an exact time matters.
+- **Large arguments.** Only the range of the new time is known for a year or a month above one million in size, and for another argument above one billion.
+- Proofs are fastest where the time comes from a `Date` or an `int`. A fractional `number` can reach the solver limit.
 
 ### Type parameters
 
