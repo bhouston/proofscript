@@ -67,6 +67,21 @@ test('nothing is reported for the code that no contract needs', async () => {
   expect(all).toEqual({ verified: ['one'], problems: [contains('async function')], without: undefined });
 }, 60000);
 
+test('a file in which no function has a contract is fine beside others, but not alone', async () => {
+  const body =
+    "import type { int } from '@rattlescript/core';\nexport const f = () => { const x: int = 1; return x; };\n";
+  expect(await check({ 'a.ts': one, 'b.ts': body })).toMatchObject({
+    verified: ['one'],
+    problems: [],
+    without: 1,
+  });
+  expect(await check({ 'b.ts': body })).toMatchObject({
+    verified: [],
+    problems: ['b.ts:1 No functions with a contract to verify'],
+    without: 1,
+  });
+}, 60000);
+
 test('a type error counts where a proof depends on it', async () => {
   const wrong = "export function wrong(): number {\n  return 'x';\n}\nexport const other = () => wrong();\n";
   const use = '/** @ensures true */\nexport function f(): number { return other(); }\n';
@@ -95,10 +110,11 @@ const max = '/** @ensures result >= x */\nexport function f(x: number): number {
 const counter = `/** @invariant this.count >= 0 */
 export class Counter {
   count: number = 0;
-  /** @ensures result >= 0 */
+  /** @ensures Object.is(result, this.count) */
   get(): number { return this.count; }
 }
 `;
+const plain = counter.replace(/.*@invariant.*\n/, '');
 const small = `import type { uint8 } from '@rattlescript/core';
 export class Small {
   n: uint8 = 0;
@@ -134,7 +150,7 @@ test.each<[string, Record<string, string>, string, string]>([
   [
     'a field, with a value of another type',
     {
-      'a.ts': counter,
+      'a.ts': plain,
       'b.ts': load('Counter') + "export function g(c: Counter): void {\n  // @ts-ignore\n  c.count = 'x';\n}\n",
     },
     'Counter.get',
@@ -142,7 +158,7 @@ test.each<[string, Record<string, string>, string, string]>([
   ],
   [
     'a field, with a type error that nothing hides',
-    { 'a.ts': counter, 'b.ts': load('Counter') + "export function g(c: Counter): void { c.count = 'x'; }\n" },
+    { 'a.ts': plain, 'b.ts': load('Counter') + "export function g(c: Counter): void { c.count = 'x'; }\n" },
     'Counter.get',
     'given a value of another type',
   ],
@@ -150,7 +166,7 @@ test.each<[string, Record<string, string>, string, string]>([
     'a field, against an invariant',
     { 'a.ts': counter, 'b.ts': load('Counter') + 'export function g(c: Counter): void { c.count = -1; }\n' },
     'Counter.get',
-    'can break an invariant',
+    'Cannot use the invariant of Counter, because field count is changed in line 4 of b.ts',
   ],
   [
     'a field, against an invariant, in a derived class',
@@ -159,13 +175,13 @@ test.each<[string, Record<string, string>, string, string]>([
       'b.ts': load('Counter') + 'export class D extends Counter { down(): void { this.count--; } }\n',
     },
     'Counter.get',
-    'can break an invariant',
+    'Cannot use the invariant of Counter, because field count is changed in line 4 of b.ts',
   ],
   [
     'a field, against the range of its type',
     { 'a.ts': small, 'b.ts': load('Small') + 'export const g = (s: Small): void => { s.n = 1000; };\n' },
     'Small.get',
-    'the range of its type',
+    'can break the range of its type',
   ],
   [
     'a variable',
@@ -203,6 +219,113 @@ test.each<[string, Record<string, string>, string, string]>([
   expect(report.problems).toContainEqual(contains(message));
 });
 
+const nested = `export class Leaf {
+  n: number;
+  w: number;
+  constructor() { this.n = 0; this.w = 0; }
+  get size(): number { return this.n; }
+}
+export class Middle {
+  q: Leaf;
+  constructor() { this.q = new Leaf(); }
+}
+/** @invariant this.k.q.n <= 5
+ * @invariant this.max >= 5 */
+export class Outer {
+  k: Middle;
+  max: number;
+  free: number;
+  constructor() { this.k = new Middle(); this.max = 5; this.free = 0; }
+  /** @ensures result === 1 */
+  one(): number { return 1; }
+}
+/** @invariant this.leaf.size <= 5 */
+export class Getter {
+  leaf: Leaf;
+  constructor() { this.leaf = new Leaf(); }
+  /** @ensures result === 1 */
+  one(): number { return 1; }
+}
+export class User {
+  /** @ensures result <= 5 */
+  read(o: Outer): number { return o.k.q.n; }
+}
+export class Other {
+  n: number;
+  constructor() { this.n = 0; }
+  /** @ensures result === 1 */
+  one(): number { return 1; }
+}
+interface HasN { n: number }
+`;
+const both = ['Getter.one', 'Outer.one', 'User.read'];
+
+test.each<[string, string[]]>([
+  ['function f(o: Leaf): void { o.n = 100; }', both],
+  ['function f(o: Outer): void { o.k.q.n++; }', both],
+  ['const f = (o: HasN): void => { o.n = 100; };', both],
+  ['function f<T extends HasN>(o: T): void { o.n = 100; }', both],
+  ['function f(o: any): void { o.n = 100; }', both],
+  ["function f(o: Leaf, k: 'n' | 'w'): void { o[k] = 100; }", both],
+  ['function f(o: Leaf, p: { n: number }): void { Object.assign(o, p); }', both],
+  ["function f(o: Leaf): void { Reflect.set(o, 'n', 100); }", both],
+  ['class Sub extends Leaf { up(): void { this.n = 100; } }', both],
+  ['class Sub extends Leaf { constructor() { super(); this.n = 100; } }', both],
+  // Neither check reads this method.
+  [
+    'class More {\n /** @ensures result === 1 */\n one(): number { return 1; }\n up(o: Leaf): void { o.n = 100; }\n}',
+    both,
+  ],
+  ['function f(o: Middle): void { o.q = new Leaf(); }', ['Outer.one', 'User.read']],
+  ['function f(o: Outer): void { o.k = new Middle(); }', ['Outer.one', 'User.read']],
+  ['function f(o: Outer): void { o.max = 1; }', ['Outer.one', 'User.read']],
+  ['function f(o: Leaf): void { o.w = 100; }', []],
+  ['function f(o: Outer): void { o.free = 100; }', []],
+  ['function f(o: Leaf): void { Object.assign(o, { w: 1 }); }', []],
+  ["function f(o: { n: string }): void { o.n = 'a'; }", []],
+  ['function f(o: { n: number; z: number }): void { o.n = 100; }', []],
+])('an invariant is not used if code that is not checked can break it: %s', async (code, lost) => {
+  const { verified, problems } = await check({ 'a.ts': nested + 'export ' + code + '\n' });
+  const all = ['Getter.one', 'Other.one', 'Outer.one', 'User.read'];
+  expect(verified.filter((name) => all.includes(name))).toEqual(all.filter((name) => !lost.includes(name)));
+  if (lost.length) expect(problems).toContainEqual(contains('Cannot use the invariant of Outer, because field '));
+  else expect(problems).toEqual([]);
+});
+
+test('an invariant about an array is not used if code that is not checked changes such an array', async () => {
+  const queue = `/** @invariant boundedSequence(this.items, this.capacity) */
+export class Queue {
+  /**
+   * @param {number} capacity
+   * @requires validCapacity(capacity)
+   */
+  constructor(capacity) {
+    /** @type {{ value: number }[]} */
+    this.items = [];
+    this.capacity = capacity;
+  }
+  /** @requires true
+   * @ensures this.items.length === 0 */
+  clear() { this.items.length = 0; }
+}
+`;
+  for (const code of [
+    '/** @param {Queue} q */\nexport function f(q) { q.items.pop(); }\n',
+    '/** @param {{ value: number }[]} xs */\nexport function f(xs) { xs.shift(); }\n',
+    '/** @param {{ value: number }} x */\nexport function f(x) { x.value = NaN; }\n',
+  ])
+    expect(await check({ 'a.js': queue + code })).toMatchObject({
+      verified: [],
+      problems: [contains('Cannot use the invariant of Queue')],
+    });
+  const other =
+    "export function f() { const xs = [{ value: 1 }]; xs.pop(); return xs; }\n/** @param {string[]} xs */\nexport function g(xs) { xs.push('a'); }\n";
+  expect(await check({ 'a.js': queue + other })).toMatchObject({
+    verified: ['Queue.clear', 'Queue.constructor'],
+    problems: [],
+  });
+});
+
 test('a call that breaks a precondition is counted, and checked with all functions', async () => {
   const files = {
     'a.ts':
@@ -217,6 +340,19 @@ test('a call that breaks a precondition is counted, and checked with all functio
     calls: ['a.ts:4 f', 'b.ts:4 h'],
   });
   expect((await check(files, false)).problems).toContainEqual(contains('Precondition'));
+  // A constructor has preconditions too.
+  const account = `/** @invariant this.n >= 0 */
+export class Account {
+  n: number;
+  /** @requires n >= 0 */
+  constructor(n: number) { this.n = n; }
+  /** @ensures result >= 0 */
+  get(): number { return this.n; }
+}
+export const debt = (): Account => new Account(-1);
+export class Debt extends Account { constructor() { super(-1); } }
+`;
+  expect(await check({ 'a.ts': account })).toMatchObject({ problems: [], calls: ['a.ts:9 Account', 'a.ts:10 super'] });
   // A function with a contract is a checked caller.
   const needed = files['a.ts'].replace('export function g', '/** @ensures true */\nexport function g');
   expect(await check({ 'a.ts': needed })).toMatchObject({ verified: ['f'], problems: [contains('Precondition')] });

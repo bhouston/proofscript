@@ -32,7 +32,8 @@ An unsupported form or a type error in a function that no proof uses does not fa
 
 - If it [changes a built-in, a method or another function](supported.md#code-that-is-not-checked), the functions that rely on it are errors.
 - If it contains a type error, that error counts like [one that a comment hides](#suppressed-type-errors): functions and classes that depend on it are errors.
-- If it writes a field of a class with contracts, and the field is part of an `@invariant` or has a type such as `uint8`, the methods that read the field are errors. Move the write to a method of the class. A write through an object of type `any`, `Object.assign` or `Reflect.set` is assumed to respect the class.
+- If it can break an `@invariant`, the methods that use that invariant are errors. This is code that writes a field that the invariant reads, such as `k`, `n` or `max` in `this.k.n <= this.max`, on an object that can have this place by its type. A method without a contract counts too, unless its own class has an invariant. An object of type `any` can be any object.
+- If it writes a field with a type such as `uint8` of a class, the methods that read the field are errors.
 - If it uses a function with a `@requires`, nothing checks that the condition holds there. The report counts these places and names the first, and `uncheckedCalls` lists them with `--json`. Use `--all` to check them.
 
 `--all` checks every function of these files, as when you name them. `--require-postconditions` implies `--all`.

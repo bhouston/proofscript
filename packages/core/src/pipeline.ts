@@ -1022,6 +1022,14 @@ export async function analyze(
   const typesOnly = config.isolated ? [] : unreadContracts(checked, used);
   for (const { contracts } of typesOnly) total += contracts;
   diagnostics.push(...explainUnapproved(loaded.unapproved, unmodeled));
+  // A file without a contract is fine among others, but a report without any proof is no success.
+  if (config.contractsOnly && !verified.length && !diagnostics.length)
+    diagnostics.push({
+      file: resolve(paths[0]!),
+      line: 1,
+      column: 1,
+      message: 'No functions with a contract to verify',
+    });
   const built = build && !diagnostics.length ? emitOutputs(checked, config.checkedExports) : undefined;
   if (built) diagnostics.push(...built.diagnostics);
   return {

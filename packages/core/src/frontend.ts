@@ -2004,6 +2004,10 @@ export function lower(
       if (contractClass(node) || (name && !isLeftOut(name))) return;
       if (ts.isTypeNode(node) || ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) return;
       ts.forEachChild(node, visit);
+      const made =
+        ts.isNewExpression(node) || (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.SuperKeyword);
+      if (made && members.has(checker.getResolvedSignature(node)?.declaration as ts.Node))
+        uncheckedCalls.push({ ...location(node), name: node.expression.getText() });
       if (!ts.isIdentifier(node)) return;
       const d = resolveSymbol(node, checker)?.valueDeclaration;
       const called = d && (members.has(d) || strict.has(names.get(d) ?? ''));
@@ -2014,7 +2018,8 @@ export function lower(
   }
   // A file that others import types from has done its part.
   const [first] = sources;
-  if (first && !types.includes(first) && !signatures.size && !diagnostics.length && !classes && !statementsOnly)
+  const empty = !signatures.size && !diagnostics.length && !classes && !statementsOnly && !contractsOnly;
+  if (first && !types.includes(first) && empty)
     diagnostics.push({ ...location(first), message: 'No functions to verify' });
   return {
     signatures,
