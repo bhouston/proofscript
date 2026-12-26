@@ -299,6 +299,10 @@ describe.each([false, true])('a field that the constructor can leave without a v
   test.each([
     ['is only set in an if', jsReads('if (a > 0) this.y = a;')],
     ['is set after a return', jsReads('if (a > 0) return; this.y = a;')],
+    ['is set in all but the last arm', jsReads('if (a > 0) this.y = 1; else if (a < 0) this.y = 2;')],
+    ['is set in one arm, and another field in the other', jsReads('if (a > 0) this.y = 1; else this.x = 2;')],
+    ['is set in a switch without a default', jsReads('switch (a) { case 1: this.y = 1; break; case 2: this.y = 2; }')],
+    ['is not set in one case', jsReads('switch (a) { case 1: break; default: this.y = 2; }')],
     ['is only set by another method', jsReads('', 'init() { this.y = 1; }')],
     ['is declared without a value', jsReads('', '/** @type {number} */\n  y;')],
     [
@@ -313,6 +317,8 @@ describe.each([false, true])('a field that the constructor can leave without a v
 
   test.each([
     ['both branches', jsReads('if (a > 0) this.y = a; else this.y = 0;')],
+    ['every arm', jsReads('if (a > 0) this.y = 1; else if (a < 0) { this.y = 2; } else this.y = 3;')],
+    ['every case', jsReads('switch (a) { case 1: this.y = 1; break; case 2: default: this.y = 2; }')],
     ['a method that it calls', jsReads('this.init();', 'init() { this.y = 1; }')],
     ['every path that does not throw', jsReads("if (a > 0) this.y = a; else throw new Error('a');")],
   ])('is read if the constructor sets it in %s', async (_, source) => {
@@ -366,6 +372,34 @@ test('a postcondition can read what the method stores', async () => {
   expect(await verified('this.y = v;', 'old(this.y) <= 0 || old(this.y) > 0 || old(this.y) !== old(this.y)')).toEqual(
     [],
   );
+});
+
+test('a method can read a field after a statement that stores it', async () => {
+  const run = async (body: string, claim = 'Object.is(result, v + 1)') => {
+    const source = `export class C {
+  /** @param {number} v
+   * @param {C} c
+   * @returns {number}
+   * @ensures ${claim} */
+  put(v, c) { ${body} }
+  get got() { return this.y; }
+}`;
+    const { verified, diagnostics } = await check(source, { isolated: true });
+    return verified.length ? 'verified' : diagnostics.map((d) => d.message.replace(/ in a new .*/, ''));
+  };
+  expect(await run('this.y = v; return this.y + 1;')).toBe('verified');
+  expect(await run('this.y = v; if (v > 0) { return this.y + 1; } return v + 1;')).toBe('verified');
+  expect(await run('this.y = v; return this.y;')).toEqual(['Postcondition failed']);
+  for (const body of [
+    'const o = this.y; this.y = v; return o;',
+    'if (v > 0) this.y = v; return this.y;',
+    'if (v > 0) { this.y = v; return this.y; } return 1;',
+    'this.y = v; return c.y;',
+    'this.y = this.y + 1; return 1;',
+    // The getter comes later in the file, but it runs first.
+    'const o = this.got; this.y = v; return o;',
+  ])
+    expect([body, await run(body, number.replace('@ensures ', ''))]).toEqual([body, ['y can be undefined']]);
 });
 
 test('a field that the class neither declares nor sets is an input of an isolated check', async () => {

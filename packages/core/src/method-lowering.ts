@@ -731,7 +731,11 @@ function lowerWith(
     /** Note that the code or a contract reads or writes a field. Only a write can use a field without a value. */
     function access({ object }: Typed, key: string, kind: Access['kind'], node: ts.Node, mode: Mode) {
       // A postcondition can say what the method stores.
-      const stored = mode.post && !mode.entry && object?.path === 'this' && setsField(declaration.body, key);
+      const stored =
+        object?.path === 'this' &&
+        (mode.inContract
+          ? mode.post && !mode.entry && setsField(declaration.body, key)
+          : setsField(declaration.body, key, node));
       if (kind === 'read' && !stored)
         for (const cls of object?.union ?? [object?.type]) if (cls) needsValue(cls, key, node);
       if (!mode.inContract || inLoop(node)) accesses.push({ root: object?.path, key, kind });

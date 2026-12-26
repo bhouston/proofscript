@@ -162,7 +162,11 @@ export function earlyReads(files: Iterable<ts.SourceFile>, checker: ts.TypeCheck
     const { early, unset: keys } = walk(node, chain, checker);
     for (const key of keys)
       for (const at of chain)
-        if (ts.isSourceFile(at.parent)) fields.set(idOf(at.parent.fileName, at.name?.text, key), canBeUnset(key, node));
+        if (ts.isSourceFile(at.parent))
+          fields.set(
+            idOf(at.parent.fileName, at.name?.text, key),
+            canBeUnset(key, node, 'on every path through the constructor'),
+          );
     if (!early) return;
     const message = `\`${early.key}\` is read before the constructor sets it, so a field can be undefined although its type does not say so. Set \`${early.key}\` first`;
     for (const at of chain)
