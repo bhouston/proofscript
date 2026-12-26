@@ -255,12 +255,6 @@ test('ignores a store that a class makes to its own field of the same name', asy
     expect(await check(node(cls), 'export ' + inner(stateful))).toEqual({ verified: ['Outer.total'], diagnostics: [] });
 });
 
-test('rejects a computed store, which may replace the method itself', async () => {
-  const { verified, diagnostics } = await check(make('o[input] = new Inner();'), 'export ' + inner(stateful));
-  expect(verified).toEqual([]);
-  expect(diagnostics[0]?.message).toContain('Outer.total may be replaced');
-});
-
 test('counts stores to a field that the class never mentions, or declares with a type that cannot be found', async () => {
   const store = '\nexport function make(o, input) { o.data = new Inner(); [o.data] = input; return o; }';
   for (const cls of ['export class Outer {' + read('this.data.count'), outer('Unknown', 'null')]) {

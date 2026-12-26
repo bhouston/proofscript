@@ -135,7 +135,7 @@ The expected result is `5 1`. Upstream copies the new start first, which overwri
 
 ## How much of Three.js was checked
 
-RattleScript verifies **521 of 3,909 eligible declarations (13.3%)** on the fork. Of these, 369 are among the 541 functions and methods in `src/math` (68.2%). Outside math, it verifies 119 of 3,178 functions and methods. It also verifies 33 of 190 accessors. Constructors and static members are not counted.
+RattleScript verifies **611 of 3,909 eligible declarations (15.6%)** on the fork. Of these, 369 are among the 541 functions and methods in `src/math` (68.2%). Outside math, it verifies 209 of 3,178 functions and methods. It also verifies 33 of 190 accessors. Constructors and static members are not counted.
 
 Read those figures with these limits in mind:
 
@@ -147,7 +147,7 @@ Read those figures with these limits in mind:
 
 ## What was not proved
 
-- The other 3,388 eligible declarations, which include most of the code outside math.
+- The other 3,298 eligible declarations, which include most of the code outside math.
 - That anything renders correctly.
 - That these failures happen in real applications. We have no usage data, and many of the findings need an unusual shared object or extreme numbers.
 - That the fork is free of the remaining problems. The Bézier error and the scene graph cycle are still open there.

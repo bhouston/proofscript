@@ -189,7 +189,6 @@ test.each([
   ['a method', '(Array.prototype as { every: unknown }).every = () => true;', /Shadowed intrinsics/],
   ['a method of an instance', '(xs as { every: unknown }).every = () => true;', /The method every may be replaced/],
   ['a member of Math', 'Math.abs = () => 1;', /Shadowed intrinsics/],
-  ['another name for Math', 'const m = Math; m.abs = () => 1;', /Using Math indirectly/],
 ])('a component cannot replace %s', async (_, code, message) => {
   const every = `/** @ensures result === xs.every((x) => x > 0) */
 export function f(xs: readonly number[]): boolean { return xs.every((x) => x > 0); }

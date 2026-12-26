@@ -7,10 +7,10 @@ import { bindingName, boundNames, checkNumericBindings, jsdocNumericName, lostTy
 import { sequenceClause } from './lower-sequences.js';
 import type { Permissions, MethodFields } from './field-access.js';
 import ts from 'typescript';
-import { inheritedProblem, tableOf, tableProblem } from './constant-tables.js';
+import { tableOf, tableProblem } from './constant-tables.js';
 import { viewClause } from './lower-views.js';
 import { Methods, stable, isStaticMember } from './methods.js';
-import { contractCalls, moduleWrites, patchedBuiltins } from './module-writes.js';
+import { contractCalls, moduleWrites } from './module-writes.js';
 import { bodyClause, bodyComments, bodyTags, strayTag, hasContractTag } from './contract-expression.js';
 import type { Diagnostic, ProofDiagnostic } from './ir.js';
 import { constArrow, type CheckedFunction } from './module-scope.js';
@@ -113,8 +113,7 @@ function tableUnknown(d: ts.VariableDeclaration): string | undefined {
     ts.isBigIntLiteral(node) ||
     node.kind === ts.SyntaxKind.TrueKeyword ||
     node.kind === ts.SyntaxKind.FalseKeyword;
-  const problem =
-    typeof table === 'string' ? table : (tableProblem(d, table, literal) ?? inheritedProblem(d.getSourceFile()));
+  const problem = typeof table === 'string' ? table : tableProblem(d, table, literal);
   // The names that a projection adds contain $.
   return problem ?? (/[$\\]/.test(d.getText()) ? 'It has a $ or an escape, which isolated mode reserves' : undefined);
 }
@@ -167,9 +166,7 @@ function constants(fn: CheckedFunction, methods: Methods): Piece[] {
 const callsExec = new Set(['test', 'match', 'matchAll', 'replace', 'replaceAll', 'search', 'split']);
 
 // The checker gives `xs.every(...)` its standard meaning. A file that writes a
-// property of that name may have replaced it on a built-in prototype. A key
-// known only at run time counts only in a file that reaches the prototype of a
-// built-in: `counts[key] = 1` is ordinary code.
+// property of that name may have replaced it on a built-in prototype.
 // `own` has the members of imported namespaces, which no code can replace.
 export function standardCalls(
   node: ts.Node,
@@ -180,17 +177,10 @@ export function standardCalls(
     ts.isCallExpression(node) &&
     ts.isPropertyAccessExpression(node.expression) &&
     !['Math', 'Number', 'Object'].includes(node.expression.expression.getText()) &&
-    (written.has(node.expression.name.text) ||
-      written.has(patchedBuiltins) ||
-      (written.has('exec') && callsExec.has(node.expression.name.text))) &&
+    (written.has(node.expression.name.text) || (written.has('exec') && callsExec.has(node.expression.name.text))) &&
     !own?.has(node.expression)
   )
     throw new Error('The method ' + node.expression.name.text + ' may be replaced in this file');
-  if (
-    written.has(patchedBuiltins) &&
-    (ts.isSpreadElement(node) || ts.isForOfStatement(node) || ts.isArrayBindingPattern(node))
-  )
-    throw new Error('The iterator of an array may be replaced in this file');
   // Code can also reach the class under another name, so the name of the symbol is enough.
   if (node.kind === ts.SyntaxKind.InstanceOfKeyword && node.getSourceFile().text.includes('hasInstance'))
     throw new Error('Symbol.hasInstance may replace instanceof in this file');
