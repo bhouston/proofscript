@@ -1765,7 +1765,8 @@ export class C {
     return this.a;
   }
 }`,
-    message: 'Postcondition failed',
+    message:
+      'The result type uint8 of getter C.a is not checked, because the getter has no contract. Add one, such as @ensures true, or use number',
   },
   {
     name: 'static getter',

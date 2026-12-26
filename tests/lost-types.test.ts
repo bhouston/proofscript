@@ -168,10 +168,11 @@ describe.each([true, false])('types that no check covers, isolated: %s', (isolat
   test('rejects a type in an earlier comment of a function', async () => {
     const code = same('{ return x; }');
     const defines = '/** @callback F\n * @param {uint8} v\n * @returns {uint8} */\n';
-    expect(await check('/** @returns {uint8} */\n' + code, isolated)).toMatchObject({
-      verified: [],
-      messages: [last('returns')],
-    });
+    const lost = '/** @returns {uint8} */\n' + code.replace(' * @returns {float64}\n', '');
+    expect(await check(lost, isolated)).toMatchObject({ verified: [], messages: [last('returns')] });
+    // The last comment can replace the type.
+    const replaced = '/** @param {uint8} x\n * @returns {uint8} */\n' + code;
+    expect(await check(replaced, isolated)).toMatchObject({ verified: ['same'], messages: [] });
     expect(await check(defines + code, isolated)).toMatchObject({ verified: ['same'], messages: [] });
   });
 

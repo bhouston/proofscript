@@ -249,11 +249,13 @@ export function commentAfter(node: ts.Node) {
   return found?.trails ? found : undefined;
 }
 
-// TypeScript reads only the last of several JSDoc comments, except those that define a type or an overload.
+// TypeScript reads only the last of several JSDoc comments, except those that define a type or an overload. The last one
+// can replace the type of an earlier one. If it has none, a numeric type is lost.
 function hiddenType(node: ts.Node, tags: string): string | undefined {
-  const comments = ((node as ts.Node & { jsDoc?: ts.JSDoc[] }).jsDoc ?? []).slice(0, -1);
+  const comments = (node as ts.Node & { jsDoc?: ts.JSDoc[] }).jsDoc ?? [];
+  if (comments.length < 2 || typeComment(node, comments.slice(-1), tags)) return;
   const own = comments.filter(({ tags }) => !tags?.some((t) => /^(typedef|callback|overload)$/.test(t.tagName.text)));
-  const found = typeComment(node, own, tags);
+  const found = own.map((comment) => typeComment(node, [comment], tags)).find((type) => type?.type.match(numericWord));
   return found && `Only the last JSDoc comment before a declaration is read. Put the @${found.tag} in that one`;
 }
 
@@ -264,7 +266,8 @@ export function lostSignature(fn: ts.SignatureDeclaration): string | undefined {
   const arrow = ts.isArrowFunction(fn) && ts.isVariableDeclaration(fn.parent);
   const tags = 'param|arg|argument|returns?' + (arrow || ts.isAccessor(fn) ? '|type' : '');
   const owner = arrow ? fn.parent.parent.parent : fn;
-  const hidden = hiddenType(owner, tags);
+  // A parameter without a type is an error of its own.
+  const hidden = hiddenType(owner, 'returns?' + (ts.isAccessor(fn) ? '|type' : ''));
   if (hidden) return hidden;
   const found = typeComment(fn, commentsAfter(fn, owner.pos), tags);
   if (!found) return;
