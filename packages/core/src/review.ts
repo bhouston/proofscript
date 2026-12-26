@@ -32,20 +32,22 @@ function* candidates(fn: Fn): Generator<[string, Expr]> {
   const { loc } = fn;
   const { base, ...nil } = sortParts(fn.sort);
   const sort = base as Scalar;
+  const any = fn.sort === 'unknown';
   const convert = (operand: Expr): Expr =>
-    isNullable(fn.sort) ? { kind: 'convert', target: fn.sort, operand, loc } : operand;
-  if (nil.null) yield ['null', convert({ kind: 'literal', loc, value: null })];
-  if (nil.undefined) yield ['undefined', convert({ kind: 'literal', loc, value: undefined })];
+    isNullable(fn.sort) || fn.sort === 'unknown' ? { kind: 'convert', target: fn.sort, operand, loc } : operand;
+  if (nil.null || any) yield ['null', convert({ kind: 'literal', loc, value: null })];
+  if (nil.undefined || any) yield ['undefined', convert({ kind: 'literal', loc, value: undefined })];
   const floating = sort === 'float64' || sort === 'float32';
-  const values = isGeneric(sort)
-    ? []
-    : sort === 'boolean'
-      ? [false, true]
-      : sort === 'bigint'
-        ? [0n, 1n]
-        : sort === 'string'
-          ? ['', 'a']
-          : [0, 1];
+  const values =
+    isGeneric(sort) || any
+      ? []
+      : sort === 'boolean'
+        ? [false, true]
+        : sort === 'bigint'
+          ? [0n, 1n]
+          : sort === 'string'
+            ? ['', 'a']
+            : [0, 1];
   for (const value of values) {
     const shown = typeof value === 'string' ? JSON.stringify(value) : String(value) + (sort === 'bigint' ? 'n' : '');
     yield [shown, convert({ kind: 'literal', loc, value, floating })];
@@ -81,7 +83,7 @@ export async function reviewFunction(
     const result = '#original';
     const loc = fn.loc;
     const { base: sort } = sortParts(fn.sort);
-    const op = isGeneric(sort) || sort?.startsWith('float') ? 'is' : '===';
+    const op = isGeneric(sort) || sort === 'unknown' || sort?.startsWith('float') ? 'is' : '===';
     const equal: Expr = { kind: 'binary', loc, op, left: { kind: 'var', name: result, loc }, right: expr };
     const difference = await check({ ...fn, ensures: [{ result, expr: equal }] });
     if (!difference) results.push({ ...base, status: 'equivalent' });

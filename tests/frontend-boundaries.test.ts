@@ -12,6 +12,7 @@ function checked(text: string, lib = false) {
   const source = ts.createSourceFile('input.ts', text, ts.ScriptTarget.ES2022, true);
   const options: ts.CompilerOptions = {
     types: [],
+    strict: false,
     lib: lib ? ['lib.es2015.d.ts'] : [],
     noResolve: !lib,
     target: ts.ScriptTarget.ES2022,

@@ -76,7 +76,6 @@ These options are used as written:
 | `paths`, `baseUrl`, `rootDirs`                                                                                                                   | Resolve [path aliases](#path-aliases).                                                                                                |
 | `allowImportingTsExtensions`, `rewriteRelativeImportExtensions`                                                                                  | Allow imports that end in `.ts`, `.mts` or `.cts`.                                                                                    |
 | `jsx`, `jsxFactory`, `jsxFragmentFactory`, `jsxImportSource`, `reactNamespace`                                                                   | Check the types of JSX.                                                                                                               |
-| `ignoreDeprecations`                                                                                                                             | Silences TypeScript's deprecation errors.                                                                                             |
 
 These options are fixed, because proofs rely on them:
 
@@ -87,6 +86,7 @@ These options are fixed, because proofs rely on them:
 | `skipLibCheck`                        | `false` | A package function that you import is type checked. Run `tsc` to check the rest of your declaration files.                 |
 | `noLib`, `noCheck`                    | `false` | The checker needs the built-in types and type checking.                                                                    |
 | `libReplacement`                      | `false` | A package cannot replace the built-in types.                                                                               |
+| `ignoreDeprecations`                  | `6.0`   | Options that TypeScript 6 deprecates, such as `baseUrl`, work without an error.                                            |
 | `moduleDetection`                     | `force` | Each source file is a module.                                                                                              |
 | `noEmit`                              | `true`  | `check` writes nothing. `rts build` has its own `--outDir`.                                                                |
 
@@ -99,6 +99,12 @@ All other options have no effect. They fall into three groups:
 `--isolated` and class checks look at one function or method at a time. They use the contracts that `lib` and `types` select, with ES2022 types and no other project option.
 
 As in `tsc`, `bigint` literals such as `1n` in code or contracts need `target` ES2020 or later.
+
+### TypeScript version
+
+`rts` uses its own copy of TypeScript 6.0 and its built-in types, not the version in the project. Those types include `Temporal` and WebGPU. An option that `tsconfig.json` leaves out has the default of TypeScript 6, except `types`: without it, all packages in `node_modules/@types` are loaded, as in TypeScript 5.
+
+If the project needs a built-in type of a later version, TypeScript reports the name as unknown, and the files that are [checked together](#which-files-are-checked) with that one are not verified.
 
 ## Suppressed type errors
 

@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
 import { markers } from './emit.js';
 import {
+  builtIn,
   compilesTo,
   declarationFile,
   extensionOf,
@@ -54,7 +55,6 @@ const honoured = [
   'reactNamespace',
   'allowImportingTsExtensions',
   'rewriteRelativeImportExtensions',
-  'ignoreDeprecations',
   'configFilePath',
   // Set by TypeScript's parser. Paths are relative to it.
   'pathsBasePath',
@@ -66,8 +66,8 @@ export function checkerOptions(project: ts.CompilerOptions = {}): ts.CompilerOpt
     honoured.flatMap((key) => (project[key] === undefined ? [] : [[key, project[key]]])),
   );
   return {
-    // A tsconfig.json that omits an option gets the default of tsc.
-    ...(chosen.configFilePath ? {} : defaults),
+    // A tsconfig.json that omits an option gets the default of tsc. Before TypeScript 6, that was every type package.
+    ...(chosen.configFilePath ? { types: ['*'] } : defaults),
     ...chosen,
     strict: true,
     allowJs: true,
@@ -76,6 +76,8 @@ export function checkerOptions(project: ts.CompilerOptions = {}): ts.CompilerOpt
     // A library function that a checked file imports is checked too.
     skipLibCheck: false,
     libReplacement: false,
+    // TypeScript 6 gives errors for options that projects with an older version can use.
+    ignoreDeprecations: '6.0',
     moduleDetection: ts.ModuleDetectionKind.Force,
   };
 }
@@ -84,7 +86,7 @@ export function checkerOptions(project: ts.CompilerOptions = {}): ts.CompilerOpt
 export function platformPacks(project: ts.CompilerOptions = {}): string[] {
   const options = checkerOptions(project);
   const libs = options.lib ?? [ts.getDefaultLibFileName(options)];
-  const types = options.types ?? ts.getAutomaticTypeDirectiveNames(options, ts.sys);
+  const types = ts.getAutomaticTypeDirectiveNames(options, ts.sys);
   return [
     'es',
     // The default library of every target includes the DOM.
@@ -325,6 +327,7 @@ export function withoutAliases(
 }
 
 /** The paths that `paths` and `baseUrl` give a name, in the order in which tools try them. */
+// oxlint-disable-next-line typescript/no-deprecated -- a project can still use baseUrl
 function aliasPaths(name: string, { paths = {}, baseUrl, pathsBasePath }: ts.CompilerOptions): string[] {
   const matches = (pattern: string) => {
     const [before, after] = pattern.split('*') as [string, string?];
@@ -419,14 +422,10 @@ export function redeclarations(
 ): ts.Node[] {
   const checker = program.getTypeChecker();
   const found: ts.Node[] = [];
-  const library = dirname(ts.getDefaultLibFilePath({}));
   const files = program.getSourceFiles();
   const own = (file: ts.SourceFile) => !platformFile(file) && !bundled.includes(resolve(file.fileName));
   const foreign = (node: ts.Node) => own(node.getSourceFile());
   const standard = (node: ts.Node) => /[\\/]lib\.(?:es|decorators)[^\\/]*$/.test(node.getSourceFile().fileName);
-  // Globals are recognised by this directive, which any file can contain.
-  for (const file of files)
-    if (file.hasNoDefaultLib && resolve(dirname(file.fileName)) !== resolve(library)) found.push(file);
   for (const file of files)
     for (const node of file.statements)
       if (ts.isModuleDeclaration(node) && ts.isStringLiteral(node.name) && node.name.text === core) found.push(node);
@@ -438,7 +437,7 @@ export function redeclarations(
       [...(ts.sys.readFile(path) ?? '').matchAll(/^interface (\w+)/gm)].map(([, name]) => name),
     ),
   );
-  const scope = files.find((file) => file.hasNoDefaultLib);
+  const scope = files.find(builtIn);
   const kinds = ts.SymbolFlags.Interface | ts.SymbolFlags.Function | ts.SymbolFlags.Type;
   for (const symbol of scope ? checker.getSymbolsInScope(scope, kinds) : []) {
     const declarations = symbol.declarations ?? [];

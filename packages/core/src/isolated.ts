@@ -6,6 +6,7 @@ import { bindingName, boundNames, checkNumericBindings, jsdocNumericName, lostTy
 import { sequenceClause } from './lower-sequences.js';
 import type { Permissions, MethodFields } from './field-access.js';
 import ts from 'typescript';
+import { inheritedProblem, tableOf, tableProblem } from './constant-tables.js';
 import { viewClause } from './lower-views.js';
 import { Methods, stable, hasContractTag, isStaticMember } from './methods.js';
 import { contractCalls, moduleWrites, patchedBuiltins } from './module-writes.js';
@@ -97,6 +98,24 @@ function construction(cls: ts.ClassDeclaration, tags: ts.JSDocTag[]): Piece[] {
   ];
 }
 
+const copied = (d: ts.Node) => 'const ' + d.getText() + ';\n';
+
+/** Why the contents of a lookup table are unknown here. This reads the original file, since a projection leaves out code. */
+function tableUnknown(d: ts.VariableDeclaration): string | undefined {
+  const table = tableOf(d);
+  if (!table) return;
+  const literal = (node: ts.Expression) =>
+    closedNumericExpression(node) ||
+    ts.isStringLiteralLike(node) ||
+    ts.isBigIntLiteral(node) ||
+    node.kind === ts.SyntaxKind.TrueKeyword ||
+    node.kind === ts.SyntaxKind.FalseKeyword;
+  const problem =
+    typeof table === 'string' ? table : (tableProblem(d, table, literal) ?? inheritedProblem(d.getSourceFile()));
+  // The names that a projection adds contain $.
+  return problem ?? (/[$\\]/.test(d.getText()) ? 'It has a $ or an escape, which isolated mode reserves' : undefined);
+}
+
 // Copy only closed numeric initializers, including those of imported consts.
 // A parameter or a local with the same name takes precedence.
 function constants(fn: CheckedFunction, methods: Methods): Piece[] {
@@ -120,6 +139,9 @@ function constants(fn: CheckedFunction, methods: Methods): Piece[] {
   for (const stmt of fn.getSourceFile().statements) {
     if (!ts.isVariableStatement(stmt) || !(stmt.declarationList.flags & ts.NodeFlags.Const)) continue;
     for (const d of stmt.declarationList.declarations) {
+      const problem = names.has(d.name.getText()) && tableUnknown(d);
+      if (problem)
+        throw new Error(`${d.name.getText()} is a module constant whose contents are unknown here. ${problem}`);
       if (
         !ts.isIdentifier(d.name) ||
         !names.has(d.name.text) ||
@@ -128,7 +150,7 @@ function constants(fn: CheckedFunction, methods: Methods): Piece[] {
         /[$\\]/.test(d.getText())
       )
         continue;
-      parts.push({ origin: d.getStart(), text: 'const ' + d.getText() + ';\n' });
+      parts.push({ origin: d.getStart(), text: copied(d) });
     }
   }
   for (const [name, [id, at]] of names) {
@@ -166,6 +188,9 @@ export function standardCalls(
     (ts.isSpreadElement(node) || ts.isForOfStatement(node) || ts.isArrayBindingPattern(node))
   )
     throw new Error('The iterator of an array may be replaced in this file');
+  // Code can also reach the class under another name, so the name of the symbol is enough.
+  if (node.kind === ts.SyntaxKind.InstanceOfKeyword && node.getSourceFile().text.includes('hasInstance'))
+    throw new Error('Symbol.hasInstance may replace instanceof in this file');
   ts.forEachChild(node, (child) => standardCalls(child, written, own));
 }
 
@@ -445,6 +470,15 @@ function project(
       return error(offset, strayTag(source, offset, 'Expected a contract on a function or instance method'));
   if (pieces.some((piece) => piece.construction))
     pieces.push({ origin: 0, text: "\nimport { assert as post$$assert } from '@rattlescript/core';\n" });
+  // The functions share a lookup table, so it stays outside them.
+  const words = new Set(pieces.flatMap(({ text }) => text.match(/\w+/g) ?? []));
+  for (const { declarationList } of source.statements.filter(ts.isVariableStatement))
+    for (const d of declarationList.declarations)
+      if (words.has(d.name.getText()) && tableOf(d) && !tableUnknown(d)) {
+        const type = ts.getJSDocType(d);
+        const text = (type ? `/** @type {${type.getText()}} */ ` : '') + copied(d);
+        pieces.push({ origin: d.getStart(), text });
+      }
   const input = pieces.map((p) => p.text).join('');
   const parsed: ReturnType<typeof annotate> =
     pieces.length || !(lowered.length || problems.length)

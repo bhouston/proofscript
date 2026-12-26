@@ -1,3 +1,4 @@
+import { builtIn } from './extensions.js';
 import ts from 'typescript';
 import type { Expr, ExternalCall, Location, Param } from './ir.js';
 import type { Library } from './library.js';
@@ -116,7 +117,7 @@ export function external(
   const global = receiver === 'Math' ? 'Math' : receiver === 'Number' ? 'NumberConstructor' : undefined;
   const spec = (object ?? (global && libs.get(global)))?.external.get(access.name.text);
   if (!spec) return;
-  if (!object && !checker.getSymbolAtLocation(access.expression)?.valueDeclaration?.getSourceFile().hasNoDefaultLib)
+  if (!object && !builtIn(checker.getSymbolAtLocation(access.expression)?.valueDeclaration))
     fail(call, 'Expected the global ' + receiver + ' object');
   if (!mixed && spec.float64 !== float64)
     fail(call, spec.name + ' requires ' + (spec.float64 ? 'float64' : 'safe-integer') + ' mode');

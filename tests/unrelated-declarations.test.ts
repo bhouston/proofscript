@@ -103,7 +103,7 @@ describe('declarations that no checked function uses', () => {
   test('a .rts file accepts only supported declarations', async () => {
     const rts = 'export function f(n: bigint): bigint ensures result === n; { return n; }\n';
     expect((await check({ 'a.rts': rts })).messages).toEqual([]);
-    for (const declaration of ['const o = { a: 1 };', 'enum E { A }', 'type T = Set<number>;', ';'])
+    for (const declaration of ['const o = { a: [1] };', 'enum E { A }', 'type T = Set<number>;', ';'])
       expect((await check({ 'a.rts': declaration + '\n' + rts })).messages, declaration).toHaveLength(1);
   });
 });
@@ -558,7 +558,7 @@ export class Counter {
         'c.ts': counter,
         'u.ts': 'export const patch = (C: any) => C;\n',
       };
-      expect((await all(files)).verified, name).toEqual(['same']);
+      expect((await all(files)).verified, name).toEqual(['same', 'patch']);
     }
   });
 
@@ -588,7 +588,7 @@ const counts: Record<string, number> = {};
 export function add(word: string) { counts[word] = (counts[word] ?? 0) + 1; }
 ${includes}`,
     });
-    expect(verified.toSorted()).toEqual([...methods, 'has']);
+    expect(verified.toSorted()).toEqual([...methods, 'has', 'isMap']);
   });
 
   test('only the class that is passed on is rejected', async () => {

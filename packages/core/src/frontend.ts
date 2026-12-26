@@ -31,7 +31,7 @@ import {
   mayDerive,
   overrides,
 } from './patches.js';
-import { common, opaque, parameterName as typeParameterName, scalar, numeric, type Typed } from './scalar.js';
+import { common, opaque, parameterName as typeParameterName, scalar, numeric, untested, type Typed } from './scalar.js';
 import type { Scope } from './loop-inference.js';
 import {
   assertion,
@@ -68,14 +68,18 @@ import { arrayValue, iterate, push, recordCall, reduce, search } from './lower-a
 import { assign, variables } from './lower-locals.js';
 import { forLoop, forOf, measure, whileLoop } from './lower-loops.js';
 import { functionCall, rangedParameters } from './lower-calls.js';
+import { tableRead, wholeTable } from './lower-tables.js';
 import { conversion, mathCall, numberConstant } from './lower-math.js';
+import { known, typeTest } from './lower-unknown.js';
 import { fail, findJsx, jsxUnsupported, location, Unsupported } from './unsupported.js';
+import { tableOf } from './constant-tables.js';
 import {
   arrowBinding,
   checkModule,
   closed,
   constantPower,
   constant,
+  constantTable,
   declarations,
   functionBinding,
   functionNames,
@@ -95,6 +99,7 @@ import {
 import {
   arraySort,
   checkClaims,
+  knownSort,
   nilOf,
   numericDefaults,
   parameterSort,
@@ -103,7 +108,7 @@ import {
   type Policy,
 } from './declared-sorts.js';
 import { isLemma, isNative, proofOnly, refinement } from './syntax.js';
-import { javascriptFile, relativePath } from './extensions.js';
+import { builtIn, javascriptFile, relativePath } from './extensions.js';
 import {
   arrayOf,
   declaredName,
@@ -111,6 +116,7 @@ import {
   isArray,
   isCollection,
   isGeneric,
+  isMixed,
   isNullable,
   nullable,
   sortParts,
@@ -191,19 +197,57 @@ const nothing = (value: null | undefined, loc: Location): Typed => ({
 });
 
 /** The value with a sort that admits less. The engine has to prove that the value is one of the sort. */
-function narrowTo(value: Typed, sort: Sort): Typed {
+function narrowTo(value: Typed, sort: Sort, message?: string): Typed {
   if (sort === value.sort) return value;
   const { loc } = value.expr;
-  return { sort, expr: { kind: 'convert', target: sort as Nullable, operand: value.expr, loc } };
+  return {
+    sort,
+    expr: { kind: 'convert', target: sort as Nullable, operand: value.expr, loc, ...(message && { message }) },
+  };
 }
 
 /** The value of a name, a field or an element where TypeScript has excluded null or undefined. */
-function narrowed(lowering: Lowering, node: ts.Expression, value: Typed): Typed {
+function narrowed(lowering: Lowering, node: ts.Expression, value: Typed, message?: string): Typed {
+  if (value.sort === 'unknown') return known(lowering, node, value);
   if (!isNullable(value.sort)) return value;
   const { base, ...nil } = sortParts(value.sort);
-  const type = nilOf(lowering.checker.getTypeAtLocation(node));
+  const { checker } = lowering;
+  const symbol = nil.undefined && ts.isIdentifier(node) && checker.getSymbolAtLocation(node);
+  if (symbol && !nilOf(checker.getTypeOfSymbol(symbol)).undefined && takesUndefined(lowering, node)) return value;
+  const found = checker.getTypeAtLocation(node);
+  // Only null or undefined is left, which has to be proved like any other claim.
+  if (base && !isGeneric(base) && !sortParts(knownSort(found) ?? base).base)
+    return {
+      sort: value.sort,
+      expr: convert(
+        known(lowering, node, { sort: 'unknown', expr: convert(value, 'unknown', node) }),
+        value.sort,
+        node,
+      ),
+    };
+  const type = nilOf(found);
   const admits = { null: nil.null && type.null, undefined: nil.undefined && type.undefined };
-  return base ? narrowTo(value, nullable(base, admits)) : value;
+  return base ? narrowTo(value, nullable(base, admits), message) : value;
+}
+
+/**
+ * Whether the code around an expression has a meaning for undefined. TypeScript leaves it out of the type of `T[key]`,
+ * and so of a local with this value, but code can still test for it.
+ */
+function takesUndefined(lowering: Lowering, node: ts.Expression): boolean {
+  const { parent } = node;
+  if (ts.isParenthesizedExpression(parent)) return takesUndefined(lowering, parent);
+  if (ts.isBinaryExpression(parent)) {
+    const op = parent.operatorToken.getText();
+    return /^([!=]==?|\?\?|&&|\|\|)$/.test(op) && (parent.left === node || /^[!=]/.test(op));
+  }
+  if (ts.isReturnStatement(parent) || parent === lowering.declaration) return sortParts(lowering.fn.sort).undefined;
+  return (
+    (ts.isVariableDeclaration(parent) && !parent.type && !ts.getJSDocType(parent)) ||
+    (ts.isPrefixUnaryExpression(parent) && parent.operator === ts.SyntaxKind.ExclamationToken) ||
+    (ts.isConditionalExpression(parent) && parent.condition === node) ||
+    ((ts.isIfStatement(parent) || ts.isWhileStatement(parent)) && parent.expression === node)
+  );
 }
 
 /** `left ?? right` for a left operand that can be null or undefined. */
@@ -229,7 +273,10 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
   if (own) return own;
   const loc = location(node);
   const named = namedConstant(node, checker, constants);
-  if (named) return lowering.expression(named.initializer!, new Map(), mode);
+  if (named) {
+    wholeTable(lowering, node);
+    return lowering.expression(named.initializer!, new Map(), mode);
+  }
   const power = constantPower(node, checker, constants);
   if (power !== undefined)
     return {
@@ -255,6 +302,18 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
       const other = lowering.expected(inner.right, scope, mode, value.sort);
       return { sort: value.sort, expr: { kind: 'conditional', test, yes: value.expr, else: other, loc } };
     }
+    const entry = tableRead(lowering, call, scope, mode);
+    if (entry && isNullable(entry.sort))
+      return ts.isNonNullExpression(inner)
+        ? narrowTo(entry, sortParts(entry.sort).base ?? entry.sort, `${call.getText()} can be undefined`)
+        : coalesce(inner, entry, lowering.expression(inner.right, scope, mode));
+  }
+  const entry = tableRead(lowering, node, scope, mode);
+  if (entry) {
+    const missing = `${node.getText()} can be undefined`;
+    // A method has no undefined values, so the key must be present there.
+    if (!lowering.nullable) return narrowTo(entry, sortParts(entry.sort).base ?? entry.sort, missing);
+    return takesUndefined(lowering, node) ? entry : narrowed(lowering, node, entry, missing);
   }
   if (lowering.nullable) {
     if (node.kind === ts.SyntaxKind.NullKeyword) return nothing(null, loc);
@@ -268,6 +327,7 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
       return nothing(undefined, loc);
     if (ts.isNonNullExpression(node)) {
       const value = lowering.expression(node.expression, scope, mode);
+      if (value.sort === 'unknown') fail(node, untested('!'));
       return narrowTo(value, sortParts(value.sort).base ?? fail(node, 'Expected a value before !'));
     }
   }
@@ -277,8 +337,7 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
     const excluded = 'Nullish coalescing needs a left operand whose type excludes null and undefined';
     if (missing && !lowering.nullable) fail(node, excluded);
     const value = lowering.expression(node.left, scope, mode);
-    if (isNullable(value.sort) || isGeneric(value.sort))
-      return coalesce(node, value, lowering.expression(node.right, scope, mode));
+    if (isMixed(value.sort)) return coalesce(node, value, lowering.expression(node.right, scope, mode));
     // Under strict null checks a left operand of a non-nullable primitive
     // type is the value. The right operand never runs. A field that a package
     // function takes is never undefined, although its type can say so.
@@ -301,6 +360,8 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
         expr: node.operatorToken.getText()[0] === '!' ? present : { kind: 'unary', op: '!', operand: present, loc },
       };
   }
+  const tested = lowering.nullable ? typeTest(lowering, node, scope, mode) : undefined;
+  if (tested) return tested;
   const simple = scalar(
     node,
     loc,
@@ -323,7 +384,7 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
     node.expression.text === 'Math' &&
     node.name.text === 'PI'
   ) {
-    if (!checker.getSymbolAtLocation(node.expression)?.valueDeclaration?.getSourceFile().hasNoDefaultLib)
+    if (!builtIn(checker.getSymbolAtLocation(node.expression)?.valueDeclaration))
       fail(node, 'Expected the global Math object');
     return { sort: 'float64', expr: { loc, kind: 'literal', floating: true, value: Math.PI } };
   }
@@ -341,11 +402,7 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
     if (binding && mode.callbackDeclared?.has(binding)) fail(node, 'Callback local used before its declaration');
     if (binding && ghosts.has(binding) && !lowering.proofContext(mode))
       fail(node, 'Ghost values cannot affect executable code');
-    if (
-      float64 &&
-      (node.text === 'NaN' || node.text === 'Infinity') &&
-      binding?.valueDeclaration?.getSourceFile().hasNoDefaultLib
-    )
+    if (float64 && (node.text === 'NaN' || node.text === 'Infinity') && builtIn(binding?.valueDeclaration))
       return {
         sort: 'float64',
         expr: { kind: 'literal', loc, floating: true, value: node.text === 'NaN' ? NaN : Infinity },
@@ -450,6 +507,7 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
 }
 
 function refuseOpaque(node: ts.Expression, sort: Param['sort'] | undefined) {
+  if (sort === 'unknown') fail(node, untested('A property or method'));
   if (sort && !isArray(sort) && !isCollection(sort) && isGeneric(sortParts(sort).base))
     fail(
       node,
@@ -481,11 +539,14 @@ function returned(lowering: Lowering, value: ts.Expression, scope: Scope, loc: L
 
 /** Whether a return without a value is one of the results that the type of the function admits. */
 const omits = ({ fn, nullable: allowed }: Lowering) =>
-  allowed && !fn.fields && !fn.arrayResult && sortParts(fn.sort).undefined;
+  allowed && !fn.fields && !fn.arrayResult && (fn.sort === 'unknown' || sortParts(fn.sort).undefined);
 
 function returnsNothing({ fn }: Lowering, loc: Location): Stmt {
   return { kind: 'return', loc, expr: convert(nothing(undefined, loc), fn.sort, undefined!) };
 }
+
+const moreFields = (table: string) =>
+  `Code that is not checked may give every object more fields, also the lookup table ${table}`;
 
 const errors = ['Error', 'EvalError', 'RangeError', 'ReferenceError', 'SyntaxError', 'TypeError', 'URIError'];
 
@@ -500,7 +561,7 @@ function thrown(lowering: Lowering, node: ts.ThrowStatement, scope: Scope): Stmt
     !ts.isNewExpression(error) ||
     !ts.isIdentifier(error.expression) ||
     !errors.includes(error.expression.text) ||
-    !checker.getSymbolAtLocation(error.expression)?.valueDeclaration?.getSourceFile().hasNoDefaultLib ||
+    !builtIn(checker.getSymbolAtLocation(error.expression)?.valueDeclaration) ||
     others.length ||
     (message && ts.isSpreadElement(message))
   )
@@ -515,9 +576,11 @@ function thrown(lowering: Lowering, node: ts.ThrowStatement, scope: Scope): Stmt
       checker.getTypeAtLocation(part).flags & ts.TypeFlags.StringLike
     )
       return [...parts(part.left), ...parts(part.right)];
-    const { sort, expr } = lowering.expression(part, scope, executable);
+    // A message can name a value that TypeScript has ruled out, as in the last branch over a union.
+    const { sort, expr } = expression(lowering, part, scope, executable, {});
     // Its toString method can throw or do anything else.
     if (isGeneric(sortParts(sort).base)) fail(part, opaque('Conversion to string', sort));
+    if (sort === 'unknown') fail(part, untested('Conversion to string'));
     return [expr];
   };
   return { loc: location(node), kind: 'throw', values: message ? parts(message) : [] };
@@ -879,6 +942,8 @@ export function lower(
   skipped: number;
   /** Files with classes whose methods other code may replace. */
   patchedClasses: string[];
+  /** Why objects may inherit more than the language says. */
+  inherited: string | undefined;
 } {
   const signatures = new Map<string, Signature>();
   const diagnostics: Diagnostic[] = [];
@@ -910,9 +975,7 @@ export function lower(
   let classes = false;
   const components: ts.Node[] = [];
   const sources = Array.isArray(source) ? source : [source];
-  // This directive marks the default library, which is how globals are recognized.
   for (const file of sources) {
-    if (file.hasNoDefaultLib) attempt(() => fail(file, 'The no-default-lib reference is unsupported'));
     // Its exports can differ from its declarations, and TypeScript finds only some of the files that it loads.
     const { commonJsModuleIndicator } = file as { commonJsModuleIndicator?: ts.Node };
     const form =
@@ -945,7 +1008,8 @@ export function lower(
         // With a wrong type, an operator could throw when the module loads.
         const distrust = untrusted.get(node);
         const unsafe =
-          distrust && node.declarationList.declarations.find((d) => !unknown.has(d) && !literalDeclaration(d));
+          distrust &&
+          node.declarationList.declarations.find((d) => !unknown.has(d) && !literalDeclaration(d) && !tableOf(d));
         if (unsafe) {
           diagnostics.push(distrust(unsafe.name.getText()));
           fatal = true;
@@ -1266,7 +1330,7 @@ export function lower(
             for (const { name: field, sort, refinement: numericType } of leaves(id + '[]', elements))
               params.push({
                 name: field,
-                sort: arrayOf(sort as Exclude<Sort, 'object'>),
+                sort: arrayOf(sort as Exclude<Sort, 'object' | 'unknown'>),
                 ...(numericType && { refinement: numericType + '[]' }),
               });
           } else if (library) {
@@ -1281,6 +1345,13 @@ export function lower(
               (annotated === 'float64' || annotated === 'float32') &&
               numericAnnotationName(type, checker) !== 'NormalizedFloat';
             const sort = integer ? 'number' : annotated;
+            if (sort === 'unknown' && (param.initializer || external))
+              fail(
+                param,
+                external
+                  ? 'A parameter of type unknown or any is unsupported in a function of a package'
+                  : 'A parameter of type unknown or any cannot have a default. Write x ?? value or compare it with undefined in the body',
+              );
             // A call would have to replace each undefined that the type parameter stands for.
             if (param.initializer && !isArray(sort) && !isCollection(sort) && isGeneric(sortParts(sort).base))
               fail(param, 'A parameter whose type is a type parameter cannot have a default');
@@ -1515,8 +1586,14 @@ export function lower(
         );
       const use = unknown && builtinUse(declaration, checker, constants);
       if (use) fail(use, `${use.getText().split('\n')[0]} ${mayReplace(unknown!)}`);
-      const field = hidden && inheritedUse(declaration, checker, foreignNames);
-      if (field) fail(field, `Code that is not checked may give every object the field ${field.getText()}`);
+      const field = hidden && inheritedUse(declaration, checker, foreignNames, constants);
+      if (field)
+        fail(
+          field,
+          constantTable(field, checker, constants)
+            ? moreFields(field.getText())
+            : `Code that is not checked may give every object the field ${field.getText()}`,
+        );
       try {
         standardCalls(declaration, replaced, names);
       } catch (e) {
@@ -1540,5 +1617,10 @@ export function lower(
     fatal,
     skipped: components.length + skipped,
     patchedClasses,
+    // The classes are checked later, together with the helpers and lookup tables that they use.
+    inherited:
+      hidden && foreignNames.size
+        ? `Code that is not checked may change what every object inherits, at ${basename(location(hidden).file)}:${location(hidden).line}`
+        : undefined,
   };
 }

@@ -55,9 +55,17 @@ export function bindingOf(use: ts.Identifier): ts.Identifier | undefined {
 /** The declarations that a use of a name may refer to: several if one scope declares it again. */
 export function bindingsOf(use: ts.Identifier): ts.Identifier[] {
   const declared = namesOf(use.getSourceFile()).get(use.text)!.filter(bindingName);
+  let child: ts.Node = use;
   for (let node: ts.Node = use; node; node = node.parent) {
-    const here = declared.filter((name) => scopeOf(name) === node);
+    // The parameters of a function do not see the variables of its body, and a computed name sees neither.
+    const seen = (name: ts.Identifier) =>
+      !ts.isFunctionLike(node) ||
+      name === use ||
+      child === (node as ts.FunctionLikeDeclaration).body ||
+      (!ts.isComputedPropertyName(child) && !ts.isDecorator(child) && name.end <= node.parameters.end);
+    const here = declared.filter((name) => scopeOf(name) === node && seen(name));
     if (here.length) return here;
+    child = node;
   }
   return [];
 }

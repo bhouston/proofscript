@@ -1,3 +1,4 @@
+import { builtIn } from './extensions.js';
 import ts from 'typescript';
 import { trigArity } from './float64.js';
 import { isGeneric, isNullable, nullable, sortParts } from './ir.js';
@@ -7,7 +8,7 @@ import { external } from './lower-objects.js';
 import { convert, type Lowering, type Mode } from './lowering.js';
 import { integer } from './lower-strings.js';
 import { namedConstant } from './module-scope.js';
-import { binary as scalarBinary, common, numeric, opaque, parameterName, type Typed } from './scalar.js';
+import { binary as scalarBinary, common, numeric, opaque, parameterName, untested, type Typed } from './scalar.js';
 import { fail, location } from './unsupported.js';
 
 // `Number.EPSILON` and other constants. Returns undefined for one without a meaning in this mode.
@@ -29,7 +30,7 @@ export function numberConstant(lowering: Lowering, node: ts.PropertyAccessExpres
     key === 'MAX_SAFE_INTEGER'
   ) {
     const binding = checker.getSymbolAtLocation(node.expression)?.valueDeclaration;
-    if (!binding || !binding.getSourceFile().hasNoDefaultLib) fail(node, 'Expected the global Number object');
+    if (!builtIn(binding)) fail(node, 'Expected the global Number object');
     const floating = float64 && (!mixed || !Number.isSafeInteger(Number[key]));
     return {
       sort: floating ? 'float64' : 'number',
@@ -49,11 +50,12 @@ export function conversion(lowering: Lowering, node: ts.Expression, scope: Scope
   if (!ts.isCallExpression(node) || !ts.isIdentifier(node.expression)) return;
   const method = node.expression.text;
   if (method !== 'Number' && method !== 'BigInt') return;
-  if (!lowering.checker.getSymbolAtLocation(node.expression)?.valueDeclaration?.getSourceFile().hasNoDefaultLib) return;
+  if (!builtIn(lowering.checker.getSymbolAtLocation(node.expression)?.valueDeclaration)) return;
   const [arg] = node.arguments;
   if (node.questionDotToken || node.arguments.length !== 1 || ts.isSpreadElement(arg!))
     return fail(node, `Expected ${method}(x) with one argument`);
   const { sort, expr } = lowering.expression(arg!, scope, mode);
+  if (sort === 'unknown') fail(node, untested(`${method}(x)`));
   if (method === 'Number' ? sort !== 'bigint' : !numeric(sort)) {
     const { base } = sortParts(sort);
     const way = isNullable(sort)
@@ -104,23 +106,25 @@ export function mathCall(
   // Specifications can refer to deterministic results. Executable calls still
   // go through the ES pack's domain obligation.
   if (float64 && lowering.proofContext(mode) && name === 'Math' && (method === 'sqrt' || trigArity(method))) {
-    if (!checker.getSymbolAtLocation(receiver)?.valueDeclaration?.getSourceFile().hasNoDefaultLib)
+    if (!builtIn(checker.getSymbolAtLocation(receiver)?.valueDeclaration))
       fail(node, 'Expected the global Math object');
     if (node.arguments.length !== (trigArity(method) || 1)) fail(node, 'Incorrect arity for Math.' + method);
     const args = node.arguments.map((arg) => lowering.expected(arg, scope, mode, 'float64'));
     return { sort: 'float64', expr: { kind: 'math', loc, method, args } };
   }
   if (name === 'Object' && method === 'is') {
-    if (!checker.getSymbolAtLocation(receiver)?.valueDeclaration?.getSourceFile().hasNoDefaultLib)
+    if (!builtIn(checker.getSymbolAtLocation(receiver)?.valueDeclaration))
       fail(node, 'Expected the global Object object');
     if (node.arguments.length !== 2) fail(node, 'Expected two operands for Object.is');
     const values = node.arguments.map((arg) => lowering.expression(arg, scope, mode));
     const generic = values.some(({ sort }) => isGeneric(sortParts(sort).base));
-    if (!float64 && !generic) return;
+    const unknown = values.some(({ sort }) => sort === 'unknown');
+    if (!float64 && !generic && !unknown) return;
     // Both sides have one type parameter, or one is only null or undefined.
     if (generic) common(values[0]!.sort, values[1]!.sort, node, fail);
     const [left, right] = values.map((value, i) => {
       const arg = node.arguments[i]!;
+      if (unknown) return convert(value, 'unknown', arg);
       if (generic) return value.expr;
       const own = isNullable(value.sort) ? sortParts(value.sort) : undefined;
       if (own && !own.base) return value.expr;
@@ -135,7 +139,7 @@ export function mathCall(
       (mixed && ['isNaN', 'isFinite', 'isInteger', 'isSafeInteger'].includes(method)))
   ) {
     const binding = checker.getSymbolAtLocation(receiver)?.valueDeclaration;
-    if (!binding || !binding.getSourceFile().hasNoDefaultLib) fail(node, 'Expected the global Number object');
+    if (!builtIn(binding)) fail(node, 'Expected the global Number object');
     if (node.arguments.length !== 1) fail(node, 'Expected one argument to Number.' + method);
     const { sort, expr } = lowering.expression(node.arguments[0]!, scope, mode);
     if (sort === 'object') fail(node, 'Expected a scalar argument to Number.' + method);
@@ -168,7 +172,7 @@ export function mathCall(
       (mixed && ['fround', 'round', 'trunc', 'floor', 'ceil'].includes(method)))
   ) {
     const binding = checker.getSymbolAtLocation(receiver)?.valueDeclaration;
-    if (!binding || !binding.getSourceFile().hasNoDefaultLib) fail(node, 'Expected the global Math object');
+    if (!builtIn(binding)) fail(node, 'Expected the global Math object');
 
     const variadic = method === 'min' || method === 'max';
     const arity = method === 'imul' ? 2 : 1;

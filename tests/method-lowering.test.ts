@@ -1095,6 +1095,8 @@ let changing = 5;
     ['this.x === five', 'this.x = 5;', undefined],
     ['this.x === -5', 'this.x = negative;', undefined],
     ['this.x === 6', 'this.x = five;', 'Postcondition failed'],
+    ['this.x === 5', 'this.x = list[0];', undefined],
+    ['this.x === 6', 'this.x = list[0];', 'Postcondition failed'],
     ['this.x === 1', "this.x = on && word === 'a' ? 1 : 2;", undefined],
     ['this.x === 5', 'const five = a.x; this.x = five;', 'Postcondition failed'],
     ['this.x === 2', 'const K = a.x; this.x = K;', 'Postcondition failed'],
@@ -1107,7 +1109,8 @@ let changing = 5;
     ['this.x = M;', 'Mutable numeric import M'],
     ['this.x = S;', 'Expected a closed numeric import'],
     ['this.x = changing;', "Unknown or unsupported variable 'changing'"],
-    ['this.x = list[0];', 'Expected a readonly array parameter'],
+    ['this.x = list[1];', 'Expected float64, got undefined'],
+    ['this.x = list.at(0);', 'The code list.at in line'],
     ['five = 6;', 'Assignment only supported for let locals'],
     ['K = 6;', 'Assignment only supported for let locals'],
   ])('rejects %s', async (body, message) => {

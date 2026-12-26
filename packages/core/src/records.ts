@@ -1,5 +1,14 @@
 import ts from 'typescript';
-import { arrayElement, declared, nilIn, nilOf, primitive, scalarAnnotation, type Policy } from './declared-sorts.js';
+import {
+  anything,
+  arrayElement,
+  declared,
+  nilIn,
+  nilOf,
+  primitive,
+  scalarAnnotation,
+  type Policy,
+} from './declared-sorts.js';
 import { isNullable, nullable, sortParts } from './ir.js';
 import type { Expr, Field, Location, Nullable, Shape, Sort } from './ir.js';
 import { numericAnnotationName } from './jsdoc-numeric.js';
@@ -322,6 +331,11 @@ function recordField(
   try {
     base = primitive(checker.getNonNullableType(checker.getTypeFromTypeNode(prop.type)), prop.type, names);
   } catch {
+    if (anything(checker.getTypeFromTypeNode(prop.type)))
+      unsupported(
+        prop.type,
+        `A field of type ${prop.type.getText()} is unsupported. Declare a scalar type, or pass the value as a parameter of its own`,
+      );
     return unsupported(
       prop.type,
       'Record fields must be number, int, float64, float32, bigint, boolean, string or a nested record',
@@ -524,7 +538,7 @@ export function elementShape(
     t.isUnionOrIntersection()
       ? t.types.every(isObject)
       : !!(t.flags & ts.TypeFlags.Object) && !checker.isArrayType(t) && !checker.isTupleType(t);
-  if (!isObject(checker.getNonNullableType(given))) return;
+  if (anything(given) || !isObject(checker.getNonNullableType(given))) return;
   const nil = nilOf(given);
   if (nil.null || nil.undefined) unsupported(element, 'Elements that are objects cannot be null or undefined');
   if (given.isIntersection())

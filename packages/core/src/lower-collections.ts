@@ -1,3 +1,4 @@
+import { builtIn } from './extensions.js';
 import ts from 'typescript';
 import { annotatedCollection, collectionSort } from './declared-sorts.js';
 import { collectionParts, isCollection, isNullable, nullable, sortParts } from './ir.js';
@@ -18,7 +19,7 @@ export function newCollection(
   const init = d.initializer!;
   if (!ts.isNewExpression(init) || !ts.isIdentifier(init.expression)) return;
   const constructor = init.expression.text;
-  const global = checker.getSymbolAtLocation(init.expression)?.declarations?.[0]?.getSourceFile().hasNoDefaultLib;
+  const global = builtIn(checker.getSymbolAtLocation(init.expression)?.declarations?.[0]);
   if ((constructor !== 'Map' && constructor !== 'Set') || !global) return;
   const declaredType = annotatedCollection(d.type ?? ts.getJSDocType(d), checker, policy);
   const collection =

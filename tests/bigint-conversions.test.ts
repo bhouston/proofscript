@@ -201,7 +201,7 @@ export function f(x: ${type}): ${result} { return ${name}(x); }\n`;
     `const ${name}: any = (y: any) => 7;\n`,
     `${name} = ((y: any) => 7) as any;\n`,
   ])
-    expect((await check(own + code, {}, 'ts')).verified, own).toEqual([]);
+    expect((await check(own + code, {}, 'ts')).verified, own).not.toContain('f');
   // In isolated mode the rest of the module is unchecked, so a write of the global counts as well.
   const plain = fn(
     'f',

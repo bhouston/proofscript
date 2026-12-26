@@ -1,6 +1,8 @@
 import { dirname, resolve } from 'node:path';
 import ts from 'typescript';
+import { tableOf, tableProblem, type Table } from './constant-tables.js';
 import {
+  builtIn,
   compilesTo,
   implementationFile,
   javascriptFile,
@@ -35,6 +37,25 @@ export function namedConstant(node: ts.Node, checker: ts.TypeChecker, constants:
   return declaration && constants.has(declaration) ? (declaration as ts.VariableDeclaration) : undefined;
 }
 
+/** The contents of a constant that is a lookup table. */
+export function constantTable(node: ts.Node, checker: ts.TypeChecker, constants: Constants): Table | undefined {
+  const d = namedConstant(node, checker, constants);
+  const table = d && tableOf(d);
+  return typeof table === 'object' ? table : undefined;
+}
+
+/** Why the contents of a lookup table are unknown, or undefined if they are known. */
+function unknownTable(d: ts.VariableDeclaration, table: Table | string, checker: ts.TypeChecker, constants: Constants) {
+  return typeof table === 'string'
+    ? table
+    : tableProblem(
+        d,
+        table,
+        (value) => closed(value, checker, constants),
+        (value) => inexactPower(value, checker, constants),
+      );
+}
+
 const scalarKeywords = new Set([
   ts.SyntaxKind.NumberKeyword,
   ts.SyntaxKind.BigIntKeyword,
@@ -63,6 +84,9 @@ export function moduleValue(
   if (problem) return problem;
   const lost = statement && javascriptFile.test(declaration.getSourceFile().fileName) && lostStatementType(statement);
   if (lost) return lost;
+  const table = kind !== ts.NodeFlags.Let && ts.isVariableDeclaration(declaration) && tableOf(declaration);
+  const contents = table && unknownTable(declaration as ts.VariableDeclaration, table, checker, constants);
+  if (contents) return `${name} is ${a} constant whose contents are unknown here. ${contents}`;
   const type = ts.isVariableDeclaration(declaration) && (declaration.type ?? ts.getJSDocType(declaration));
   const typed = type && !scalarKeywords.has(type.kind as ts.KeywordTypeSyntaxKind);
   return !kind || kind === ts.NodeFlags.Const
@@ -81,7 +105,7 @@ export function isModuleValue(d: ts.Declaration) {
 }
 
 const globalObject = (id: ts.Expression, checker: ts.TypeChecker) =>
-  ts.isIdentifier(id) && !!checker.getSymbolAtLocation(id)?.valueDeclaration?.getSourceFile().hasNoDefaultLib;
+  ts.isIdentifier(id) && builtIn(checker.getSymbolAtLocation(id)?.valueDeclaration);
 
 /** The operands of a power, as `a ** b` or `Math.pow(a, b)`. */
 function powerOperands(node: ts.Node, checker: ts.TypeChecker) {
@@ -144,6 +168,7 @@ export function inexactPower(node: ts.Node, checker: ts.TypeChecker, constants: 
 export function closed(node: ts.Expression, checker: ts.TypeChecker, constants: Constants, imports = false): boolean {
   const global = (id: ts.Expression) => globalObject(id, checker);
   const recurse = (child: ts.Expression) => closed(child, checker, constants, imports);
+  if (constantTable(node, checker, constants)) return false;
   if (
     ts.isNumericLiteral(node) ||
     ts.isBigIntLiteral(node) ||
@@ -310,6 +335,7 @@ export function constant(
     if (inertArrowBinding(d)) continue;
     const known = !!d.initializer && closed(d.initializer, checker, constants);
     const type = d.type ?? ts.getJSDocType(d);
+    const table = !known && tableOf(d);
     if (kind === ts.NodeFlags.Let) {
       if (!ts.isIdentifier(d.name) || (d.initializer && !known))
         unknown(d, 'Top-level let bindings need an initializer without effects or exceptions');
@@ -317,7 +343,15 @@ export function constant(
       unknown(d, 'Only top-level const declarations are supported');
     else if (!kind && varProblem(d, checker)) unknown(d, varProblem(d, checker)!);
     else if (lost) unknown(d, lost);
-    else if (!ts.isIdentifier(d.name) || !known || (type && !scalarKeywords.has(type.kind as ts.KeywordTypeSyntaxKind)))
+    else if (table && ts.isIdentifier(d.name)) {
+      const problem = unknownTable(d, table, checker, constants);
+      if (problem) unknown(d, problem);
+      else constants.add(d);
+    } else if (
+      !ts.isIdentifier(d.name) ||
+      !known ||
+      (type && !scalarKeywords.has(type.kind as ts.KeywordTypeSyntaxKind))
+    )
       unknown(
         d,
         inexactPower(d, checker, constants) ??

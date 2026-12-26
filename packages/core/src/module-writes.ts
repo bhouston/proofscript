@@ -27,6 +27,8 @@ export type ModuleWrites = {
   stores: Map<string, Stored[]>;
   /** Property names that may be defined as accessors. `*` is a key known only at run time. */
   accessors: Set<string>;
+  /** Whether a write may add a member to Object.prototype under any of the names. */
+  prototype?: boolean;
 };
 
 // Global values of ES2022. Projections and the solver give several of them a
@@ -560,6 +562,9 @@ export function returnsOnly(node: ts.Node, test: (value: ts.Expression) => boole
 /** Not a name that source text can write, so it cannot be the name of a property. */
 export const patchedBuiltins = '* of a built-in';
 
+/** Methods that return the object that they are called on. */
+export const returnsReceiver = ['valueOf', 'sort', 'reverse', 'fill', 'copyWithin'];
+
 // Whether a node may lead to the prototype of a built-in in a way that `builtin` and `indirect` do not reject:
 // from an instance, from a subclass, or from a constructor under another name.
 // ponytail: names built at run time are not found, such as `[][a][b] = f`. Rejecting them would reject every
@@ -580,6 +585,13 @@ function reachesPrototype(node: ts.Node, arrayMethod: (name: string) => boolean)
     );
   }
   if (node.text === 'prototype') return /^super\b/.test(parent.getText());
+  // `Object.prototype.valueOf()` is the prototype itself.
+  if (returnsReceiver.includes(node.text))
+    return (
+      /\bprototype\b/.test(parent.getText()) &&
+      ts.isCallExpression(parent.parent) &&
+      parent.parent.expression === parent
+    );
   if (!ts.isIdentifier(node) || !/^[A-Z][a-z]/.test(node.text) || !intrinsics.has(node.text)) return false;
   // `xs.filter(Boolean)` calls the built-in, if the method is that of an array. Nothing else receives it.
   const callback =
@@ -859,6 +871,7 @@ export function moduleWrites(file: ts.SourceFile): ModuleWrites {
     const [object, key, value] = call.arguments;
     const name = callee.name.text;
     if (name === '__defineGetter__' || name === '__defineSetter__') {
+      builtin(callee.expression);
       globalValue(callee.expression, object && literalKey(object));
       return define(object && literalKey(object), undefined);
     }
@@ -916,8 +929,11 @@ export function moduleWrites(file: ts.SourceFile): ModuleWrites {
       (ts.isIdentifier(node) || ts.isStringLiteralLike(node)) &&
       /^__define[GS]etter__$/.test(node.text) &&
       !(ts.isPropertyAccessExpression(node.parent) && ts.isCallExpression(node.parent.parent))
-    )
+    ) {
+      if (ts.isPropertyAccessExpression(node.parent) || ts.isElementAccessExpression(node.parent))
+        builtin(node.parent.expression);
       define(undefined, undefined);
+    }
     if (ts.isBinaryExpression(node)) {
       const op = node.operatorToken.kind;
       if (op >= ts.SyntaxKind.FirstAssignment && op <= ts.SyntaxKind.LastAssignment && !bindsItself(node))
@@ -963,6 +979,7 @@ export function moduleWrites(file: ts.SourceFile): ModuleWrites {
   if (globals && (numbers || writes.properties.has('*')))
     fail(globals, 'A built-in may be replaced through another name of the global object');
   if (prototypes && patches) writes.properties.add(patchedBuiltins);
+  writes.prototype = prototypes && writes.properties.size > 0;
   cache.set(file, writes);
   return writes;
 }

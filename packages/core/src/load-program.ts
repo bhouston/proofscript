@@ -46,6 +46,8 @@ export interface ClassInputs {
   globals: readonly ts.Identifier[];
   /** The classes of each file that no proof may rely on. */
   distrusted: ReadonlyMap<string, ReadonlySet<string>>;
+  /** Why objects may inherit more than the language says. */
+  inherited: string | undefined;
   /** What {@link foreignInstance} finds in the source of a file. */
   foreign: (path: string) => Diagnostic | undefined;
 }
@@ -223,6 +225,7 @@ function rewriteProgram(
     // The diagnostics come from the load of the whole program.
     () => (libs ??= loadContracts(readPacks(), packs).libs),
   );
+  methodSources.inherited = classes?.inherited;
   // Functions that contracts call by name. Native clauses read only `implies` that way.
   const calls = new Set(native.size ? ['implies'] : []);
   const originals = new Map<string, string>();
@@ -350,11 +353,9 @@ function inspectProgram(
     (node): Diagnostic => {
       const file = node.getSourceFile();
       const { line, character } = file.getLineAndCharacterOfPosition(node.getStart());
-      const message = ts.isSourceFile(node)
-        ? 'The no-default-lib reference is unsupported'
-        : ts.isIdentifier(node)
-          ? (limitName.test(node.text) ? confusedLimit : ownCall)(node.text)
-          : noReplacement;
+      const message = ts.isIdentifier(node)
+        ? (limitName.test(node.text) ? confusedLimit : ownCall)(node.text)
+        : noReplacement;
       return { file: file.fileName, line: line + 1, column: character + 1, message };
     },
   );
