@@ -17,6 +17,7 @@ import {
 import type { Expr, Fn, Param, Shape, Sort } from './ir.js';
 import { numericAnnotationName } from './jsdoc-numeric.js';
 import type { Scope } from './loop-inference.js';
+import { typedParameter } from './lower-arrays.js';
 import { aliasCall } from './lower-math.js';
 import { checkFields, elementsArgument, nullableArgument, recordArgument, unbound } from './lower-records.js';
 import { overloadResult } from './overloads.js';
@@ -151,7 +152,9 @@ function quantifier(
   const every: Mode = { ...mode, quantified: true };
   const start = lowering.expected(lo, scope, every, 'number');
   const upper = lowering.expected(hi, scope, every, 'number');
-  const body = lowering.expected(predicate.body, range.set(index, 'number'), every, 'boolean');
+  const typed = typedParameter(lowering, predicate.parameters[0], index, 'number');
+  const holds = lowering.expected(predicate.body, range.set(index, typed.sort), every, 'boolean');
+  const body = typed.check?.({ sort: 'boolean', expr: holds }).expr ?? holds;
   return { sort: 'boolean', expr: { kind: 'quantifier', loc, op, name: index, lower: start, upper, body } };
 }
 
