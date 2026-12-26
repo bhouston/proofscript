@@ -386,7 +386,9 @@ export function functionCall(lowering: Lowering, node: ts.CallExpression, scope:
       node,
       target.trusted
         ? `The declaration of ${target.fn.name} does not show the defaults of its parameters. Pass every argument`
-        : 'Wrong argument count',
+        : given > inputs.length
+          ? `The implementation of ${target.fn.name} takes fewer arguments, although an overload takes more`
+          : 'Wrong argument count',
     );
   const callback = target.fn.callback
     ? checkCallback(node.arguments[0], lowering.signatureOf(node.arguments[0]), checker, generic)

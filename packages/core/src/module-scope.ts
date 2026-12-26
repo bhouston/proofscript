@@ -280,11 +280,8 @@ export function implementation(node: ts.Node) {
 
 /** Whether the implementation has overload signatures, which TypeScript also reads from `@overload` tags. */
 export const overloaded = (node: ts.Node) =>
-  ts.isFunctionDeclaration(node) &&
-  !!node.body &&
-  ts.isSourceFile(node.parent) &&
-  (node.parent.statements.some((s) => implementation(s) === node) ||
-    node.getChildren().some((c) => ts.isJSDoc(c) && c.tags?.some(({ tagName }) => tagName.text === 'overload')));
+  (ts.isSourceFile(node.parent) && node.parent.statements.some((s) => implementation(s) === node)) ||
+  node.getChildren().some((c) => ts.isJSDoc(c) && c.tags?.some(({ tagName }) => tagName.text === 'overload'));
 
 export function functionBinding(fn: CheckedFunction) {
   return ts.isArrowFunction(fn) && ts.isVariableDeclaration(fn.parent) ? fn.parent : fn;

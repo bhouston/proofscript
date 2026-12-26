@@ -31,10 +31,13 @@ export function nilOf(type: ts.Type) {
 }
 
 // TypeScript accepts any number for a numeric enum, and an enum for a union of its values.
-function refuseEnum(type: ts.Type, node: ts.Node) {
+export const numericEnum = ({ flags }: ts.Type) => {
   const { Enum, EnumLiteral, NumberLiteral } = ts.TypeFlags;
-  for (const { flags } of type.isUnion() ? type.types : [type])
-    if (flags & Enum || (flags & EnumLiteral && flags & NumberLiteral))
+  return !!(flags & Enum || (flags & EnumLiteral && flags & NumberLiteral));
+};
+function refuseEnum(type: ts.Type, node: ts.Node) {
+  for (const member of type.isUnion() ? type.types : [type])
+    if (numericEnum(member))
       fail(
         written(node),
         'Numeric enums are unsupported, because TypeScript accepts any number for one. Declare a union of the values, such as 0 | 1',
@@ -77,15 +80,17 @@ export const anything = (type: ts.Type) =>
   ['any', 'unknown'].includes((type as { intrinsicName?: string }).intrinsicName ?? '');
 export const isAny = (type: ts.Type) => anything(type) && !!(type.flags & ts.TypeFlags.Any);
 
-/**
- * Whether TypeScript would let a value of this type, or an element or a field of it, stand for one of any type. Such a
- * value could reach a parameter of type 0 | 1 without a check, because only TypeScript knows that type.
- */
-export function holdsAny(type: ts.Type, checker: ts.TypeChecker, seen = new Set<ts.Type>()): boolean {
-  if (isAny(type)) return true;
+/** Whether a type, or the type of an element or a field in it, passes a test. */
+export function holds(
+  type: ts.Type,
+  checker: ts.TypeChecker,
+  test: (type: ts.Type) => boolean,
+  seen = new Set<ts.Type>(),
+): boolean {
+  if (test(type)) return true;
   if (seen.has(type)) return false;
   seen.add(type);
-  const inner = (types: readonly ts.Type[]) => types.some((t) => holdsAny(t, checker, seen));
+  const inner = (types: readonly ts.Type[]) => types.some((t) => holds(t, checker, test, seen));
   if (type.isUnionOrIntersection()) return inner(type.types);
   if (!(type.flags & ts.TypeFlags.Object)) return false;
   if ((type as ts.ObjectType).objectFlags & ts.ObjectFlags.Reference)
@@ -93,6 +98,13 @@ export function holdsAny(type: ts.Type, checker: ts.TypeChecker, seen = new Set<
   const own = type.getProperties().filter((p) => !p.declarations?.some(builtIn));
   return inner(own.map((p) => checker.getTypeOfSymbol(p)));
 }
+
+/**
+ * Whether TypeScript would let a value of this type, or an element or a field of it, stand for one of any type. Such a
+ * value could reach a parameter of type 0 | 1 without a check, because only TypeScript knows that type.
+ */
+export const holdsAny = (type: ts.Type, checker: ts.TypeChecker) => holds(type, checker, isAny);
+
 /** Reject an array whose elements have the type any, although their sort is known. */
 export function refuseAny(node: ts.Node, checker: ts.TypeChecker) {
   if (holdsAny(checker.getTypeAtLocation(node), checker))

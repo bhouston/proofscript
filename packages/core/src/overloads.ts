@@ -1,15 +1,16 @@
 import ts from 'typescript';
-import { checkClaims, generic, holdsAny, knownSort, nilOf, plain } from './declared-sorts.js';
+import { checkClaims, generic, holds, holdsAny, knownSort, nilOf, numericEnum, plain } from './declared-sorts.js';
 import { nullable, sortParts } from './ir.js';
 import { numericAnnotationName } from './jsdoc-numeric.js';
 import { narrowTo, type Lowering, type Signature, type Use } from './lowering.js';
-import type { CheckedFunction } from './module-scope.js';
+import { functionBinding, type CheckedFunction } from './module-scope.js';
 import { numeric, type Typed } from './scalar.js';
 import { fail } from './unsupported.js';
 
 /** The overload signatures of a function, also those of `@overload` tags. */
 function overloads(node: CheckedFunction, checker: ts.TypeChecker) {
-  const symbol = ts.isFunctionDeclaration(node) && node.name && checker.getSymbolAtLocation(node.name);
+  const { name } = functionBinding(node);
+  const symbol = name && checker.getSymbolAtLocation(name);
   if (!symbol) return [];
   const signatures = checker.getSignaturesOfType(checker.getTypeOfSymbol(symbol), ts.SignatureKind.Call);
   return signatures.flatMap(({ declaration }) => (declaration && declaration !== node ? [declaration] : []));
@@ -88,7 +89,8 @@ export function overloadResult(
   const known = knownSort(type);
   const { base } = sortParts(value.sort);
   const sort = value.sort === 'unknown' ? known : known && nullable(base, nilOf(type));
-  if (holdsAny(own, checker) || !checker.isTypeAssignableTo(own, type)) {
+  // TypeScript accepts any number for a numeric enum.
+  if (holdsAny(own, checker) || holds(type, checker, numericEnum) || !checker.isTypeAssignableTo(own, type)) {
     const { base: wanted } = sortParts(known ?? 'unknown');
     const same = value.sort === 'unknown' || !wanted || wanted === base || (numeric(wanted) && base && numeric(base));
     if (!plain(type) || !same)

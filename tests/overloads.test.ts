@@ -166,6 +166,56 @@ test('the overloads of a JSDoc comment follow the same rules', async () => {
   }
 });
 
+test('an arrow function with `@overload` tags follows the same rules', async () => {
+  const js = (type: string, own: string, body: string, post = 'true') =>
+    `/**\n * @overload\n * @param {unknown} x\n * @returns {${type}}\n */\n/**\n * @param {unknown} x\n * @returns {${own}}\n * @ensures ${post}\n */\nexport const g = (x) => ${body};\n`;
+  const caller = (body: string) =>
+    `/**\n * @param {number} n\n * @returns {number}\n * @ensures result === 1\n */\nexport function f(n) { ${body} }`;
+  expect(await check(js('number', 'number', '1', 'result === 1') + caller('return g(n);'), 'js')).toEqual({
+    verified: ['g', 'f'],
+    messages: [],
+  });
+  expect(await check(js('x is 1', 'boolean', 'true') + caller('return g(n) ? n : 1;'), 'js')).toEqual({
+    verified: [],
+    messages: ['The checker cannot prove that the value has this type. Return a boolean instead', callee],
+  });
+  expect(await check(js('1', 'number', '5') + caller('const v = g(n); return v;'), 'js')).toEqual({
+    verified: ['g'],
+    messages: [claim('1')],
+  });
+  // `result` has the type of the function and not of the overload.
+  expect(await check(js('null', 'number | null', '5', 'result === 5'), 'js')).toEqual({
+    verified: ['g'],
+    messages: [],
+  });
+});
+
+test.each([
+  ['E', 'number', 'n', 'return g(n);'],
+  ['E.A', 'number', 'n', 'const v = g(n); return v;'],
+  ['E | null', 'number | null', 'n', 'return g(n) ?? 1;'],
+  ['{ readonly a: E; }', '{ readonly a: number }', '{ a: n }', 'const r = g(n); return r.a;'],
+  ['readonly E[]', 'readonly number[]', '[n]', 'const r = g(n); return r.length;'],
+])('a number does not prove the overload result %s of a numeric enum', async (type, own, value, body) => {
+  const text = (last: string) =>
+    `enum E { A = 1, B = 2 }\n${overload(type, own, 'true', `return ${value};`)}export function f(n: number): number { ${last} }`;
+  expect(await check(text(body))).toEqual({ verified: ['g'], messages: [claim(type)] });
+  expect((await check(text('g(n); return 1;'))).verified).toEqual(['g', 'f']);
+});
+
+test.each([
+  [
+    'function g(n: number, k: number): number;\nfunction g(n: number): number { return n; }\nexport function f(): number { return g(1, 2); }',
+    'The implementation of g takes fewer arguments, although an overload takes more',
+  ],
+  [
+    'function g(n: number): { readonly a: number; readonly b?: number };\nfunction g(n: number): { readonly a: number } { return { a: n }; }\nexport function f(): number { const r = g(1); return r.b ?? 1; }',
+    'Unknown record field. The function that returns the record does not declare it',
+  ],
+])('names the part that only the overload has in %s', async (text, message) => {
+  expect(await check(text)).toEqual({ verified: ['g'], messages: [message] });
+});
+
 test('a declaration without an implementation and an overload in a .rts file are rejected', async () => {
   const declared = 'declare function g(n: number): number;\ndeclare function g(n: string): number;\n';
   expect(await check(`${declared}export function f(n: number): number { return g(n); }`)).toEqual({

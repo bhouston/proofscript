@@ -487,7 +487,7 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
     const fields = records.get(checker.getSymbolAtLocation(node.expression)!);
     if (fields && ts.isPropertyAccessExpression(node)) {
       const field = fields.find((f) => f.name === node.name.text);
-      if (!field) return fail(node, 'Unknown record field');
+      if (!field) return fail(node, 'Unknown record field. The function that returns the record does not declare it');
       return narrowed(
         lowering,
         node,
