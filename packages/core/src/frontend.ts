@@ -42,6 +42,7 @@ import {
   isDestructured,
   Lowering,
   marker,
+  neverMissing,
   postcondition,
   parameterName,
   type Environment,
@@ -280,20 +281,6 @@ function coalesce(node: ts.BinaryExpression, left: Typed, right: Typed): Typed {
     loc: location(node),
   };
   return { sort, expr };
-}
-
-/**
- * Whether an expression names an array, a Map or a Set. It is true as a condition and equals neither null nor undefined.
- * A record is left out, because TypeScript accepts the false value '' for a type such as { length: number }.
- */
-function neverMissing(lowering: Lowering, node: ts.Expression, scope: Scope): boolean {
-  if (ts.isParenthesizedExpression(node)) return neverMissing(lowering, node.expression, scope);
-  if (!ts.isIdentifier(node)) return false;
-  const { checker, recordParams } = lowering;
-  const nil = nilOf(checker.getTypeAtLocation(node));
-  if (nil.null || nil.undefined) return false;
-  const sort = scope.get(lowering.irName(node));
-  return isArray(sort) || isCollection(sort) || !!recordParams.get(checker.getSymbolAtLocation(node)!)?.array;
 }
 
 /** Whether a name is the global undefined, which has no declaration. */

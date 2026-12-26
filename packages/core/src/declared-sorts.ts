@@ -244,19 +244,22 @@ export function reliedOn(node: ts.Expression, checker: ts.TypeChecker, proved: (
 
 /**
  * Reject `n && 1` where TypeScript relies on its type, 0 | 1. For TypeScript, the only false number is 0, and a value
- * of a type parameter or of a type such as Uppercase<string> is never false.
+ * of a type parameter or of a type such as Uppercase<string> is never false. `isTrue` knows the operands that are always
+ * true, such as an array.
  */
 export function refuseFalsy(
   node: ts.Expression,
   checker: ts.TypeChecker,
   integer: boolean,
   proved: (at: ts.Node) => boolean,
+  isTrue: (left: ts.Expression) => boolean,
 ) {
   const { Literal, String, BigInt, Boolean, Null, Undefined, Void, Any, Unknown, Never, Number } = ts.TypeFlags;
   const known = Literal | String | BigInt | Boolean | Null | Undefined | Void | Any | Unknown | Never;
   const incomplete = (child: ts.Node): boolean => {
     if (!ts.isBinaryExpression(child) || child.operatorToken.kind !== ts.SyntaxKind.AmpersandAmpersandToken)
       return false;
+    if (isTrue(child.left)) return false;
     const left = checker.getTypeAtLocation(child.left);
     return (left.isUnion() ? left.types : [left]).some(
       (t) =>

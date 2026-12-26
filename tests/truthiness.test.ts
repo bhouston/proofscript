@@ -279,6 +279,20 @@ return i;`,
   await both('result === 1', 'result === 0', local);
 });
 
+test.each([
+  ['xs: readonly number[], s: string', 'const v = (xs) && s; return v.length;', 'result === s.length'],
+  ['xs: readonly { a: number }[], s: string', 'const v = xs && s; return v.length;', 'result === s.length'],
+  ['m: ReadonlyMap<string, int>', "const v = m && m.get('a'); return v ?? 7;", "result === (m.get('a') ?? 7)"],
+  ['m: ReadonlySet<string>', 'let n = m && m.size; return n;', 'result === m.size'],
+  ['xs: readonly int[]', 'const v = xs && xs.find((x) => x > 1); return v ?? 2;', 'result > 1'],
+  ['s: string', 'const xs = [1]; const v = xs && s; return v.length;', 'result === s.length'],
+])('the value after an array guard needs no declared type: %s', async (params, body, ensures) => {
+  const right = fn('f', params, 'number', ensures, body);
+  expect(await check(right)).toEqual({ verified: ['f'], messages: [] });
+  const wrong = fn('f', params, 'number', `!(${ensures})`, body);
+  expect((await check(wrong)).messages).toEqual(['Postcondition failed']);
+});
+
 test('an array guard in a class method', async () => {
   const method = (tag: string, ensures: string, body: string) => `export class C {
   /** @param {readonly number[]} ${tag}\n * @returns {number}\n * @ensures ${ensures} */
