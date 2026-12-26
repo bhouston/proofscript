@@ -44,15 +44,56 @@ import ts from 'typescript';
 // Dispatch in isolated mode is static. A class is identified by its declaration,
 // not by its spelling in the importing module. Never execute imported modules.
 // `generic` marks a type with arguments, such as `Readonly<Box>`. `field` is
-// where the type was declared, if that is a field of a class.
+// where the type was declared, if that is a field of a class. `hidden` is the
+// name of a type parameter or of a type in an inner scope, which is no class of the file.
 export type ClassRef = {
   file: ts.SourceFile;
   name: string;
+  hidden?: string;
   element?: ClassRef;
   record?: ReadonlySet<string>;
   generic?: boolean;
   field?: { owner: ClassRef; key: string };
 };
+
+/** Whether a name in a type is that of a type parameter, or of a type in an inner scope, instead of one of the file. */
+function hides(type: ts.Node, name: string): boolean {
+  for (let at = type.parent; at && !ts.isSourceFile(at); at = at.parent) {
+    // TypeScript also reads a `@template` in a comment before the last one.
+    const docs = ts.isJSDoc(at) ? [at] : at.getChildren().filter(ts.isJSDoc);
+    const templates = [...docs.flatMap((doc) => [...(doc.tags ?? [])]), ...ts.getJSDocTags(at)]
+      .filter(ts.isJSDocTemplateTag)
+      .flatMap((tag) => [...tag.typeParameters]);
+    const statements = ts.isBlock(at) || ts.isModuleBlock(at) || ts.isCaseOrDefaultClause(at) ? at.statements : [];
+    const typedefs = [...statements].flatMap((s) => s.getChildren().filter(ts.isJSDoc));
+    const declared = [
+      ...((at as ts.SignatureDeclaration).typeParameters ?? []),
+      ...templates,
+      ...statements,
+      ...typedefs.flatMap((doc) =>
+        [...(doc.tags ?? [])].filter((tag) => ts.isJSDocTypedefTag(tag) || ts.isJSDocCallbackTag(tag)),
+      ),
+      ...(ts.isClassExpression(at) ? [at] : []),
+    ];
+    if (declared.some((d) => (d as ts.NamedDeclaration).name?.getText() === name)) return true;
+  }
+  return false;
+}
+
+/** Whether two types have the same text and mean the same in one file. */
+function sameSpelling(a: ts.TypeNode, b: ts.TypeNode) {
+  const spelling = (type: ts.TypeNode) => type.getText().replaceAll(/\s/g, '').replaceAll('"', "'");
+  const hidden = (type: ts.TypeNode) => {
+    const found: boolean[] = [];
+    const visit = (node: ts.Node): void => {
+      if (ts.isTypeReferenceNode(node)) found.push(hides(node, node.typeName.getText()));
+      ts.forEachChild(node, visit);
+    };
+    visit(type);
+    return found;
+  };
+  return spelling(a) === spelling(b) && String(hidden(a)) === String(hidden(b));
+}
 
 export function namedType(type: ts.TypeNode | undefined): ClassRef | undefined {
   if (
@@ -65,8 +106,12 @@ export function namedType(type: ts.TypeNode | undefined): ClassRef | undefined {
     const element = namedType(type.typeArguments[0]);
     if (element) return { file: type.getSourceFile(), name: 'Array', element };
   }
-  if (type && ts.isTypeReferenceNode(type) && ts.isIdentifier(type.typeName))
-    return { file: type.getSourceFile(), name: type.typeName.text, generic: !!type.typeArguments };
+  if (!type || !ts.isTypeReferenceNode(type) || !ts.isIdentifier(type.typeName)) return;
+  const file = type.getSourceFile();
+  const { text } = type.typeName;
+  // No declaration can have this name.
+  if (hides(type, text)) return { file, name: 'the inner type ' + text, hidden: text };
+  return { file, name: text, generic: !!type.typeArguments };
 }
 
 // Inline numeric record types describe stable storage, not class instances.
@@ -249,7 +294,7 @@ function containerOf(node: ts.Expression): string | undefined {
 
 function containerType(type: ts.TypeNode | undefined) {
   if (type && ts.isArrayTypeNode(type)) return 'Array';
-  const name = type && ts.isTypeReferenceNode(type) ? type.typeName.getText() : '';
+  const name = namedType(type)?.name ?? '';
   return container.test(name) ? name.replace('Readonly', '') : undefined;
 }
 
@@ -907,6 +952,10 @@ export class Methods {
     const cls = type && this.classDeclaration(type);
     if (!cls) {
       const problem = type && `Cannot resolve ${type.name}, so ${key} may be an accessor`;
+      if (type?.hidden)
+        throw new Error(
+          `${type.hidden} is a type parameter or a type of an inner scope here, so ${key} may be an accessor. Use the type of a class instead`,
+        );
       if (type && (type.generic || this.imported(type) || this.bound(type))) throw new Error(problem);
       this.undeclared(type, key);
       if (type && !declaresData(type, key))
@@ -1227,10 +1276,7 @@ export class Methods {
   // declared type, a declaration that creates an array literal says the same.
   arrayField(type: ClassRef, key: string) {
     const declared = this.fieldTypeNode(type, key);
-    if (declared)
-      return (
-        ts.isArrayTypeNode(declared) || (ts.isTypeReferenceNode(declared) && declared.typeName.getText() === 'Array')
-      );
+    if (declared) return ts.isArrayTypeNode(declared) || namedType(declared)?.name === 'Array';
     const cls = this.classDeclaration(type);
     const value = cls && this.fieldDeclaration(cls, key)?.value;
     return !!value && ts.isArrayLiteralExpression(value);
@@ -1374,8 +1420,8 @@ export class Methods {
     const kind = literalKinds.get(ts.isLiteralTypeNode(type) ? type.literal.kind : type.kind);
     if (kind) return kind;
     if (elementType(type)) return 'Array';
-    if (!ts.isTypeReferenceNode(type) || !ts.isIdentifier(type.typeName)) return;
-    return this.kindOfName({ file: type.getSourceFile(), name: type.typeName.text });
+    const ref = namedType(type);
+    return ref && this.kindOfName(ref);
   }
 
   private kindOfName(ref: ClassRef): ts.ClassDeclaration | string | undefined {
@@ -1757,7 +1803,7 @@ export class Methods {
     const same = (a: Member, b: Member): boolean => {
       if (typeof a === 'string' || typeof b === 'string') return a === b;
       // One spelling means one thing in a file, also if its module cannot be loaded.
-      if (a.getSourceFile() === b.getSourceFile() && a.getText() === b.getText()) return true;
+      if (a.getSourceFile() === b.getSourceFile() && sameSpelling(a, b)) return true;
       const [x, y] = [elementType(a), elementType(b)];
       return x && y ? this.covers(x, y) && this.covers(y, x) : this.sameDeclaredType(a, b);
     };
@@ -1785,8 +1831,7 @@ export class Methods {
   private sameDeclaredType(a: ts.TypeNode, b: ts.TypeNode) {
     const [x, y] = [namedType(a), namedType(b)];
     if (x && y && !x.element && !x.generic && !y.element && !y.generic) return this.sameType(x, y);
-    const spelling = (type: ts.TypeNode) => type.getText().replaceAll(/\s/g, '').replaceAll('"', "'");
-    return spelling(a) === spelling(b);
+    return sameSpelling(a, b);
   }
 
   private ownTypeNode(cls: ts.ClassLikeDeclaration, key: string): ts.TypeNode | undefined {
