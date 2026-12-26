@@ -121,6 +121,7 @@ import { casedTest, literalPattern, type Cased } from './string-functions.js';
 import { exactReplacement, stringOperation, type StringTerm } from './strings.js';
 import { Heap, type FieldMap } from './heap.js';
 import { numericRefinement } from './numeric-refinement.js';
+import { patienceMs } from './solver-limits.js';
 import { admitted, instantiate, isValue, NullableElements, special, strictlyEqual } from './generics.js';
 import type { GenericTerm } from './generics.js';
 
@@ -229,14 +230,20 @@ export function getContext() {
     // A check starts on the main thread. A crash there throws before the caller
     // has the promise that is rejected, so report it through the promise only.
     const { async_call: start } = em;
-    em.async_call = (call: (...args: unknown[]) => void, ...args: unknown[]) =>
-      start(() => {
+    em.async_call = (call: (...args: unknown[]) => void, ...args: unknown[]) => {
+      const answer = start(() => {
         try {
           call(...args);
         } catch (error) {
           em.async_cancel(error);
         }
       });
+      // Z3 can run on past both of its limits, and then only stopping its thread ends the call.
+      const timer = setTimeout(() => crash(endless), patienceMs());
+      const done = () => clearTimeout(timer);
+      answer.then(done, done);
+      return answer;
+    };
     const { loadWasmModuleToWorker: load } = em.PThread;
     em.PThread.loadWasmModuleToWorker = (worker: Worker) => {
       const loaded = load(worker);
@@ -248,6 +255,8 @@ export function getContext() {
   }));
 }
 
+const endless = 'did not stop at its time limit';
+
 // Memory runs out at Z3's own limit, in its allocator, or in the engine when a new heap does not fit. Z3 also recurses
 // over a long expression on the stack of JavaScript, and can abort. Its state is broken after any of these.
 const breakdown = (error: unknown) => {
@@ -255,6 +264,7 @@ const breakdown = (error: unknown) => {
   if (error.message.startsWith('Maximum call stack size exceeded')) return 'ran out of stack space';
   if (/out of memory|memory allocation failed|cannot enlarge memory|could not allocate memory/i.test(error.message))
     return 'ran out of memory';
+  if (error.message.endsWith(endless)) return endless;
   if (error instanceof WebAssembly.RuntimeError || error.message.startsWith('Z3 module aborted')) return 'crashed';
 };
 
@@ -1827,7 +1837,7 @@ class Execution {
         }
         if (e.op === '~' && (v.sort === 'number' || v.sort === 'float64')) return complement(toWord(v));
         if (v.sort === 'float64') {
-          if (e.op === '-') return fp.floating(v.z.neg());
+          if (e.op === '-') return v.choices ? fp.choose(this.ctx, v.choices, (x) => -x) : fp.floating(v.z.neg());
           throw new Unsupported(loc, 'Expected numeric negation');
         }
         if (e.op === '-' && (v.sort === 'number' || v.sort === 'bigint'))
