@@ -824,7 +824,8 @@ function statement(lowering: Lowering, node: ts.Statement, scope: Scope): Stmt[]
     if (returnsVoid && !node.expression) return [complete(loc)];
     if (!node.expression && omits(lowering)) return [returnsNothing(lowering, loc)];
     if (returnsVoid || !node.expression) fail(node, 'Return value does not match the function return type');
-    return [...unnamed(lowering, node.expression, scope), ...returned(lowering, node.expression, scope, loc)];
+    const value = node.expression;
+    return unnamed(lowering, value, scope, () => returned(lowering, value, scope, loc));
   }
   if (ts.isThrowStatement(node)) return [thrown(lowering, node, scope)];
   if (ts.isTryStatement(node)) return [attempt(lowering, node, scope)];
@@ -835,8 +836,7 @@ function statement(lowering: Lowering, node: ts.Statement, scope: Scope): Stmt[]
       { loc, kind: 'if', test: { loc, kind: 'literal', value: true }, yes: branch(lowering, node, scope), else: [] },
     ];
   if (ts.isIfStatement(node)) {
-    return [
-      ...unnamed(lowering, node.expression, scope),
+    return unnamed(lowering, node.expression, scope, () => [
       {
         loc,
         kind: 'if',
@@ -844,7 +844,7 @@ function statement(lowering: Lowering, node: ts.Statement, scope: Scope): Stmt[]
         yes: branch(lowering, node.thenStatement, scope),
         else: node.elseStatement ? branch(lowering, node.elseStatement, scope) : [],
       },
-    ];
+    ]);
   }
   if (ts.isVariableStatement(node)) {
     const ghost = proofOnly(node);
@@ -853,9 +853,10 @@ function statement(lowering: Lowering, node: ts.Statement, scope: Scope): Stmt[]
     return variables(lowering, node.declarationList, scope, ghost);
   }
   const update = ts.isExpressionStatement(node) ? node.expression : undefined;
-  const before = update && ts.isBinaryExpression(update) ? unnamed(lowering, update.right, scope) : [];
-  const assigned = update && assign(lowering, update, node, scope);
-  if (assigned) return [...before, ...assigned];
+  let assigned: Stmt[] | undefined;
+  const lower = () => (assigned = update && assign(lowering, update, node, scope)) ?? [];
+  const changes = update && ts.isBinaryExpression(update) ? unnamed(lowering, update.right, scope, lower) : lower();
+  if (assigned) return changes;
   if (ts.isExpressionStatement(node) && ts.isCallExpression(node.expression)) {
     const call = node.expression;
     if (!call.questionDotToken && lowering.signatureOf(call.expression)?.fn.lemma) {

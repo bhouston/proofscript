@@ -214,7 +214,7 @@ export function forOf(lowering: Lowering, node: ts.ForOfStatement, scope: Scope)
     element = x.name;
     source = source.expression.expression;
   } else element = binding;
-  const before = unnamed(lowering, source, scope, true);
+  const before = unnamed(lowering, source, scope);
   const path = lowering.isName(source) ? recordPath(lowering, source, scope, executable) : undefined;
   const records = path?.array && path;
   if (!records && !ts.isIdentifier(element))
