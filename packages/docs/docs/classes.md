@@ -357,7 +357,7 @@ RattleScript rejects a file when a name may not mean what its declaration says. 
 - A function or class that is assigned or declared a second time.
 - A declaration that has the name of a JavaScript built-in, such as `String` or `Map`, including a type in a comment such as `@typedef {Q} Array`. A parameter or variable of a function without a contract can have such a name, unless a method calls that function or a type comment next to it uses the name.
 - An assignment to a built-in or one of its members, as in `Math.max = ...` and `window.String = ...`.
-- A `with` statement.
+- A [`with`](unsupported.md#with) statement.
 
 These checks read the module and the classes it names, including writes that the module makes to an imported class. With `--isolated` they do not see writes made by other modules. A default check [looks for those too](supported.md#code-that-is-not-checked). Neither sees proxies or an object of another class that another module passes where a class is declared. A value whose type is `any` is assumed to fit, and so is every value that passes through `any`. Examples are an untyped parameter, an element added by `new Array(1).fill(value)` or `Array.prototype.push.call(list, value)`, and a class name that TypeScript cannot resolve because the module does not import it. So are `this` and a value of a generic type. A union that includes the class is assumed to hold it, and TypeScript merges types of one shape, as in `const rate = cached ? new Rate() : { get() { return 3; } }`. The same goes for a variable that holds one class and then another, as in `let C = Rate; C = Other`. An array of a subclass may be passed for an array of its base class, and is assumed to receive no other instances there.
 

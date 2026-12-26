@@ -99,7 +99,8 @@ test.each([
   expect(breaks(method + code)).toBe(true);
   expect(await check(method + code)).toEqual({
     verified: [],
-    message: 'A with statement may replace any declaration of the module',
+    message:
+      'with is unsupported, because any name in it may be a field of the object. Write the object before each field, as in p.x',
   });
   const variable = 'function patch(q, f) { { let a; a = f; } }\npatch(Q.prototype, () => 2);';
   expect(await check(method + variable)).toEqual({ verified: ['Q.a'], message: undefined });

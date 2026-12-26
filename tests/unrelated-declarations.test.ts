@@ -317,7 +317,9 @@ export function read(o: { readonly opt?: bigint }): bigint { return o.opt ?? 0n;
   test('eval can replace any function', async () => {
     const { verified, messages } = await check(`const q = eval('1');\n${good}`);
     expect(verified).toEqual([]);
-    expect(messages).toEqual(['eval may replace any declaration of the module']);
+    expect(messages).toEqual([
+      'eval is unsupported, because it runs text that is not checked and may replace any name. Write the code as a function',
+    ]);
     expect((await check(`const q = [same, { same }, (same as any)];\n${good}`)).verified).toEqual(['same']);
   });
 

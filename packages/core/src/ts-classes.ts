@@ -2,6 +2,7 @@ import ts from 'typescript';
 import { knownNumericType } from './jsdoc-numeric.js';
 import { contractClass, inert, isStaticMember } from './methods.js';
 import { memberKey, moduleWrites } from './module-writes.js';
+import { enumValue } from './refused-features.js';
 
 // The isolated method checker reads JavaScript with JSDoc types. Rewrite the
 // contract classes of a TypeScript module into that form: move each type
@@ -72,6 +73,12 @@ function derived(source: ts.SourceFile) {
 function context(source: ts.SourceFile, program: ts.SourceFile, checker: ts.TypeChecker, kept: ReadonlySet<string>) {
   let text = '';
   const unresolved = new Set<string>();
+  // An enum or a namespace has a value. A method that uses it gets the message of `refuseFeatures`.
+  function named(name: string, d: ts.Declaration | undefined) {
+    if (d && ts.isEnumDeclaration(d)) text += enumValue(name);
+    else if (d && ts.isModuleDeclaration(d) && !d.getSourceFile().isDeclarationFile)
+      text += 'namespace ' + name + ' { 0; }\n';
+  }
   function declare(id: ts.Identifier) {
     if (knownNumericType(id.text)) {
       text += '/** @typedef {unknown} ' + id.text + ' */\n';
@@ -80,6 +87,7 @@ function context(source: ts.SourceFile, program: ts.SourceFile, checker: ts.Type
     const symbol = checker.getSymbolAtLocation(id);
     const target = symbol && symbol.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(symbol) : symbol;
     const [declaration, ...rest] = target?.declarations ?? [];
+    named(id.text, target?.valueDeclaration);
     const shape =
       declaration && !rest.length && structural(id.text, declaration, declaration.getSourceFile() === program);
     if (shape) text += shape;
@@ -113,6 +121,8 @@ function context(source: ts.SourceFile, program: ts.SourceFile, checker: ts.Type
       ts.isEnumDeclaration(s)
     )
       declare(s.name!);
+    else if (ts.isModuleDeclaration(s) && ts.isIdentifier(s.name) && !(s.flags & ts.NodeFlags.GlobalAugmentation))
+      named(s.name.text, checker.getSymbolAtLocation(s.name)?.valueDeclaration);
   }
   if (unresolved.size) text += 'import { ' + [...unresolved].join(', ') + " } from 'unresolved';\n";
   text += derived(source);
@@ -134,7 +144,7 @@ export function classesAsJavaScript(
   // The same module as the type checker sees it.
   program: ts.SourceFile,
   checker: ts.TypeChecker,
-): { text: string; origin: (offset: number) => number } | { unsupported: ts.Node } {
+): { text: string; origin: (offset: number) => number } | { unsupported: ts.Node; message: string } {
   const contracts = source.statements.filter(contractClass);
   // An optional field or parameter may be undefined, unlike its JSDoc type, and
   // a parameter property declares a field that JavaScript would not.
@@ -150,7 +160,13 @@ export function classesAsJavaScript(
   }
   for (const cls of contracts) {
     const optional = optionalMember(cls);
-    if (optional) return { unsupported: optional };
+    if (optional)
+      return {
+        unsupported: optional,
+        message: ts.isParameterPropertyDeclaration(optional, optional.parent)
+          ? 'Parameter properties are unsupported in checked classes. Declare a field, and assign it in the constructor'
+          : 'Optional members are unsupported in checked classes',
+      };
   }
   const others = source.statements.filter(
     (s): s is ts.ClassDeclaration => ts.isClassDeclaration(s) && !contractClass(s) && inert(s) && !optionalMember(s),

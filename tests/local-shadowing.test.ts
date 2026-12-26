@@ -95,7 +95,9 @@ test.each([
 test.each(['function other(code) { var Array; eval(code); }', 'function other(eval, code) { eval(code); }'])(
   'rejects a direct eval: %s',
   async (other) => {
-    expect((await check(checked() + other)).messages).toEqual(['eval may replace any declaration of the module']);
+    expect((await check(checked() + other)).messages).toEqual([
+      'eval is unsupported, because it runs text that is not checked and may replace any name. Write the code as a function',
+    ]);
   },
 );
 

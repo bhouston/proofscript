@@ -8,15 +8,16 @@ import { verify } from '../packages/core/src/verify.js';
 const root = mkdtempSync(join(tmpdir(), 'rattlescript-fixed-'));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 let count = 0;
-async function verified(files: Record<string, string>, isolated = false) {
+function save(files: Record<string, string>) {
   const folder = join(root, String(count++));
   mkdirSync(folder);
-  const paths = Object.entries(files).map(([name, text]) => {
+  return Object.entries(files).map(([name, text]) => {
     writeFileSync(join(folder, name), text);
     return join(folder, name);
   });
-  return (await verify(paths, { isolated })).verified.toSorted();
 }
+const verified = async (files: Record<string, string>, isolated = false) =>
+  (await verify(save(files), { isolated })).verified.toSorted();
 
 const js = `/** @param {number} x
  * @returns {number}
@@ -140,4 +141,19 @@ test.each([
     beside: ['Counter.next', 'Other.next', 'abs', 'every', 'same'],
     isolated: all,
   });
+});
+
+test.each([
+  "(0, eval)('Math.abs = () => -1');",
+  'const e = eval;',
+  "Function('Math.abs = () => -1')();",
+  "new Function('Math.abs = () => -1')();",
+  'const F = Function;',
+  'class F extends Function {}',
+])('code that runs a text: %s', async (code) => {
+  const { diagnostics } = await verify([save({ 'a.js': js + code })[0]!], { isolated: true });
+  expect(diagnostics.map(({ message }) => message)).toEqual([
+    expect.stringMatching(/^(?:eval|Function) is unsupported/),
+  ]);
+  expect(await verified({ 'a.js': js + code })).not.toContain('abs');
 });

@@ -3,7 +3,7 @@ import { bodyTags, confusedLimit, limitName } from './contract-expression.js';
 import { errorChecks } from './error-budget.js';
 import { bindingName, unnamedType } from './jsdoc-numeric.js';
 import { bindingOf, isGlobal } from './scopes.js';
-import { fail } from './unsupported.js';
+import { fail, replacesNames } from './unsupported.js';
 
 // A proof relies on the built-ins and on the methods of a class as they are declared. This finds the statements that
 // name what they change, such as `Math.max = f` and `Counter.prototype.next = f`. A property counts by its name, on any
@@ -399,8 +399,17 @@ function valueUse(node: ts.Node) {
 export const usesEval = (node: ts.Node): ts.Node | undefined =>
   ts.isIdentifier(node) && node.text === 'eval' && runsText(node) ? node : ts.forEachChild(node, usesEval);
 
+/**
+ * Code that can give a function or a constant of the module another value. The text that `Function` runs does not see
+ * the names of a module, but it sees those of a script.
+ */
+export const replacesDeclarations = (node: ts.Node, script: boolean): ts.Identifier | ts.WithStatement | undefined =>
+  ts.isWithStatement(node) || (ts.isIdentifier(node) && (script || node.text === 'eval') && runsText(node))
+    ? node
+    : ts.forEachChild(node, (child) => replacesDeclarations(child, script));
+
 // `eval` and `Function` run text that this package does not read.
-function runsText(node: ts.Identifier) {
+export function runsText(node: ts.Identifier) {
   if (node.text === 'eval')
     return valueUse(node) || (ts.isCallExpression(node.parent) && node.parent.expression === node);
   return (
@@ -520,11 +529,11 @@ export function moduleWrites(file: ts.SourceFile): ModuleWrites {
   }
   function visit(node: ts.Node): void {
     // Any name in it may be a property: `with (Q.prototype) { a = f; }`.
-    if (ts.isWithStatement(node)) fail(node, 'A with statement may replace any declaration of the module');
+    if (ts.isWithStatement(node)) fail(node, replacesNames(node));
     // The checks below go by name, so they also apply to every use of a local name.
     if (shadows(node) && unchecked(node)) return;
     if (shadows(node)) fail(node, shadowed(node.text));
-    if (ts.isIdentifier(node) && runsText(node)) fail(node, `${node.text} may replace any declaration of the module`);
+    if (ts.isIdentifier(node) && runsText(node)) fail(node, replacesNames(node));
     if (ts.isBinaryExpression(node)) {
       const op = node.operatorToken.kind;
       if (op >= ts.SyntaxKind.FirstAssignment && op <= ts.SyntaxKind.LastAssignment && !bindsItself(node))

@@ -1986,7 +1986,8 @@ export class C {
 export function g() {
   eval('f = () => 2');
 }`,
-    message: 'eval may replace any declaration of the module',
+    message:
+      'eval is unsupported, because it runs text that is not checked and may replace any name. Write the code as a function',
   },
   {
     name: 'setter entry',
@@ -2338,7 +2339,8 @@ export class D extends A {
 export function g() {
   eval('A.prototype.h = () => 2');
 }`,
-    message: 'eval may replace any declaration of the module',
+    message:
+      'eval is unsupported, because it runs text that is not checked and may replace any name. Write the code as a function',
   },
   {
     name: 'lost arr',

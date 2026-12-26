@@ -6,7 +6,7 @@ Unsupported code in a checked function is meant to fail the check. If you see it
 
 For a sense of scale, a [small study](https://github.com/bhouston/rattlescript/blob/main/studies/libraries/README.md) tried 12 preselected functions from d3-ease, simple-statistics and lodash-es without changing their code. Six verified, and five used something unsupported. A [larger study](case-studies/open-source.md) added contracts to 50 small functions inside five TypeScript projects. None verified in its original file, and 4 did in a file of their own.
 
-See [common functions](common-functions.md) for complete examples that verify as written.
+See [common functions](common-functions.md) for complete examples that verify as written. A few features, such as enums and `arguments`, are [left out on purpose](unsupported.md).
 
 ## Default and isolated mode
 
@@ -44,7 +44,7 @@ In default mode, a file can hold code that RattleScript does not read. The funct
 
 A contract on such code is always an error. In a `.rts` file, every declaration has to be supported.
 
-These problems reject every function of the file, and of the files that it is connected to by imports: TypeScript errors, contract tags with a mistake, unsupported imports, CommonJS and `eval`. One run lists them together with the other unsupported statements, and the report counts the functions that were not checked.
+These problems reject every function of the file, and of the files that it is connected to by imports: TypeScript errors, contract tags with a mistake, unsupported imports, CommonJS, [`eval`](unsupported.md#eval-and-function) and [`with`](unsupported.md#with). One run lists them together with the other unsupported statements, and the report counts the functions that were not checked.
 
 Code that is not checked can still change what a proof relies on. RattleScript looks for statements that name what they change, in this code and in every file that runs with it:
 
@@ -121,7 +121,7 @@ Other code in the file follows the rules of the mode. Imports such as `import Re
 | Generic functions            | Partial     | A function can pass on, return and compare values of a type parameter `T`. [The rules](#type-parameters) say what else it can do.                                                                                                                                                                                                                                                                                                                                                |
 | `unknown` and `any`          | Partial     | [Parameters, results and locals](#values-of-any-type) of functions. Test the value first, as in `typeof x === 'number'`.                                                                                                                                                                                                                                                                                                                                                         |
 | `as` casts                   | Partial     | On a value of type `unknown` or `any`, as in `x as number`. The checker must prove it. On a literal, `as const`.                                                                                                                                                                                                                                                                                                                                                                 |
-| Enums                        | Unsupported | TypeScript accepts any number for a numeric enum, so write a union of its values, such as `0 \| 1`.                                                                                                                                                                                                                                                                                                                                                                              |
+| Enums                        | Unsupported | [On purpose](unsupported.md#enums). Write a union of the values, such as `0 \| 1`.                                                                                                                                                                                                                                                                                                                                                                                               |
 
 ### Values that can be `null` or `undefined`
 
@@ -166,7 +166,7 @@ export function firstWithin(xs: readonly (int | null)[], options: Options): int 
 ```
 
 - Write the element type in the array type, as in `(int | null)[]`. An alias for `int | null` is rejected there. A local array that starts with `null` needs a type too.
-- An array has no holes. A hole reads as `undefined`, but `find`, `map` and `every` treat it differently, so the proof assumes that callers pass none. [Runtime checks](jsdoc.md#check-calls-at-run-time) reject a hole.
+- An array has no [holes](unsupported.md#arrays-with-holes). The proof assumes that callers pass none. [Runtime checks](jsdoc.md#check-calls-at-run-time) reject a hole.
 - `xs.filter((x) => x !== null)` keeps the element type of `xs`. To get an array without `null`, use `xs.map((x) => x ?? 0)`, or push the values to a new array in a loop.
 - An `int[]` cannot stand for an `(int | null)[]`. Convert it with `const ys: readonly (int | null)[] = xs.map((x) => x)`.
 - In `xs.reduce((n: int, x) => ..., 0)` give the first parameter a type. TypeScript would give it the type of the elements.

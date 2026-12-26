@@ -206,7 +206,7 @@ test('rejects a hole and arrays of two types in a local', async () => {
         `export function f(xs: readonly number[], is: readonly int[]): int { const r = ${value}; return r.length; }`,
       )
     ).messages;
-  expect(await local('[...xs, , 1]')).toEqual(['Expected an array literal without holes']);
+  expect(await local('[...xs, , 1]')).toEqual(['Arrays with holes are unsupported. Write a value for every element']);
   expect(await local('[1, ...is, 2]')).toEqual([]);
   expect(await local('[...is, ...xs]')).toEqual(['Expected readonly number[], got float64[]']);
   // 0.5 is no integer, and the first spread fixes the type of the elements.

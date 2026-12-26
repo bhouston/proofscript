@@ -39,7 +39,7 @@ A proof relies on what `Math.abs`, `xs.every` or a method of a class does. Chang
 - **A write to a built-in object, a class or its prototype,** as in `Math.max = f`, `Array.prototype.at = f`, `Counter.prototype.next = f` and `delete Counter.prototype.next`. A literal key in brackets and `window.Math = f` count too.
 - **`Object.assign`, `Object.defineProperty`, `Object.defineProperties` and `Object.setPrototypeOf`,** and the same functions of `Reflect`, if the first argument names a built-in object, a class or its prototype, as in `Object.assign(Counter.prototype, methods)`.
 - **A write to a method of an object,** as in `this.next = f` and `counter.next = f`. This goes by the name `next`, on any object.
-- **A declaration with the name of a built-in,** such as `const Math = {}`, and `eval`, `Function` and `with`.
+- **A declaration with the name of a built-in,** such as `const Math = {}`, and [`eval`, `Function`](unsupported.md#eval-and-function) and [`with`](unsupported.md#with).
 
 A new name on a prototype changes no method, so `Vector.prototype.isVector = true` is accepted.
 

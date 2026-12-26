@@ -18,7 +18,7 @@ import {
 } from './lowering.js';
 import { bindPath, firstField, recordPath, unsupportedCall } from './lower-records.js';
 import { binary, numeric, untested, type Typed } from './scalar.js';
-import { fail, location } from './unsupported.js';
+import { fail, holesUnsupported, location } from './unsupported.js';
 
 export function aliasing(operation: string) {
   return (
@@ -26,8 +26,6 @@ export function aliasing(operation: string) {
     ' is supported only on a local array initialized with an array literal in this function. Parameters and other bindings may be aliased'
   );
 }
-
-const dense = 'Expected an array literal without holes';
 
 /** The sort of a new array with elements like this one. */
 function newArrayOf(sort: Sort, node: ts.Node): ArraySort {
@@ -400,7 +398,7 @@ function joined(
 ): { sort: ArraySort; expr: Expr } {
   let sort = target;
   const parts = node.elements.map((e) => {
-    if (ts.isOmittedExpression(e)) return fail(e, dense);
+    if (ts.isOmittedExpression(e)) return fail(e, holesUnsupported);
     if (!ts.isSpreadElement(e)) return { node: e, value: lowering.expression(e, scope, mode) };
     // A spread copies the elements that a local array has now, so it creates no alias.
     const array = arrayValue(lowering, e.expression, scope, mode, sort, true);
@@ -457,7 +455,7 @@ export function arrayValue(
     result = joined(lowering, node, scope, mode, target);
   } else if (ts.isArrayLiteralExpression(node)) {
     const values = node.elements.map((e) => {
-      if (ts.isOmittedExpression(e)) fail(e, dense);
+      if (ts.isOmittedExpression(e)) fail(e, holesUnsupported);
       return lowering.expression(e, scope, mode);
     });
     const sort = target ?? (values[0] ? newArrayOf(values[0].sort, node) : undefined);
@@ -512,7 +510,7 @@ export function mutableLocal(lowering: Lowering, d: ts.VariableDeclaration, name
     fail(d, 'Only an array literal assigned to a local can be mutated with push or index assignment');
   const values = init.elements.map((e) => {
     if (ts.isSpreadElement(e)) fail(e, 'A local array that changes must start as an array literal without spreads');
-    if (ts.isOmittedExpression(e)) fail(e, dense);
+    if (ts.isOmittedExpression(e)) fail(e, holesUnsupported);
     return lowering.expression(e, scope, executable);
   });
   const annotation = d.type ?? ts.getJSDocType(d);
