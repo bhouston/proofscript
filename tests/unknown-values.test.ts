@@ -140,6 +140,145 @@ export function isNumber(x: unknown): boolean
   expect(outputs[0]!.declarations).toContain('isNumber(x: unknown): boolean');
 });
 
+const isObject = (contract: string, keyword = 'var') => `
+/**
+ * @param {unknown} value
+ * @returns {boolean}
+ * @ensures ${contract}
+ */
+export function isObject(value) {
+  ${keyword} type = typeof value;
+  return value != null && (type == 'object' || type == 'function');
+}`;
+const objectOrFunction = "(typeof value === 'object' || typeof value === 'function')";
+test.each(['const', 'let', 'var'])('verifies a comparison with a typeof that a %s keeps', async (keyword) => {
+  for (const isolated of [false, true]) {
+    await verifies(isObject(`result === (value !== null && ${objectOrFunction})`, keyword), '.js', { isolated });
+    const { verified, diagnostics } = await check(isObject(`result === ${objectOrFunction}`, keyword), '.js', {
+      isolated,
+    });
+    expect(verified).toEqual([]);
+    expect(diagnostics.map((d) => [d.message, d.counterexample?.value])).toEqual([['Postcondition failed', 'null']]);
+  }
+});
+
+test('a local keeps the typeof of the value at its declaration', async () => {
+  await verifies(`
+/** @ensures result === (typeof x === 'number') */
+export function assigned(x: any): boolean { const type = typeof x; x = 'a'; return 'number' === type; }
+/** @ensures result === (n > 0 ? typeof x === 'number' : typeof x !== 'string') */
+export function branches(x: any, n: number): boolean {
+  if (n > 0) { var type = typeof x; return type === 'number'; }
+  else { var type = typeof x; return type !== 'string'; }
+}
+/** @ensures result === (typeof x === 'number') */
+export function shadowed(x: any, y: string): boolean {
+  const type = typeof x;
+  { const type = typeof y; if (type !== 'string') return !y; }
+  return type === 'number';
+}
+/** @ensures result === (typeof x === 'number' && typeof y === 'string') */
+export function several(x: any, y: any): boolean {
+  const a = typeof x, b = typeof (y);
+  return a === 'number' && !(b != 'string');
+}
+/** @ensures result === (o.p !== undefined) */
+export function field(o: { readonly p?: number }): boolean { const type = typeof o.p; return type === 'number'; }
+/** @ensures !result */
+export function element(): boolean {
+  const xs: (number | null)[] = [null];
+  const type = typeof xs[0];
+  xs[0] = 1;
+  return type === 'number';
+}
+/** @ensures result === 1 || typeof x === 'number' */
+export function head(x: any): number {
+  for (let i = 0, type = typeof x; i < 1; i++) { x = 1; if (type === 'number') return 2; }
+  return 1;
+}
+/** @ensures result.length === xs.length */
+export function captured(xs: readonly number[], x: any): readonly number[] {
+  const type = typeof x;
+  return xs.map((v) => (type === 'number' ? 1 : v));
+}
+`);
+  const { verified, messages } = await check(`
+/** @ensures result === (typeof x === 'string') */
+export function assigned(x: any): boolean { const type = typeof x; x = 'a'; return type === 'string' || typeof x === 'string'; }
+/** @ensures !result */
+export function iterations(): boolean {
+  let x: any = 'a';
+  let last = false;
+  for (let i = 0; i < 2; i++) { const type = typeof x; x = 1; last = type === 'number'; }
+  return last;
+}
+/** @ensures !result */
+export function element(): boolean {
+  const xs: (number | null)[] = [1];
+  const type = typeof xs[0];
+  xs[0] = null;
+  return type === 'number';
+}
+`);
+  expect(verified).toEqual([]);
+  expect(messages).toEqual(Array(3).fill(expect.stringMatching(/^Postcondition failed/)));
+});
+
+test('compiles a local that keeps typeof without a change', async () => {
+  const file = fixture(
+    `
+export function f(x: unknown): boolean
+  ensures result === (typeof x === 'object');
+{
+  const type = typeof x;
+  return type === 'object';
+}
+`,
+    '.rts',
+  );
+  const { outputs, diagnostics } = await compile([file]);
+  expect(diagnostics).toEqual([]);
+  expect(outputs[0]!.javascript).toContain("const type = typeof x;\n    return type === 'object';");
+});
+
+const untested = (op: string) =>
+  `${op} is unsupported on a value of type unknown or any. Test its type first, as in typeof x === 'number'`;
+const again = 'A local that keeps typeof cannot be assigned again';
+test.each([
+  ["let type = typeof x; type = 'number'; return type === 'number';", again],
+  ["var type = typeof x; if (y === 1) { type = 'string'; } return type === 'number';", again],
+  ["let type = typeof x; [type] = ['number']; return type === 'number';", 'Assignment only supported for let locals'],
+  ["let type = typeof x; return (type = 'number') === 'number';", 'Unsupported binary operator ='],
+  ["let type = typeof x; [1].map((v) => { type = 'number'; return v; }); return type === 'number';", 'Unsupported'],
+  ["var type = typeof x; var type = typeof x; return type === 'number';", 'The var type is declared again'],
+  ['var type = typeof x; { let type = 1; type = 2; } return type === y;', 'typeof is supported only'],
+  ["const r = type === 'number'; var type = typeof x; return r;", 'used before being assigned'],
+  ["const r = type === 'number'; const type = typeof x; return r;", 'used before its declaration'],
+  ["if (y === 1) { var type = typeof x; } return type === 'number';", 'used before being assigned'],
+  ["let type; type = typeof x; return type === 'number';", 'Expected local with initializer'],
+  ["const type: string = typeof x; return type === 'number';", 'typeof is supported only'],
+  ["const type = typeof x; return type === 'nothing';", 'no overlap'],
+  ["const type = typeof x; return type === 'number' && x > 0;", untested('>')],
+  ["const type = typeof Blob; return type === 'undefined';", "Unknown or unsupported variable 'Blob'"],
+  ...[
+    'type == null',
+    'type === y',
+    'type === typeof y',
+    'type === other',
+    "typeof type === 'string'",
+    'Array.isArray(type)',
+    'Object.is(type, y)',
+    '!type',
+    'type.length > 6',
+    "`${type}` === 'number'",
+    "(type || 'a') === 'number'",
+  ].map((use) => [`const type = typeof x; const other = typeof y; return ${use};`, 'typeof is supported only']),
+])('refuses a typeof that a local keeps: %s', async (body, message) => {
+  const { verified, messages } = await check(`export function f(x: any, y: any): boolean { ${body} }`);
+  expect(verified).toEqual([]);
+  expect(messages.join()).toContain(message);
+});
+
 test.each([
   ['!result', "typeof value === 'bigint' && value > 5n", '6n'],
   ['result', 'value === value', 'NaN'],
@@ -163,8 +302,6 @@ test.each([
   else expect(shown).toMatch(value);
 });
 
-const untested = (op: string) =>
-  `${op} is unsupported on a value of type unknown or any. Test its type first, as in typeof x === 'number'`;
 const expected = (sort: string) =>
   `Expected ${sort}, got a value of any type. Test its type first, as in typeof x === 'number'`;
 const typeofOnly = 'typeof is supported only in a comparison with one of its results';
@@ -385,12 +522,22 @@ function generate(seed: number) {
   };
 }
 
+/** Keep the `typeof` of each variable in a local, except where it narrows the variable for the rest of its test. */
+function storeTypeof(body: string, seed: number) {
+  const declare = (name: string) => `${['const', 'let', 'var'][(seed % 9) / 3]} type_${name} = typeof ${name};`;
+  return `${declare('x')} ${declare('y')}
+  ${body
+    .replaceAll(/(?<!\(|isSafeInteger\(\w\) && )typeof (\w)/g, 'type_$1')
+    .replace(/^let z = .*;$/m, (line) => `${line} ${declare('z')}`)}`;
+}
+
 // UNKNOWN_PROGRAMS=5000 checks more of them.
 const programs = Number(process.env.UNKNOWN_PROGRAMS ?? 120);
 test(`agrees with Node on ${programs} random programs`, { timeout: 60_000 + programs * 500 }, async () => {
   const sources = new Map<string, ReturnType<typeof generate>>();
   for (let seed = 1; seed <= programs; seed++) {
-    const program = generate(seed);
+    const generated = generate(seed);
+    const program = seed % 3 ? generated : { ...generated, body: storeTypeof(generated.body, seed) };
     const type = seed % 2 ? 'unknown' : '*';
     const source = `
 /**

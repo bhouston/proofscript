@@ -447,6 +447,15 @@ function typedef({ file, name }: ClassRef) {
         if ((ts.isJSDocTypedefTag(tag) || ts.isJSDocCallbackTag(tag)) && tag.name?.getText() === name) return tag;
 }
 
+// The `@import` tags at the top level of a file.
+const importTags = (file: ts.SourceFile) =>
+  [...file.statements, file.endOfFileToken].flatMap((node) =>
+    node
+      .getChildren(file)
+      .filter(ts.isJSDoc)
+      .flatMap((doc) => [...(doc.tags ?? [])].filter((tag) => ts.isJSDocImportTag(tag))),
+  );
+
 // `new source.constructor()` creates an object of the class of `source`.
 const cloned = (node: ts.Expression) => ts.isPropertyAccessExpression(node) && node.name.text === 'constructor';
 
@@ -458,6 +467,37 @@ const container = /^(?:(?:Readonly)?Array|(?:Uint8Clamped|(?:Big)?(?:Ui|I)nt(?:8
 // The size of a built-in collection changes only when the collection does.
 const holdsSize = (name: string, key: string) =>
   key === 'length' ? container.test(name) : key === 'size' && /^(?:Readonly)?(?:Map|Set)$/.test(name);
+
+// The interfaces of the browser. A file can name them without an import.
+let browser: Map<string, ts.InterfaceDeclaration[]> | undefined;
+function browserInterfaces(name: string) {
+  if (!browser) {
+    browser = new Map();
+    const path = resolve(dirname(ts.getDefaultLibFilePath({})), 'lib.dom.d.ts');
+    for (const node of ts.createSourceFile(path, ts.sys.readFile(path) ?? '', ts.ScriptTarget.ES2022).statements)
+      if (ts.isInterfaceDeclaration(node)) browser.set(node.name.text, [...(browser.get(node.name.text) ?? []), node]);
+  }
+  return browser.get(name) ?? [];
+}
+
+// Whether a browser interface or one that it extends declares a property.
+const browserProperty = (name: string, key: string): boolean =>
+  browserInterfaces(name).some(
+    (node) =>
+      node.members.some((m) => (ts.isPropertySignature(m) || ts.isAccessor(m)) && memberKey(m.name) === key) ||
+      node.heritageClauses?.some(({ types }) =>
+        types.some(({ expression }) => ts.isIdentifier(expression) && browserProperty(expression.text, key)),
+      ),
+  );
+
+// Whether a type that is not imported and no class still says that `key` is data:
+// a list of properties in its file, or a built-in or browser type. JavaScript has
+// no global `TypedArray`, but its specification gives all typed arrays that name.
+const declaresData = (type: ClassRef, key: string) =>
+  ['Object', key === 'length' && 'TypedArray'].includes(type.name) ||
+  !!builtin(type.name) ||
+  !!typedef(type) ||
+  browserProperty(type.name, key);
 
 export class Methods {
   private files = new Map<string, ts.SourceFile>();
@@ -500,11 +540,13 @@ export class Methods {
   private declaration<T extends ts.ClassDeclaration | ts.FunctionDeclaration>(
     { file, name }: ClassRef,
     match: (s: ts.Statement) => s is T,
+    imports: readonly (ts.Statement | ts.JSDocImportTag)[] = file.statements,
   ): T | undefined {
     const local = file.statements.filter(match).filter((c) => c.name?.text === name);
     if (local.length === 1) return stable(local[0]!);
-    for (const node of file.statements) {
-      if (!ts.isImportDeclaration(node) || !ts.isStringLiteral(node.moduleSpecifier)) continue;
+    for (const node of imports) {
+      if (!(ts.isImportDeclaration(node) || ts.isJSDocImportTag(node)) || !ts.isStringLiteral(node.moduleSpecifier))
+        continue;
       const path = node.moduleSpecifier.text;
       if (!relativeModule.test(path)) continue;
       const bindings = node.importClause?.namedBindings;
@@ -586,7 +628,10 @@ export class Methods {
 
   classDeclaration(type: ClassRef) {
     if (type.record) return;
-    let cls = this.declaration(type, ts.isClassDeclaration);
+    // `@import` names a type only, so `new` and `extends` do not use it.
+    let cls =
+      this.declaration(type, ts.isClassDeclaration) ??
+      this.declaration(type, ts.isClassDeclaration, importTags(type.file));
     if (!cls && /^\w+$/.test(type.name) && !this.bound(type)) {
       // A JSDoc-only type can name a class in a sibling module.
       const { fileName } = type.file;
@@ -805,9 +850,11 @@ export class Methods {
     if (type && holdsSize(type.name, key)) return;
     const cls = type && this.classDeclaration(type);
     if (!cls) {
-      if (type && (type.generic || this.imported(type) || this.bound(type)))
-        throw new Error('Cannot resolve ' + type.name + ', so ' + key + ' may be an accessor');
+      const problem = type && `Cannot resolve ${type.name}, so ${key} may be an accessor`;
+      if (type && (type.generic || this.imported(type) || this.bound(type))) throw new Error(problem);
       this.undeclared(type, key);
+      if (type && !declaresData(type, key))
+        throw new Error(problem + '. Import the class with `import` or `@import`, or list the fields in a `@typedef`');
       return;
     }
     if (ts.getJSDocTags(cls).some((t) => t.tagName.text === 'structural')) this.undeclared(type, key);
@@ -860,7 +907,7 @@ export class Methods {
                 : (memberKey(p.name) ?? key) !== key),
           )
         : type
-          ? !this.accessor(type, key) && (!ts.isNewExpression(node) || !!this.classDeclaration(type))
+          ? !this.accessor(type, key) && (!ts.isNewExpression(node) || !!this.declaration(type, ts.isClassDeclaration))
           : !strict && !declared && (!ts.isNewExpression(node) || cloned(node.expression));
       if (!plain) throw new Error('Cannot tell whether ' + key + ' is a data field of ' + text + '. ' + declareClass);
     }

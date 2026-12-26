@@ -197,6 +197,7 @@ export function toCount(value: any): number {
 ```
 
 - `typeof x` is supported in a comparison with one of its results, as in `typeof x !== 'object'`. As in JavaScript, `typeof null` is `'object'`. `typeof Blob === 'undefined'` asks whether a global exists, and the proof covers both answers.
+- A local can keep `typeof x`, as in `const type = typeof x`, for comparisons such as `type === 'object'`. It has the answer for the value that `x` had there, also if `x` changes later. Do not give the local a type, assign to it again, use it in any other way or declare it in an array callback. A comparison with the local does not narrow `x`, so write `typeof x === 'number' && x > 0` where you use the value.
 - Compare with `===`, `!==`, `Object.is`, `== null` or `??`. `Number.isNaN`, `isInteger`, `isFinite` and `isSafeInteger` are `false` for a value that is not a number.
 - `Array.isArray(x)` and `x instanceof Date` work for the classes that the platform declares. The proof knows only that the value is then an object or, for `instanceof`, a function, and that the same question gets the same answer. It does not know that a `Date` is not a `Map`. `instanceof` with a class of your own is unsupported.
 - After a test, the value has the type that TypeScript gives it. The check proves this where the value is used, and reports `x can be something other than number` otherwise. So a caller can rely on a type predicate such as `isNumber` only through its contract, as above. `x as number` and `/** @type {number} */ (x)` are checked in the same way.
