@@ -96,7 +96,7 @@ export function collectionRead(
     fail(node, `Expected ${name}.${method}(key)`);
   if (method === 'get' && fallback !== undefined) {
     const base = numeric(value!) ? 'float64' : value;
-    const kinds = allKinds(lowering.checker.getTypeAtLocation(fallback));
+    const kinds = fallback ? allKinds(lowering.checker.getTypeAtLocation(fallback)) : [];
     const others = lowering.nullable && (!kinds || kinds.some((kind) => kind !== base));
     if (isNullable(value) || others) return;
   }
