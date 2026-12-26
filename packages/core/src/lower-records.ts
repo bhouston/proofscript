@@ -683,14 +683,19 @@ export function nullableArgument(
   }
   const loc = location(value);
   const source = recordPath(lowering, value, scope, mode);
-  if (!source?.nil) {
-    const object: Typed = { sort: 'boolean', expr: { kind: 'literal', value: true, loc } };
+  const object: Typed = { sort: 'boolean', expr: { kind: 'literal', value: true, loc } };
+  const absent: Typed = { sort: 'undefined', expr: { kind: 'literal', value: undefined, loc } };
+  // An index without an element gives undefined.
+  const missable = source?.index && isElement(source) && sortParts(nil!).undefined;
+  if (!source || !(source.nil || missable)) {
     return [convert(object, nil!, value), ...recordArgument(lowering, value, sort, scope, mode, undefined, unread)];
   }
-  const state = read(source.name, undefined, loc);
-  const given = narrowTo({ sort: source.nil, expr: state }, nil!, canBe(source.name, source.nil)).expr;
   const fields = recordArgument(lowering, value, sort, scope, mode);
-  const test = present(whenOf(source)!, state);
+  const state = read(source.name, undefined, loc);
+  const test = source.nil ? present(whenOf(source)!, state) : inside(source, loc);
+  const given: Expr = source.nil
+    ? narrowTo({ sort: source.nil, expr: state }, nil!, canBe(source.name, source.nil)).expr
+    : { kind: 'conditional', test, yes: convert(object, nil!, value), else: convert(absent, nil!, value), loc };
   return [
     given,
     ...fields.map((yes, i): Expr => ({ kind: 'conditional', test, yes, else: padding(inputs[i]!.sort, loc), loc })),

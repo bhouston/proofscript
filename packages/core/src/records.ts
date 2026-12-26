@@ -39,6 +39,8 @@ interface Member {
   readonly: boolean;
   /** Whether TypeScript takes undefined out of the type that the declaration gives, as Required<T> does. */
   defined?: boolean;
+  /** The utility type that says which keys there are and which can be missing. */
+  made?: ts.Type;
 }
 
 type Data = ts.PropertySignature | ClassField;
@@ -225,11 +227,12 @@ const utilities = new Set(['Pick', 'Omit', 'Partial', 'Required', 'Readonly']);
 function utilityMembers(type: ts.TypeReferenceNode, name: string, checker: ts.TypeChecker): Members | undefined {
   const record = members(type.typeArguments![0]!, checker);
   if (!record) return;
-  const made = new Map(checker.getPropertiesOfType(checker.getTypeFromTypeNode(type)).map((f) => [f.name, f]));
+  const whole = checker.getTypeFromTypeNode(type);
+  const made = new Map(checker.getPropertiesOfType(whole).map((f) => [f.name, f]));
   const list = record.list.flatMap((member): Member[] => {
     const key = keyName(member.node);
     // An index signature or a computed name stays.
-    if (!key || !('text' in key)) return [{ ...member, optional: member.optional || name !== 'Readonly' }];
+    if (!key || !('text' in key)) return [{ ...member, optional: member.optional || name !== 'Readonly', made: whole }];
     const field = made.get(key.text as string);
     if (!field) return [];
     return [
@@ -442,18 +445,17 @@ function inferredField(
 }
 
 /** What an index signature or `Record<K, T>` says about a key that a function reads. */
-function indexedField({ node, optional }: Member, key: string, checker: ts.TypeChecker) {
+function indexedField({ node, made }: Member, key: string, checker: ts.TypeChecker) {
   if (!/^[\p{ID_Start}$_][\p{ID_Continue}$]*$/u.test(key) || key === '__proto__')
     unsupported(
       node,
       `The key ${JSON.stringify(key)} is unsupported. Only a plain name other than __proto__ can be read`,
     );
+  const type = made ?? (ts.isTypeReferenceNode(node) ? checker.getTypeFromTypeNode(node) : undefined);
   // `getProperty` also finds the members of Object.prototype.
-  const declared =
-    ts.isTypeReferenceNode(node) &&
-    checker.getPropertiesOfType(checker.getTypeFromTypeNode(node)).some(({ name }) => name === key);
-  const all = ts.isTypeReferenceNode(node)
-    ? !!checker.getIndexInfoOfType(checker.getTypeFromTypeNode(node), ts.IndexKind.String)
+  const declared = type && checker.getPropertiesOfType(type).find(({ name }) => name === key);
+  const all = type
+    ? !!checker.getIndexInfoOfType(type, ts.IndexKind.String)
     : (node as ts.IndexSignatureDeclaration).parameters[0]?.type?.kind === ts.SyntaxKind.StringKeyword;
   if (!declared && !all) unsupported(node, 'Only an index signature with keys of type string is supported');
   if (!declared && key in Object.prototype)
@@ -461,7 +463,12 @@ function indexedField({ node, optional }: Member, key: string, checker: ts.TypeC
       node,
       `Every object has a member ${key}, which a read gives where the key is missing. Declare the field by name`,
     );
-  return { name: key, type: indexType(node)!, optional: optional || !declared };
+  return {
+    name: key,
+    type: indexType(node)!,
+    optional: !declared || !!(declared.flags & ts.SymbolFlags.Optional),
+    defined: !!declared && !nilOf(checker.getTypeOfSymbol(declared)).undefined,
+  };
 }
 
 /**
@@ -478,7 +485,7 @@ function recordField(
 ): Shape[number] {
   const { node: prop } = given;
   const indexed = key === undefined ? undefined : indexedField(given, key, checker);
-  const member = indexed ? { ...given, optional: indexed.optional } : given;
+  const member = indexed ? { ...given, optional: indexed.optional, defined: indexed.defined } : given;
   if (ts.isAccessor(prop) && ts.isClassLike(prop.parent))
     unsupported(
       prop,

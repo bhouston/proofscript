@@ -92,6 +92,13 @@ test.each<[string, Record<string, string>]>([
     },
   ],
   [
+    'a default export after the class in a JavaScript file',
+    {
+      'a.ts': reads("import Point from './point.js';"),
+      'point.js': 'class Point { constructor() { /** @type {number} */ this.x = 0; } }\nexport default Point;',
+    },
+  ],
+  [
     'a class with the name of the checked class',
     {
       'a.ts': user("import { A as B } from './point.js';", 'Object.is(result, b.x)', 'b: B): number', 'return b.x;'),
@@ -223,6 +230,22 @@ Object.defineProperty(Point.prototype, 'x', { get() { return n++; } });`,
     'a method that a third file replaces',
     { 'a.ts': calls(`${point}\nimport './c.js';`), 'point.ts': methods, 'c.ts': `${point}\n${patch}` },
     /^The method len may be replaced by code in c\.ts/,
+  ],
+  [
+    'a subclass in this file whose methods this file replaces',
+    {
+      'a.ts': calls(point, 'class S extends Point {}\nObject.assign(S.prototype, { len: () => 7 });'),
+      'point.ts': methods,
+    },
+    /^Point\.len may be replaced/,
+  ],
+  [
+    'a subclass in the file of the class whose methods that file replaces',
+    {
+      'a.ts': calls(point),
+      'point.ts': `${methods}\nclass S extends Point {}\nObject.assign(S.prototype, { len: () => 7 });`,
+    },
+    /^Point\.len may be replaced/,
   ],
   [
     'an override in this file',

@@ -4383,3 +4383,60 @@ test.each(['', "/** @typedef {import('./Point.js').Point} Point */", "/** @impor
     expect(report).toMatchObject({ verified: ['A.m'], diagnostics: [] });
   },
 );
+
+const sizedPoint = `export class Point {
+  constructor() {
+    /** @type {number} */
+    this.x = 0;
+  }
+  /** @returns {number} */
+  len() { return this.x; }
+}`;
+const globalPoint = 'interface Point { x: number; len(): number }';
+const callsLen = `export class A {
+  /** @ensures Object.is(result, p.x) */
+  m(p: Point): number { return p.len(); }
+}`;
+
+// `{ x: 0, len: () => 7 }` is a Point of the global scope.
+test.each<[string, Omit<Case, 'name'>]>([
+  ['an interface', { ext: 'ts', source: `declare global { ${globalPoint} }\n${callsLen}` }],
+  [
+    'a type',
+    {
+      ext: 'ts',
+      source: `declare global { type Point = { x: number; len(): number } }\n${callsLen}`,
+    },
+  ],
+  ['a class', { ext: 'ts', source: `declare global { class Point { x: number; len(): number } }\n${callsLen}` }],
+  [
+    'an interface of another file',
+    {
+      ext: 'ts',
+      source: `import { one } from './g.js';\n${callsLen}\nexport const two = one;`,
+      extra: { 'g.ts': `declare global { ${globalPoint} }\nexport const one = 1;` },
+    },
+  ],
+  [
+    'an interface, in JavaScript',
+    {
+      source: `import { one } from './g.js';
+export class A {
+  /**
+   * @param {Point} p
+   * @returns {number}
+   * @ensures Object.is(result, p.x)
+   */
+  m(p) { return p.len(); }
+}
+export const two = one;`,
+      extra: { 'g.ts': `declare global { ${globalPoint} }\nexport const one = 1;` },
+    },
+  ],
+])('does not take a sibling class for %s of the global scope', async (_, item) => {
+  const report = await check({ ...item, name: '', extra: { ...item.extra, 'Point.js': sizedPoint } });
+  expect(report.verified).toEqual([]);
+  expect(report.diagnostics.map((d) => d.message)).toContainEqual(
+    expect.stringMatching(/^Cannot resolve Point, so x may be an accessor/),
+  );
+});
