@@ -244,7 +244,7 @@ export function home(): string {
 }
 ```
 
-- A missing key gives `undefined`, although TypeScript says `T`. So `return link.attributes.rel` reports `link.attributes.rel can be undefined`. Test the value, as in `typeof r.a === 'string'`, use `??`, or pass it to a checked function whose parameter can be `undefined`. The keys of `Record<'a' | 'b', T>` are always there, also in `Pick`, `Omit` and `Required` of one.
+- A missing key gives `undefined`, although TypeScript says `T`. So `return link.attributes.rel` reports `link.attributes.rel can be undefined`. Test the value, as in `typeof r.a === 'string'`, use `??`, store it in a local of type `T | undefined`, or pass it to a checked function whose parameter can be `undefined`. The same holds for a branch of a conditional, as in `(c ? r.a : r.b) ?? ''`. The keys of `Record<'a' | 'b', T>` are always there, also in `Pick`, `Omit` and `Required` of one.
 - `r.a`, `r['a']`, `const { a } = r` and a pattern such as `{ a = 'x' }: Record<string, string>` read the same key. Only a plain name works as the key: `r['data-id']` and a calculated key such as `r[k]` are rejected. For a table that never changes, use a [lookup table](supported.md#lookup-tables).
 - Every object has members such as `toString` and `constructor`, which a read gives if the key is missing. Reading one of these names is an error. Declare it as a field if you need it.
 - `T` is a scalar or a [union of scalar types](supported.md#unions-of-scalar-types), also with `null` or `undefined`. If `T` is `unknown` or `any`, the value of a key is an [unknown value](supported.md#values-of-any-type), so test its type first. If `T` is a record type, only `Record<'a' | 'b', T>` works, because a nested record cannot be missing.

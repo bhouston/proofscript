@@ -653,6 +653,8 @@ export function recordArgument(
   const values = new Map<string, Expr[]>();
   for (const [name, value] of dataFields(arg)) {
     const field = shape.find((f) => f.name === name);
+    // The default also replaces undefined.
+    if (element(name)?.initializer && isUndefined(lowering, value, scope)) continue;
     if (!field) {
       unread.push(...effects(lowering, value, scope, mode));
       continue;

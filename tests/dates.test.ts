@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -109,7 +110,9 @@ test.each([
   expect((await check(f(params, body, bad, 'boolean'))).messages).toEqual(['Postcondition failed']);
 });
 
-const only = 'new Date(x) is supported only where its time value is used at once';
+const only = 'new Date(x) is supported only as the value of a const, or where its time value is used at once';
+const change = 'is supported only for a Date that the function makes itself, as in const d = new Date(x)';
+const use = 'The Date e that this function makes can be used only through its methods';
 const hint = 'Date is supported only in parameters of top-level functions';
 test.each([
   ['d?: Date', 'return +d!;', 'd can be null or undefined'],
@@ -117,15 +120,24 @@ test.each([
   ['d: Date | null', 'return +(d as Date);', 'd can be something other than a Date'],
   ['d: unknown', 'return maybe(d as Date);', 'Precondition failed calling maybe'],
   ['x: unknown', 'return +new Date(x as number);', 'x can be something other than'],
-  [
-    'd: Date',
-    'd.setHours(0); return 1;',
-    'Date.setHours is unsupported, because a checked function cannot change a Date',
-  ],
-  ['d: Date', 'return d.setTime(0);', 'Date.setTime is unsupported, because a checked function cannot change a Date'],
+  ['d: Date', 'd.setHours(0); return 1;', 'Date.setHours ' + change],
+  ['d: Date', 'return d.setTime(0);', 'Date.setTime ' + change],
   ['d: Date', 'return d.toISOString().length;', 'Date.toISOString is unsupported. Use getTime'],
   ['d: Date', 'return `${d}`.length;', 'Conversion to string requires'],
-  ['x: number', 'const d = new Date(x); return +d;', only],
+  // A Date that the function makes stays in the function.
+  ['x: number', 'let d = new Date(x); return +d;', 'A local for new Date(x) must be a const'],
+  ['x: number', 'const e: Date | null = new Date(x); return +e;', 'A local for new Date(x) must have the type Date'],
+  ['x: number', 'const e = new Date(x); const g = e; g.setTime(0); return +e;', use],
+  ['x: number', 'const e = new Date(x); return maybe(e);', use],
+  ['x: number', 'const e = new Date(x); const o = { e }; return +o.e;', use],
+  ['x: number', 'const e = new Date(x); return [e].length;', use],
+  ['x: number', 'const e = new Date(x); return e ? 1 : 0;', use],
+  ['x: number', 'const e = new Date(x); e.setTime; return 1;', use],
+  ['xs: readonly number[]', 'const e = new Date(0); return xs.map((x) => x + e.getTime()).length;', use],
+  ['x: number', 'const e = new Date(x); return e.setHours(0);', 'Call Date.setHours only as a statement'],
+  ['x: number', 'const e = new Date(x); e.setHours(0, 0, 0, 0, 0); return 1;', 'Expected 1-4 arguments'],
+  ['x: number', 'const e = new Date(x); e.setHours(0, undefined); return 1;', 'undefined'],
+  ['x: number', 'const e = new Date(x); e.setDate(...([1] as [number])); return 1;', 'Expected one argument'],
   ['x: number', 'return maybe(new Date(x));', only],
   ['', 'return +new Date();', 'new Date is supported only with one argument'],
   ['', 'return +new Date(2020, 1);', 'new Date is supported only with one argument'],
@@ -139,6 +151,92 @@ test.each([
   const { verified, messages } = await check(f(params, body, 'true'));
   expect(verified).not.toContain('f');
   expect(messages).toEqual([expect.stringContaining(message)]);
+});
+
+// Setters on a Date that the function makes. The good contract is exact, and the bad one is close to it.
+const day = 86400000;
+test.each([
+  ['d.setUTCHours(0, 0, 0, 0);', 'getTime', `result <= +x && +x - result < ${day}`, `result < +x`],
+  ['d.setUTCHours(0, 0, 0, 0);', 'getUTCHours', 'result === 0', 'result === 1'],
+  ['d.setUTCHours(24);', 'getTime', `result > +x && result - +x <= ${day}`, `result - +x < ${day}`],
+  ['d.setUTCMinutes(90.9);', 'getUTCMinutes', 'result === 30', 'result === 31'],
+  ['d.setUTCSeconds(-1, 5);', 'getUTCSeconds', 'result === 59', 'result === 0'],
+  ['d.setUTCMilliseconds(0);', 'getTime', '+x - result < 1000', '+x - result < 999'],
+  ['d.setUTCDate(d.getUTCDate() + 1);', 'getTime', `result - +x === ${day}`, `result - +x === ${day - 1}`],
+  ['d.setUTCDate(1); d.setUTCHours(0, 0, 0, 0);', 'getTime', `+x - result < ${31 * day}`, `+x - result < ${30 * day}`],
+  // The last day of the month.
+  ['d.setUTCMonth(d.getUTCMonth() + 1, 0);', 'getUTCDate', '28 <= result && result <= 31', '29 <= result'],
+  ['d.setUTCMonth(12, 1);', 'getUTCMonth', 'result === 0', 'result === 11'],
+  ['d.setUTCFullYear(2024, 1, 29); d.setUTCHours(0, 0, 0, 0);', 'getTime', 'result === 1709164800000', 'result === 0'],
+  ['d.setTime(-1.9);', 'getTime', 'result === -1', 'result === -2'],
+  ['d.setUTCDate(NaN);', 'getTime', 'false', 'result === 0'],
+  ['if (d.getUTCDay() !== 0) d.setUTCHours(0);', 'getTime', `+x - result < ${day}`, 'result === +x'],
+  // A local setter depends on the time zone. A change of its offset can skip a day, or repeat an hour.
+  ['d.setHours(0, 0, 0, 0);', 'getTime', `Math.abs(result - +x) < ${4 * day}`, 'result <= +x'],
+  ['d.setHours(0, 0, 0, 0);', 'getHours', '0 <= result && result <= 23', 'result === 0'],
+  ['d.setDate(d.getDate() + 1);', 'getTime', `Math.abs(result - +x) < ${40 * day}`, `result - +x === ${day}`],
+  ['d.setMilliseconds(0);', 'getUTCMilliseconds', 'result === 0', 'result === 1'],
+])('%s then %s ensures %s, not %s', async (setters, read, good, bad) => {
+  const body = `const d = new Date(x); ${setters} return d.${read}();`;
+  const claim = (test: string) => f('x: Date', body, `Number.isNaN(result) || (${test})`);
+  expect((await check(claim(good))).messages).toEqual([]);
+  if (good !== 'false') expect((await check(claim(bad))).messages).toEqual(['Postcondition failed']);
+});
+
+test.each([
+  ['d.setHours(0, 0, 0, 0);', 'Math.abs(+x) <= 8.6e15', '!Number.isNaN(result)', 'Number.isNaN(result)'],
+  ['d.setUTCHours(0);', 'Number.isNaN(+x)', 'Number.isNaN(result)', '!Number.isNaN(result)'],
+  // Only this setter gives a time to an invalid date.
+  ['d.setUTCFullYear(1970);', 'Number.isNaN(+x)', 'result === 0', 'Number.isNaN(result)'],
+  ['d.setUTCHours(24);', '+x === 8.64e15', 'Number.isNaN(result)', 'result === 8.64e15'],
+])('%s where %s ensures %s, not %s', async (setters, requires, good, bad) => {
+  const claim = (test: string) => `/** @requires ${requires}
+ * @ensures ${test} */
+export function f(x: Date): number { const d = new Date(x); ${setters} return d.getTime(); }`;
+  expect((await check(claim(good))).messages).toEqual([]);
+  expect((await check(claim(bad))).messages).toEqual(['Postcondition failed']);
+});
+
+test('a setter in a loop, with integers', async () => {
+  const source = (bound: string) => `/** @numeric int
+ * @requires 0 <= +x && +x <= 10000000000000 && 0 <= n && n <= 1000
+ * @ensures result === +x + n * ${bound} */
+export function f(x: Date, n: number): number {
+  const d = new Date(x);
+  /** @invariant 0 <= i && i <= n && +d === +x + i * ${day} */
+  for (let i = 0; i < n; i++) d.setUTCDate(d.getUTCDate() + 1);
+  return d.getTime();
+}`;
+  expect((await check(source(String(day)))).messages).toEqual([]);
+  expect((await check(source(String(day + 1)))).messages).toEqual(['Postcondition failed']);
+});
+
+test('no proof excludes what the host does in a time zone', async () => {
+  const body = (hours: string) => `const d = new Date(x); d.${hours}; return d.getTime();`;
+  const cases = [
+    // Midnight is skipped, 23:00 is repeated, a whole day is skipped, and the clock moves by half an hour.
+    ['America/Sao_Paulo', Date.UTC(2017, 9, 15, 14), 'setHours(0, 0, 0, 0)'],
+    ['America/Sao_Paulo', Date.UTC(2017, 1, 19, 2, 30), 'setMinutes(0, 0, 0)'],
+    ['Pacific/Apia', Date.UTC(2011, 11, 30, 9), 'setDate(30)'],
+    ['Pacific/Apia', Date.UTC(2011, 11, 31, 5), 'setDate(30)'],
+    ['Australia/Lord_Howe', Date.UTC(2017, 3, 1, 15, 10), 'setMinutes(45)'],
+    ['Australia/Lord_Howe', Date.UTC(2017, 8, 30, 20), 'setHours(2, 15)'],
+    ['UTC', Date.UTC(2017, 0, 1, 5), 'setFullYear(2016, 1, 30)'],
+  ] as const;
+  const results = cases.map(([TZ, time, call]) => {
+    const script = `const x = ${time}; console.log((() => { ${body(call)} })())`;
+    return Number(execFileSync(process.execPath, ['-e', script], { env: { TZ }, encoding: 'utf8' }));
+  });
+  // In Apia 30 December is 31 December, and in São Paulo the day starts at 01:00.
+  expect(results[0]).toBe(Date.UTC(2017, 9, 15, 3));
+  expect(results[2]).toBe(Date.UTC(2011, 11, 31, 9));
+  const source = cases.map(([, time, call], i) => {
+    return `/** @ensures +x !== ${time} || result !== ${results[i]} */
+export function f${i}(x: Date): number { ${body(call)} }`;
+  });
+  const { verified, messages } = await check(source.join('\n'));
+  expect(verified).toEqual([]);
+  expect(messages).toEqual(cases.map(() => 'Postcondition failed'));
 });
 
 test('a Date is not a result', async () => {
@@ -176,15 +274,16 @@ export function g(d: Day | number): number { return +new Date(d); }`;
 });
 
 test.each([
-  ['+d', 'x.other = () => 1;', undefined],
-  ['+d', 'x.valueOf = () => 1;', 'valueOf of a Date may be replaced'],
-  ['+d', 'Date.prototype.valueOf = () => 1;', 'valueOf of a Date may be replaced'],
-  ['d.getTime()', 'x.getTime = () => 1;', 'getTime may be replaced'],
-  ['d.getMonth()', 'Date.prototype.getMonth = () => 77;', 'getMonth may be replaced'],
+  ['return +d;', 'x.other = () => 1;', undefined],
+  ['const e = new Date(d); e.setHours(0); return 1;', 'x.setHours = () => 1;', 'setHours may be replaced'],
+  ['return +d;', 'x.valueOf = () => 1;', 'valueOf of a Date may be replaced'],
+  ['return +d;', 'Date.prototype.valueOf = () => 1;', 'valueOf of a Date may be replaced'],
+  ['return d.getTime();', 'x.getTime = () => 1;', 'getTime may be replaced'],
+  ['return d.getMonth();', 'Date.prototype.getMonth = () => 77;', 'getMonth may be replaced'],
 ])('%s and code with %s', async (body, patch, message) => {
   const { verified, diagnostics } = await verify(
     save({
-      'a.ts': `export function f(d: Date): number { return ${body}; }`,
+      'a.ts': `export function f(d: Date): number { ${body} }`,
       'b.ts': `import { f } from './a.js';\nexport const patch = (x: any) => { ${patch} };`,
     }),
   );

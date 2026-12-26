@@ -5,6 +5,7 @@ import type { ArraySort, Expr, Stmt } from './ir.js';
 import type { Scope } from './loop-inference.js';
 import { aliasing, arrayValue, mutableLocal } from './lower-arrays.js';
 import { newCollection } from './lower-collections.js';
+import { newDate } from './lower-dates.js';
 import { fieldPath, guardOf, input, objectPath, presence } from './lower-objects.js';
 import { bindRecord, changedRecord, ofRecord, recordLocal } from './lower-records.js';
 import { createdLocal } from './record-results.js';
@@ -56,6 +57,8 @@ export function variables(lowering: Lowering, list: ts.VariableDeclarationList, 
       scalarOnly(false);
       return mutableLocal(lowering, d, name, scope);
     }
+    const date = !ghost && newDate(lowering, d, name, scope);
+    if (date) return date;
     const collection = !ghost && newCollection(lowering, d, name, scope);
     if (collection) {
       scalarOnly(false);
