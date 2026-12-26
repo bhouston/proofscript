@@ -271,6 +271,21 @@ export function constArrow(node: ts.Statement) {
   return inertArrowBinding(d) ? { name: d.name, fn: d.initializer } : undefined;
 }
 
+/** The implementation of the function that an overload signature belongs to. */
+export function implementation(node: ts.Node) {
+  if (!ts.isFunctionDeclaration(node) || node.body || !node.name || !ts.isSourceFile(node.parent)) return;
+  const { text } = node.name;
+  return node.parent.statements.filter(ts.isFunctionDeclaration).find((d) => d.body && d.name?.text === text);
+}
+
+/** Whether the implementation has overload signatures, which TypeScript also reads from `@overload` tags. */
+export const overloaded = (node: ts.Node) =>
+  ts.isFunctionDeclaration(node) &&
+  !!node.body &&
+  ts.isSourceFile(node.parent) &&
+  (node.parent.statements.some((s) => implementation(s) === node) ||
+    node.getChildren().some((c) => ts.isJSDoc(c) && c.tags?.some(({ tagName }) => tagName.text === 'overload')));
+
 export function functionBinding(fn: CheckedFunction) {
   return ts.isArrowFunction(fn) && ts.isVariableDeclaration(fn.parent) ? fn.parent : fn;
 }

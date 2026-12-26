@@ -19,6 +19,7 @@ import { numericAnnotationName } from './jsdoc-numeric.js';
 import type { Scope } from './loop-inference.js';
 import { aliasCall } from './lower-math.js';
 import { checkFields, elementsArgument, recordArgument } from './lower-records.js';
+import { overloadResult } from './overloads.js';
 import type { CheckedFunction } from './module-scope.js';
 import { convert, marker, parameterName, type Lowering, type Mode, type Signature, type Use } from './lowering.js';
 import { common, numeric, parameterName as typeParameterName, type Typed } from './scalar.js';
@@ -451,7 +452,7 @@ export function functionCall(lowering: Lowering, node: ts.CallExpression, scope:
     return [value ? convert(value, sort, arg) : lowering.expected(arg, scope, mode, sort)];
   });
   if (target.fn.fields && !use.bind) fail(node, 'Bind a record call directly to a const');
-  return {
+  const result: Typed = {
     sort: sortOf(target.fn.sort),
     expr: {
       loc,
@@ -463,4 +464,5 @@ export function functionCall(lowering: Lowering, node: ts.CallExpression, scope:
       ...(callback && { callback }),
     },
   };
+  return overloadResult(lowering, node, target, result, use);
 }
