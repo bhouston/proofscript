@@ -163,6 +163,7 @@ export function collectAssumptions(
         ...(fn.callback
           ? [{ name: fn.callback, sort: fn.callbackContext ? 'GrowingStep<T>' : 'IncreasingBigInt' }]
           : []),
+        ...Object.keys(fn.functions ?? {}).map((parameter) => ({ name: parameter, sort: 'pure function' })),
         ...fn.params.map(({ name: parameter, sort, refinement, when, cases }) => ({
           name: parameter,
           ...(refinement && { refinement }),

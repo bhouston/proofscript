@@ -330,7 +330,7 @@ export function firstPositive(xs: readonly number[]): number {
 - Values of the same type parameter can be compared with `===`, `!==` and `Object.is`, with `null` and `undefined`, and with `??`. In arrays, `xs[i]`, `length`, `includes`, `indexOf`, `slice`, spread, `push` and callbacks work as for other elements. `xs.find(...)` returns `T | undefined`, and if `T` can be `undefined`, an `undefined` result does not show whether there was a match.
 - Operators, conditions, templates, `typeof`, fields and methods of a `T` are unsupported, because their result depends on the type. A constraint that is one scalar type, as in `T extends number` or `T extends 'a' | 'b'`, allows what that scalar allows. Other constraints, such as `T extends { readonly id: number }`, only say which of `null`, `undefined` and numbers are impossible. This holds in class methods too, also for a type parameter with the name of a class.
 - In a call, each `T` must be one scalar type, a nullable scalar type or a type parameter of the caller. A contract says nothing about `uint8` or `int` through `T`: a result has such a type only when the postcondition proves it.
-- Callback parameters, `T` in a record, `Map` or `Set`, arrays such as `(T | null)[]`, comparisons of a `T` in class methods, a default value for a `T`, `keyof` and generic functions of packages are unsupported. `.rts` has one [generic callback](rts.md#verify-a-callback-once-for-all-valid-implementations) form.
+- `T` in a record, `Map` or `Set`, arrays such as `(T | null)[]`, comparisons of a `T` in class methods, a default value for a `T`, `keyof` and generic functions of packages are unsupported. `.rts` has one [generic callback](rts.md#verify-a-callback-once-for-all-valid-implementations) form.
 
 ### Literal types
 
@@ -436,6 +436,7 @@ export function escapeChar(char: string): string {
 | Destructured parameters             | Partial     | [Object patterns](rts.md#destructure-a-parameter) with renames, nesting and constant defaults, in top-level functions.                                                                                            |
 | Overload signatures                 | Partial     | The [implementation](#overloads) is checked, and its contract applies to every call.                                                                                                                              |
 | Rest parameters                     | Unsupported | Use an array parameter.                                                                                                                                                                                           |
+| Function parameters                 | Partial     | Functions without effects that the contract names with [`@pure`](#function-parameters), in top-level functions.                                                                                                   |
 | Closures and nested functions       | Unsupported | Inline array callbacks are the exception.                                                                                                                                                                         |
 | `var`                               | Partial     | Where it behaves [like `let`, or like a constant](#variables-declared-with-var) at the top level. Not in `.rts` files.                                                                                            |
 | Module-level `let`                  | Unsupported | A function cannot use one. Module-level constants work in the default mode.                                                                                                                                       |
@@ -675,6 +676,33 @@ export function half(n: int): int {
 ```
 
 In a comment, write `@ensures n > 0`. A guarantee of a function without a result cannot mention `result`.
+
+### Function parameters
+
+A top-level function can take a function and call it. `@pure` names the parameter:
+
+```ts
+/**
+ * @pure test
+ * @ensures result === xs.some((x, i) => test(x, i))
+ */
+export function some<T>(xs: readonly T[], test: (x: T, i: number) => boolean): boolean {
+  /** @invariant i >= 0 && i <= xs.length
+   *  @invariant forall(0, i, (k) => !test(xs[k]!, k)) */
+  for (let i = 0; i < xs.length; i++) {
+    if (test(xs[i]!, i)) return true;
+  }
+  return false;
+}
+```
+
+**`@pure test` is a requirement on every caller, and RattleScript does not check it.** It says that `test` changes nothing, always returns, and gives the same result for the same arguments. The same number means the same for `Object.is`, and an array argument is the same while its contents are. A caller that passes `() => Math.random() < 0.5` or a function that counts its calls breaks the contract, and then nothing holds that was proved. Without `@pure`, a function with such a parameter is an error.
+
+Nothing else is known of the function, so a proof holds for each one that callers may pass. Contracts can call it too, also in `forall`, `exists` and array callbacks.
+
+- **Arguments and results** can be `number`, `int`, `bigint`, `boolean`, `string` or a type parameter. An argument can also be an array, if the call passes a parameter of the checked function by its name. A result can also be `void`, for a call as a statement.
+- **Literal types** such as `0 | 1` are not assumed for a result. Test the value before you rely on it.
+- **Unsupported:** optional and rest parameters, a parameter that can be `undefined`, values that can be `null`, overloads, a type alias with type parameters, `test.call(...)`, passing `test` on to another function or an array method, methods of classes, and `.rts` files. Checked code cannot call a function that takes one.
 
 ## Classes
 

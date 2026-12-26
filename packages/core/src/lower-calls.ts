@@ -3,6 +3,7 @@ import { contextField, contextValue } from './callback-context.js';
 import { declared, holdsAny, primitive, scalarAnnotation } from './declared-sorts.js';
 import { errorChecks } from './error-budget.js';
 import { canRunFirst } from './evaluation-order.js';
+import { parameterCall } from './function-parameters.js';
 import { instantiateSort, NullableElements, type TypeArguments } from './generics.js';
 import {
   declaredName,
@@ -369,6 +370,8 @@ export function functionCall(lowering: Lowering, node: ts.CallExpression, scope:
   if (op && arrayFacts.includes(op)) return arrayFact(lowering, node, op, scope, mode);
   if (fn.callback && checker.getSymbolAtLocation(node.expression)?.valueDeclaration === declaration.parameters[0])
     return increase(lowering, node, scope, mode);
+  const applied = parameterCall(lowering, node, scope, mode, use.statement);
+  if (applied) return applied;
   const target = lowering.signatureOf(node.expression);
   if (!target)
     return (
@@ -394,6 +397,7 @@ export function functionCall(lowering: Lowering, node: ts.CallExpression, scope:
   else if (mode.inContract || mode.quantified || fn.spec || fn.lemma)
     fail(node, 'Calls inside contracts are unsupported');
   if (target.fn.arrayResult && !use.array) fail(node, 'Bind an array result directly to a const or return it');
+  if (target.fn.functions) fail(node, 'Calls to functions with a function parameter are unsupported');
   if (target.objects.size) fail(node, 'Calls to functions with library object parameters are unsupported');
   const generic = !!target.fn.callbackContext;
   const offset = target.fn.callback ? 1 : 0;
