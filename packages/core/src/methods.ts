@@ -59,8 +59,11 @@ export type ClassRef = {
 /** Whether a name in a type is that of a type parameter, or of a type in an inner scope, instead of one of the file. */
 function hides(type: ts.Node, name: string): boolean {
   for (let at = type.parent; at && !ts.isSourceFile(at); at = at.parent) {
-    const tags = ts.isJSDoc(at) ? (at.tags ?? []) : ts.getJSDocTags(at);
-    const templates = [...tags].filter(ts.isJSDocTemplateTag).flatMap((tag) => [...tag.typeParameters]);
+    // TypeScript also reads a `@template` in a comment before the last one.
+    const docs = ts.isJSDoc(at) ? [at] : at.getChildren().filter(ts.isJSDoc);
+    const templates = [...docs.flatMap((doc) => [...(doc.tags ?? [])]), ...ts.getJSDocTags(at)]
+      .filter(ts.isJSDocTemplateTag)
+      .flatMap((tag) => [...tag.typeParameters]);
     const statements = ts.isBlock(at) || ts.isModuleBlock(at) || ts.isCaseOrDefaultClause(at) ? at.statements : [];
     const typedefs = [...statements].flatMap((s) => s.getChildren().filter(ts.isJSDoc));
     const declared = [
@@ -951,7 +954,7 @@ export class Methods {
       const problem = type && `Cannot resolve ${type.name}, so ${key} may be an accessor`;
       if (type?.hidden)
         throw new Error(
-          `${type.hidden} is a type parameter or a type of an inner scope here, so ${key} may be an accessor. Declare a class of the file`,
+          `${type.hidden} is a type parameter or a type of an inner scope here, so ${key} may be an accessor. Use the type of a class instead`,
         );
       if (type && (type.generic || this.imported(type) || this.bound(type))) throw new Error(problem);
       this.undeclared(type, key);

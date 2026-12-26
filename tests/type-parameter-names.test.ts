@@ -97,6 +97,19 @@ ${contract}\na${T}(p: P): number { p.x = 7; return this.read(p); } }`,
     expect(messages).toEqual([expect.stringContaining('Shadowed numeric type uint8')]);
   });
 
+  test('a @template in a comment of its own', () =>
+    compare(
+      (template) => `${pointJs}export class K {
+${template}
+/** @param {P} p
+ * @returns {number}
+ * @ensures result === 7 */
+a(p) { p.x = 7; return p.x; } }`,
+      inner,
+      'a.js',
+      '/** @template {{ x: number }} P */',
+    ));
+
   test('a typedef in the constructor', () =>
     compare(
       (typedef) => `${pointJs}export class K {
