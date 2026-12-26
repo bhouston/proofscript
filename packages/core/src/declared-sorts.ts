@@ -501,7 +501,11 @@ function parameterizedSort(
 /** Reject a name such as uint8 or a refinement in a union of scalar types, which has only the kinds and values. */
 export function refuseRestricted(annotation: ts.TypeNode | undefined, checker: ts.TypeChecker, policy: Policy) {
   declared('number', annotation, checker, policy);
+  // A type alias can refer to itself.
+  const visited = new Set<ts.Node>();
   const visit = (node: ts.Node): void => {
+    if (visited.has(node)) return;
+    visited.add(node);
     if (ts.isTypeReferenceNode(node))
       for (const alias of resolveSymbol(node.typeName, checker)?.declarations ?? [])
         if (ts.isTypeAliasDeclaration(alias)) {
