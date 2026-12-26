@@ -870,7 +870,10 @@ export class Methods {
   givesField(type: ClassRef, key: string) {
     const creator = this.creator(type, false) as ts.ConstructorDeclaration;
     const given = (member: ts.ClassElement) =>
-      ts.isPropertyDeclaration(member) && !!member.initializer && member.name.getText() === key;
+      ts.isPropertyDeclaration(member) &&
+      !isStaticMember(member) &&
+      !!member.initializer &&
+      member.name.getText() === key;
     const stored = (statement: ts.Statement) =>
       ((statement as ts.ExpressionStatement).expression as ts.BinaryExpression).left.getText() === 'this.' + key;
     return creator.parent.members.some(given) || creator.body!.statements.some(stored);

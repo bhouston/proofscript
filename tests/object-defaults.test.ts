@@ -125,6 +125,7 @@ describe('a new object as a default', () => {
     ['a read', '', 'return o.y;'],
     ['a read through a local', '', 'const a = o; return a.y;'],
     ['a getter', 'get y2() { return this.y; }', 'return o.y2;'],
+    ['a static member instead', 'static y = 1;', 'return o.y;'],
   ])('rejects %s of a field that the default does not have', async (_, member, body) => {
     const declaration = `export class V { constructor() { this.x = 0; } setY() { this.y = 1; } ${member} }\n`;
     const any = 'result <= 0 || result > 0 || Number.isNaN(result)';
