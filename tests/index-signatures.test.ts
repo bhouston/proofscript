@@ -290,7 +290,8 @@ export function f(${param}): boolean { ${body} }`;
 });
 
 describe('an argument that can be missing', () => {
-  const source = (param: string, body: string, post: string) => `interface User { id: bigint; name: string }
+  const source = (param: string, body: string, post: string) => `import type { int } from '@rattlescript/core';
+interface User { id: bigint; name: string }
 /** @ensures u === undefined ? result === 'none' : result === u.name */
 export function label(u: User | undefined): string { return u === undefined ? 'none' : u.name; }
 /** @ensures s === undefined ? result === 'x' : result === s */
@@ -301,9 +302,14 @@ export function orNull(u: User | null = null): string { return u === null ? 'nul
 export function given(s = 'd'): string { return s; }
 /** @ensures result === u.name */
 export function name(u: User): string { return u.name; }
+/** @requires i >= 0
+ * @ensures result >= 0 */
+export function at(i: int): int { return i; }
+/** @ensures result === x */
+export function field({ x = 'd' }: { x?: string | null }): string | null { return x; }
 /** @ensures ${post} */
 export function f(${param}): string { ${body} }`;
-  const helpers = ['label', 'so', 'orNull', 'given', 'name'];
+  const helpers = ['label', 'so', 'orNull', 'given', 'name', 'at', 'field'];
   const us = 'us: readonly User[]';
   const r = 'r: Record<string, string>';
   test.each([
@@ -314,6 +320,29 @@ export function f(${param}): string { ${body} }`;
     [r, "return Boolean(r.a) ? 'y' : 'n';", "(r.a === undefined || r.a === '') === (result === 'n')"],
     ['', 'return orNull(undefined);', "result === 'null'"],
     ['', 'return given(undefined);', "result === 'd'"],
+    ['', 'return given((undefined));', "result === 'd'"],
+    ['', "return field({ x: undefined }) ?? 'n';", "result === 'd'"],
+    ['', "return field({ x: null }) ?? 'n';", "result === 'n'"],
+    // A call gives a new value each time, so the index is evaluated once.
+    [us, 'return label(us[at(7)]);', "us.length > 0 || result === 'none'"],
+    [us, 'const s = label(us[at(7)]); return s;', "us.length > 0 || result === 'none'"],
+    [`c: boolean, ${r}`, "return so(c ? r.a : 'k');", "result === (c ? (r.a ?? 'x') : 'k')"],
+    [`c: boolean, ${r}`, "return (c ? undefined : r.a) ?? 'k';", "result === (c ? 'k' : (r.a ?? 'k'))"],
+    [r, "return (r.a && 'x') || 'y';", "result === (r.a ? 'x' : 'y')"],
+    [r, "const y: string | undefined = r.a; return y ?? 'x';", "result === (r.a ?? 'x')"],
+    [r, 'const y: string | undefined = r.a; return so(y);', "result === (r.a ?? 'x')"],
+    [
+      `c: boolean, ${r}`,
+      "let y: string | undefined = r.a; if (c) y = r.b; return y ?? 'x';",
+      "result === ((c ? r.b : r.a) ?? 'x')",
+    ],
+    [
+      'r: Record<string, string | null>',
+      "const y = r.a; if (y === null) return 'n'; return so(y);",
+      "result === (r.a === null ? 'n' : (r.a ?? 'x'))",
+    ],
+    // Nothing reads the local.
+    [r, "const y = r.a; return 'k';", "result === 'k'"],
   ])('%s with %s', async (param, body, post) => {
     expect(await check(source(param, body, post))).toEqual({ verified: [...helpers, 'f'], messages: [] });
     expect(await check(source(param, body, `!(${post})`))).toEqual({
@@ -325,6 +354,13 @@ export function f(${param}): string { ${body} }`;
     [us, 'return name(us[0]);', 'Array index out of bounds'],
     [us, 'return orNull(us[0]);', 'Array index out of bounds'],
     [r, 'return given(r.a);', 'r.a can be undefined'],
+    [`c: boolean, ${r}`, "return c ? r.a : 'k';", 'r.a can be undefined'],
+    [`c: boolean, ${r}`, "return given(c ? r.a : 'k');", 'r.a can be undefined'],
+    [r, "return r.a && 'x';", 'r.a can be undefined'],
+    [r, 'const y: string | undefined = r.a; return y;', 'y can be undefined'],
+    [r, "const y: string = r.a; return 'k';", 'r.a can be undefined'],
+    [r, "let y = 'k'; y = r.a; return y;", 'r.a can be undefined'],
+    [us, 'return name(us[at(7)]);', 'Array index out of bounds'],
   ])('%s needs a test before %s', async (param, body, message) => {
     expect(await check(source(param, body, 'true'))).toEqual({ verified: helpers, messages: [message] });
   });
