@@ -35,12 +35,12 @@ The difference matters. A default check fails if any function in the file is uns
 
 In default mode, a file can hold code that RattleScript does not read. The functions beside it are still checked:
 
-| Top-level code without a contract                                                                 | Effect on the check                                                                                                                                              |
-| ------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| A `const`, `let` or `var` with any initializer, such as an object, a regular expression or a call | None. A function that uses its value is an error, except a [constant](#imports-and-exports) that RattleScript can calculate and a [lookup table](#lookup-tables) |
-| An `interface`, a type alias, an enum, or a declaration with `declare`                            | None. A function that uses one that is unsupported is an error                                                                                                   |
-| A [component](#jsx), a function expression or a class expression                                  | Counted as not checked                                                                                                                                           |
-| An unsupported function or class, a namespace, or a statement that runs, such as `register(run)`  | Reported at the code, so the command fails                                                                                                                       |
+| Top-level code without a contract                                                                                                                    | Effect on the check                                                                                                                                              |
+| ---------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A `const`, `let` or `var` with any initializer, such as an object, a regular expression or a call                                                    | None. A function that uses its value is an error, except a [constant](#imports-and-exports) that RattleScript can calculate and a [lookup table](#lookup-tables) |
+| An `interface`, a type alias, an enum, or a declaration with `declare`                                                                               | None. A function that uses one that is unsupported is an error                                                                                                   |
+| A [component](#jsx), a function expression, a class expression or a function with a [parameter of type `never`](#a-check-that-every-case-is-handled) | Counted as not checked                                                                                                                                           |
+| An unsupported function or class, a namespace, or a statement that runs, such as `register(run)`                                                     | Reported at the code, so the command fails                                                                                                                       |
 
 A contract on such code is always an error. In a `.rts` file, every declaration has to be supported.
 
@@ -476,6 +476,35 @@ export function delta(d: 'up' | 'down' | 'left' | 'right'): number {
 - A `switch` without `default` needs no `return` after it if its cases cover every possible value. That is proved from the [listed values of the parameter](#literal-types) and other known facts, not from the TypeScript type. For example, the values of a `Map<string, 0 | 1>` need a `default`.
 - A `break` leaves the `switch`, and a `continue` goes on with the loop around it.
 - A variable declared in one clause cannot be used in another. Declare it before the `switch`.
+
+### A check that every case is handled
+
+The type `never` says that code cannot run. TypeScript decides that from the types, and the checker proves it:
+
+```ts
+type Shape = { kind: 'square'; side: bigint } | { kind: 'circle'; radius: bigint };
+
+function assertNever(value: never): never {
+  throw new Error(`Unexpected ${JSON.stringify(value)}`);
+}
+
+/** @ensures result === (s.kind === 'square' ? s.side : 2n * s.radius) */
+export function width(s: Shape): bigint {
+  switch (s.kind) {
+    case 'square':
+      return s.side;
+    case 'circle':
+      return 2n * s.radius;
+    default:
+      return assertNever(s);
+  }
+}
+```
+
+- The other forms are `const unhandled: never = s`, `s satisfies never`, and `assertNever(s)` without `return` or after `throw`. They work in a `switch`, after an `if` and anywhere else a statement can be.
+- If the statement can run, for example because of a cast, the check reports `Type invariant failed: never`. If it cannot, the rest of its block is not checked.
+- Nothing can call a function with a parameter of type `never`, so it is counted as [not checked](#code-that-is-not-checked) and cannot have a contract.
+- As a part of an expression, as in `a ? b : assertNever(s)`, the call is rejected.
 
 ### Functions that throw
 

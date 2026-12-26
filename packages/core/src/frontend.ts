@@ -76,7 +76,7 @@ import { conversion, mathCall, numberConstant } from './lower-math.js';
 import { switchStatement } from './lower-switch.js';
 import { known, typeTest } from './lower-unknown.js';
 import { refuseFeatures } from './refused-features.js';
-import { recordDeclaration, taggedShape } from './tagged-unions.js';
+import { claimsNever, recordDeclaration, taggedShape, takesNever } from './tagged-unions.js';
 import { fail, findJsx, jsxUnsupported, location, replacesNames, Unsupported } from './unsupported.js';
 import { tableOf } from './constant-tables.js';
 import {
@@ -680,10 +680,16 @@ function attempt(lowering: Lowering, node: ts.TryStatement, scope: Scope): Stmt 
 }
 
 function statement(lowering: Lowering, node: ts.Statement, scope: Scope): Stmt[] {
-  const { checker, returnsVoid, methods } = lowering;
+  const { checker, returnsVoid, methods, unreachable } = lowering;
+  const loc = location(node);
+  const end = unreachable.get(node.parent);
+  if (end && end.pos < node.pos) return [];
+  if (claimsNever(node, checker)) {
+    if (ts.isBlock(node.parent) || ts.isCaseOrDefaultClause(node.parent)) unreachable.set(node.parent, node);
+    return [{ kind: 'assert', expr: { kind: 'literal', value: false, loc }, refinement: 'never', loc }];
+  }
   const own = methods?.statement(lowering, node, scope);
   if (own) return own;
-  const loc = location(node);
   if (ts.isWhileStatement(node)) return whileLoop(lowering, node, scope);
   if (ts.isForStatement(node)) return forLoop(lowering, node, scope);
   if (ts.isForOfStatement(node)) return forOf(lowering, node, scope);
@@ -1265,6 +1271,12 @@ export function lower(
         const params: Param[] = [];
         let callback: string | undefined;
         const callbackContext = ts.isFunctionDeclaration(node) ? genericStep(node, checker) : undefined;
+        const uncallable = !external && !proofOnly(node) && node.parameters.some((p) => takesNever(p, checker));
+        if (uncallable && contracted(node, checker))
+          fail(
+            node,
+            'A function with a parameter of type never cannot have a contract, because no value has that type',
+          );
         if (
           node.typeParameters &&
           !callbackContext &&
@@ -1297,7 +1309,8 @@ export function lower(
           )
             fail(at, `${what} are supported only on parameters of first-order executable functions`);
         };
-        for (const param of node.parameters) {
+        // Its parameters have no meaning, and its body never runs.
+        for (const param of uncallable ? [] : node.parameters) {
           if (isDestructured(param)) {
             firstOrder(param, 'Object patterns');
             const { name, initializer } = param;
@@ -1424,7 +1437,7 @@ export function lower(
         const signature = checker.getSignatureFromDeclaration(node);
         if (!signature) return fail(node, 'Missing function signature');
         const result = checker.getReturnTypeOfSignature(signature);
-        const returnsVoid = (result.flags & ts.TypeFlags.Void) !== 0;
+        const returnsVoid = uncallable || (result.flags & ts.TypeFlags.Void) !== 0;
         const lemma = isLemma(node);
         if (
           lemma &&
@@ -1434,9 +1447,11 @@ export function lower(
         )
           fail(node, 'Expected a lemma with scalar or array parameters and a void return type');
         if (returnsVoid && proofOnly(node) && !lemma) fail(node, 'Specifications require a scalar result');
-        const fields = recordFields(node.type, checker, numericPolicy.defaultSort, fail);
+        const fields = uncallable ? undefined : recordFields(node.type, checker, numericPolicy.defaultSort, fail);
         if (fields && proofOnly(node)) fail(node, 'Record results require an executable function');
-        const arrayResult = arraySort(node.type ?? ts.getJSDocReturnType(node), checker, numericPolicy);
+        const arrayResult = uncallable
+          ? undefined
+          : arraySort(node.type ?? ts.getJSDocReturnType(node), checker, numericPolicy);
         if (arrayResult && (proofOnly(node) || callback))
           fail(node, 'Array results require an executable first-order function');
         if (arrayResult && float64 && !numericPolicy.mixed) fail(node, 'Array results are unsupported in float64 mode');
@@ -1456,6 +1471,7 @@ export function lower(
           declaration: node,
           policy: numericPolicy,
           returnsVoid,
+          ...(uncallable && { uncallable }),
           ...(external && { trusted: external.trusted }),
           preconditions: 0,
           objects,
@@ -1479,7 +1495,7 @@ export function lower(
             body: [],
           },
         });
-        if (!external) checkNames(node);
+        if (!external && !uncallable) checkNames(node);
       }, external);
     }
   // The predicate of each refinement, found where the refinement is declared.
@@ -1528,6 +1544,12 @@ export function lower(
   for (const entry of signatures.values()) {
     // An import that the function uses was already rejected.
     if (unsupported.has(entry.fn.name)) continue;
+    // No checked code calls it, so it is code that this check does not read, like a component.
+    if (entry.uncallable) {
+      unread.add(entry.declaration.getSourceFile());
+      skipped++;
+      continue;
+    }
     attempt(() => {
       owner = entry.fn.name;
       // In TypeScript code the type annotations decide, not the JSDoc types.
@@ -1644,8 +1666,9 @@ export function lower(
       if (!use && unknown && unknown !== written.get(own))
         reject(cls, `A built-in object that the methods use ${mayReplace(unknown)}`);
     });
-  for (const { fn, declaration } of signatures.values()) {
-    if ((!replaced.size && !unknown && !assigned.size) || fn.trusted || unsupported.has(fn.name)) continue;
+  for (const { fn, declaration, uncallable } of signatures.values()) {
+    if ((!replaced.size && !unknown && !assigned.size) || fn.trusted || uncallable || unsupported.has(fn.name))
+      continue;
     attempt(() => {
       owner = fn.name;
       const assignment = assigned.get(fn.name);
@@ -1680,7 +1703,9 @@ export function lower(
     diagnostics.push({ ...location(first), message: 'No functions to verify' });
   return {
     signatures,
-    functions: fatal ? [] : [...signatures.values()].map((s) => s.fn).filter((fn) => !unsupported.has(fn.name)),
+    functions: fatal
+      ? []
+      : [...signatures.values()].flatMap(({ fn, uncallable }) => (uncallable || unsupported.has(fn.name) ? [] : [fn])),
     diagnostics,
     unsupported,
     unmodeled,

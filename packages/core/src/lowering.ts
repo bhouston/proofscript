@@ -175,6 +175,8 @@ export interface ObjectForms {
 export interface Signature {
   policy: Policy;
   returnsVoid: boolean;
+  /** Set for a function with a parameter of type `never`. No value has the type, so nothing can call it, and it is not checked. */
+  uncallable?: true;
   // Set for a function of a package. Its declaration has a contract and no code.
   trusted?: TrustedDeclaration;
   preconditions: number;
@@ -272,6 +274,8 @@ export class Lowering {
   loops = 0;
   /** How many `switch` statements enclose the statement. */
   switches = 0;
+  /** The first statement in a block that the solver has to prove unreachable. The rest of the block needs no meaning. */
+  readonly unreachable = new Map<ts.Node, ts.Statement>();
   /** The value of each `++` or `--` in a loop test, whose update is lowered as a statement before the test. */
   readonly updates = new Map<ts.Expression, Typed>();
   /** Constants whose initializer divides two safe integers, with the divisor. */
