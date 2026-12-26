@@ -330,7 +330,7 @@ export function escapeChar(char: string): string {
 | Functions of a package              | Partial     | Those with [contracts in their type declarations](contracts.md#contracts-of-packages).                                                |
 | Other library calls                 | Unsupported | `Date.now`, `parseInt`, `JSON.parse`, `console.log` and so on.                                                                        |
 | `**`                                | Partial     | On [integer constants](#powers-of-constants), as in `10 ** 8`.                                                                        |
-| `%` on fractions                    | Unsupported | `%` works on `int` and `bigint`.                                                                                                      |
+| `%` on fractions                    | Partial     | Only [`x % 1`](numbers.md#integer-division), as in `x % 1 === 0`. `%` works on `int` and `bigint`.                                    |
 | Bitwise operators                   | Partial     | [On numbers](numbers.md#32-bit-operators). On `bigint`, only [`<<` and `>>` by a literal](numbers.md#bigint-shifts-and-conversions).  |
 
 ### Powers of constants
