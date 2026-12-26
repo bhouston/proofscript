@@ -240,16 +240,24 @@ export function commentAfter(node: ts.Node) {
   return found?.trails ? found : undefined;
 }
 
+// TypeScript reads only the last of several JSDoc comments, except those that define a type or an overload.
+function hiddenType(node: ts.Node, tags: string): string | undefined {
+  const comments = ((node as ts.Node & { jsDoc?: ts.JSDoc[] }).jsDoc ?? []).slice(0, -1);
+  const own = comments.filter(({ tags }) => !tags?.some((t) => /^(typedef|callback|overload)$/.test(t.tagName.text)));
+  const found = typeComment(node, own, tags);
+  return found && `Only the last JSDoc comment before a declaration is read. Put the @${found.tag} in that one`;
+}
+
 // TypeScript attaches a comment to a declaration only if it starts on its own
 // line, so a type after `{` or `;` would be ignored. Find one that belongs to a
 // checked function. Comments directly before a name, a parameter or a cast are attached.
 export function lostSignature(fn: ts.SignatureDeclaration): string | undefined {
   const arrow = ts.isArrowFunction(fn) && ts.isVariableDeclaration(fn.parent);
-  const found = typeComment(
-    fn,
-    commentsAfter(fn, arrow ? fn.parent.parent.parent.pos : fn.pos),
-    'param|arg|argument|returns?' + (arrow || ts.isAccessor(fn) ? '|type' : ''),
-  );
+  const tags = 'param|arg|argument|returns?' + (arrow || ts.isAccessor(fn) ? '|type' : '');
+  const owner = arrow ? fn.parent.parent.parent : fn;
+  const hidden = hiddenType(owner, tags);
+  if (hidden) return hidden;
+  const found = typeComment(fn, commentsAfter(fn, owner.pos), tags);
   if (!found) return;
   const name = (arrow ? (fn.parent as ts.VariableDeclaration) : fn).name?.getText() ?? 'the constructor';
   return 'Put the @' + found.tag + ' comment of ' + name + ' on its own line';
@@ -281,9 +289,8 @@ function uncheckedCast(node: ts.Node): string | undefined {
 }
 
 export function lostStatementType(node: ts.Statement): string | undefined {
-  const comments = (node as ts.Node & { jsDoc?: ts.JSDoc[] }).jsDoc ?? [];
-  if (typeComment(node, comments.slice(0, -1)))
-    return 'TypeScript reads only the last JSDoc comment before a declaration. Put the @type in that one';
+  const hidden = hiddenType(node, 'type');
+  if (hidden) return hidden;
   const found = typeComment(node, commentsAfter(node, node.pos));
   if (!found) return;
   const name = ts.isVariableStatement(node) && node.declarationList.declarations[0]!.name.getText();

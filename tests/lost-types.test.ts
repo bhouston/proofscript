@@ -135,3 +135,81 @@ test('a TypeScript class reports a lost type', async () => {
   expect(await check(code('/** @type {uint8} */'), false, 'ts')).toMatchObject({ messages: [onOwnLine('y')] });
   expect(await check(code(''), false, 'ts')).toMatchObject({ verified: ['A.m'], messages: [] });
 });
+
+const claim = (name: string) => `A cast to ${name} is not checked. Give the value to a const with that @type instead`;
+const last = (tag: string) => `Only the last JSDoc comment before a declaration is read. Put the @${tag} in that one`;
+
+describe.each([true, false])('types that no check covers, isolated: %s', (isolated) => {
+  test.each([
+    ['cast', '{ return /** @type {uint8} */ (x); }', claim('uint8')],
+    ['cast in a local', '{ const y = /** @type {int} */ (x); return y; }', claim('int')],
+    ['imported', "{ return /** @type {import('@rattlescript/core').uint8} */ (x); }", claim('uint8')],
+    ['satisfies', '{ return /** @satisfies {float32} */ (x); }', claim('float32')],
+    ['array', '{ const a = /** @type {uint8[]} */ ([x]); return a[0]; }', claim('uint8')],
+    ['earlier comment', '{\n /** @type {uint8} */\n /** Note. */\n const y = x; return y; }', last('type')],
+  ])('rejects %s', async (_, body, message) => {
+    const { verified, messages } = await check(same(body), isolated);
+    expect(verified).toEqual([]);
+    expect(messages).toContain(message);
+  });
+
+  test('checks the constant that the message suggests', async () => {
+    const body = '{\n /** @type {uint8} */\n const y = 300; return x; }';
+    expect((await check(same(body), isolated)).verified).toEqual([]);
+    expect((await check(same(body.replace('300', '30')), isolated)).verified).toEqual(['same']);
+  });
+
+  test('rejects a type in an earlier comment of a function', async () => {
+    const code = same('{ return x; }');
+    const defines = '/** @callback F\n * @param {uint8} v\n * @returns {uint8} */\n';
+    expect(await check('/** @returns {uint8} */\n' + code, isolated)).toMatchObject({
+      verified: [],
+      messages: [last('returns')],
+    });
+    expect(await check(defines + code, isolated)).toMatchObject({ verified: ['same'], messages: [] });
+  });
+
+  test('rejects a module constant with a type that its value is not checked against', async () => {
+    const code = (type: string) =>
+      `/** @type {${type}} */\nconst K = 300;\n/** @returns {float64}\n * @ensures result === 300 */\nexport function f() { return K; }\n`;
+    expect((await check(code('uint8'), isolated)).verified).toEqual([]);
+    expect(await check(code('number'), isolated)).toMatchObject({ verified: ['f'], messages: [] });
+  });
+
+  test('rejects an imported constant with such a type', async () => {
+    const from = (type: string) => {
+      const name = `k${++index}.js`;
+      writeFileSync(join(dir, name), `/** @type {${type}} */\nexport const K = 300;\n`);
+      return (
+        `import { K } from './${name}';\n` +
+        method('\n /** @type {float64} */\n a = 300;', 'return K;', 'result === 300')
+      );
+    };
+    const { verified, messages } = await check(from('uint8'), isolated);
+    expect(verified).toEqual([]);
+    expect(messages).toEqual([
+      'K is a module constant, and its type uint8 is not checked. Use number, or leave the type out',
+    ]);
+    expect(await check(from('number'), isolated)).toMatchObject({ verified: ['A.m'], messages: [] });
+  });
+
+  test('rejects a read of a getter whose result type is not checked', async () => {
+    const code = (type: string, returns: string, contract = '') =>
+      method(
+        `\n /** @type {${type}} */\n a = 3;\n /** @returns {${returns}}${contract} */\n get g() { return this.a; }`,
+        'return this.g;',
+        'Object.is(result, this.a)',
+      );
+    const { verified, messages } = await check(code('float64', 'uint8'), isolated);
+    expect(verified).toEqual([]);
+    expect(messages).toEqual([
+      'The result type uint8 of getter A.g is not checked, because the getter has no contract. Add one, such as @ensures true, or use number',
+    ]);
+    for (const type of ['uint8', 'float64'])
+      expect(await check(code(type, type), isolated)).toMatchObject({ verified: ['A.m'], messages: [] });
+    const contract = '\n * @ensures true';
+    expect((await check(code('float64', 'uint8', contract), isolated)).messages).toEqual([
+      'Conversion to int requires a safe integer',
+    ]);
+  });
+});
