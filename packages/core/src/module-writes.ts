@@ -486,7 +486,7 @@ export function moduleWrites(file: ts.SourceFile): ModuleWrites {
   // Object.assign, Object.defineProperty and their relatives.
   function reflective(call: ts.CallExpression) {
     const callee = call.expression;
-    const old = ts.isPropertyAccessExpression(callee) && /^__define[GS]etter__$/.test(callee.name.text);
+    const old = isAccess(callee) && /^__define[GS]etter__$/.test(accessKey(callee)?.text ?? '');
     const [object, key, value] = old ? [callee.expression, call.arguments[0]] : call.arguments;
     const name = old ? 'defineProperty' : reflected(call);
     if (!name || !object) return;
