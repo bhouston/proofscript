@@ -451,6 +451,35 @@ export function delta(d: 'up' | 'down' | 'left' | 'right'): number {
 - A `break` leaves the `switch`, and a `continue` goes on with the loop around it.
 - A variable declared in one clause cannot be used in another. Declare it before the `switch`.
 
+### A check that every case is handled
+
+The type `never` says that code cannot run. TypeScript decides that from the types, and the checker proves it:
+
+```ts
+type Shape = { kind: 'square'; side: bigint } | { kind: 'circle'; radius: bigint };
+
+function assertNever(value: never): never {
+  throw new Error(`Unexpected ${JSON.stringify(value)}`);
+}
+
+/** @ensures result === (s.kind === 'square' ? s.side : 2n * s.radius) */
+export function width(s: Shape): bigint {
+  switch (s.kind) {
+    case 'square':
+      return s.side;
+    case 'circle':
+      return 2n * s.radius;
+    default:
+      return assertNever(s);
+  }
+}
+```
+
+- The other forms are `const unhandled: never = s`, `s satisfies never`, and `assertNever(s)` without `return` or after `throw`. They work in a `switch`, after an `if` and anywhere else a statement can be.
+- If the statement can run, for example because of a cast, the check reports `Type invariant failed: never`. If it cannot, the rest of its block is not checked.
+- Nothing can call a function with a parameter of type `never`, so its body is not checked and it cannot have a contract.
+- As a part of an expression, as in `a ? b : assertNever(s)`, the call is rejected.
+
 ### Functions that throw
 
 A `throw` ends the function, so the code after a guard can rely on it. Postconditions describe the result, and hold whenever the function returns.

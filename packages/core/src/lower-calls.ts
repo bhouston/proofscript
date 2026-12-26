@@ -349,6 +349,11 @@ export function functionCall(lowering: Lowering, node: ts.CallExpression, scope:
     return (
       aliasCall(lowering, node, scope, mode) ?? fail(node, 'Only direct calls to verified functions are supported')
     );
+  if (target.uncallable)
+    fail(
+      node,
+      `Write the call of ${target.fn.name} as a statement of its own or after return, so that it can be proved unreachable`,
+    );
   if (target.fn.lemma) {
     if (!use.lemma) fail(node, 'Call a lemma only as a standalone proof statement');
   } else if (target.returnsVoid && !use.statement) fail(node, 'Void functions cannot be used as values');
