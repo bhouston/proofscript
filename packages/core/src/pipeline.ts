@@ -642,7 +642,7 @@ async function checkProgram(
 
 // Choose the classes with contracts, which an ordinary check skips, and rewrite those in TypeScript.
 function classInputs(
-  { program, checker, classFiles, untrusted, globals, parsedSource }: LoadedProgram,
+  { program, checker, classFiles, untrusted, globals, parsedSource, unsetField }: LoadedProgram,
   /** The files of the run. One that only type imports reach is not checked. */
   files: ReadonlySet<string>,
   /** Every file that runs. */
@@ -713,13 +713,25 @@ function classInputs(
   }
   // Rewriting a file can add the files that it imports.
   for (const file of imported) if (!generated.has(file + '.js')) rewrite(file, classFiles.get(file)!);
+  const written = (path: string) => generated.get(path)?.source.fileName ?? path;
   const wrongStore = wrongStores(
     program,
     [...running].flatMap((file) => program.getSourceFile(file) ?? []),
-    (path) => generated.get(path)?.source.fileName ?? path,
+    written,
     (loc) => parsedSource(loc.file)?.original({ ...loc, message: '' }) ?? loc,
   );
-  return { diagnostics, classes: { roots, generated, globals, distrusted, wrongStore } };
+  return {
+    diagnostics,
+    classes: {
+      roots,
+      generated,
+      globals,
+      distrusted,
+      wrongStore,
+      unsetField: (file, ...field) => unsetField?.(written(resolve(file)), ...field),
+      running: [...running, ...generated.keys()],
+    } satisfies ClassInputs,
+  };
 }
 
 // Check classes with the isolated method checker and report positions in the

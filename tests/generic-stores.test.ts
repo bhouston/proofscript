@@ -53,7 +53,7 @@ test.each([
 test('rejects the readers of a field that nothing sets', async () => {
   const result = await check({ 'lamp.ts': lamp('x: number;') });
   expect(result.verified).toEqual(['Lamp.known']);
-  expect(result.messages).toContain('Field x may be undefined, see line 2 of lamp.ts');
+  expect(result.messages).toContain('x can be undefined in a new Lamp');
   const set = await check({ 'lamp.ts': lamp('x: number; constructor() { this.x = 1; }') });
   expect(set.verified).toEqual(all);
 });

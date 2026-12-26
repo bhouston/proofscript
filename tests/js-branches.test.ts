@@ -75,6 +75,7 @@ test.skipIf(!existsSync(math))('follows Vector3 clone and the two-coordinate set
 });
 const example = `
 class Point {
+ x=0;
  /** @param {number} x
   * @param {boolean} [double=true]
   * @param {number} [shift=3]

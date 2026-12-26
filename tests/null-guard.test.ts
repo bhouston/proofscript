@@ -12,6 +12,7 @@ async function check(s: string) {
   return verify([path], { isolated: true, numericMode: 'float64' });
 }
 const timer = `class Timer {
+ value = 0;
  /** @param {number} [time]
   * @requires this.listener === null
   * @ensures Object.is(this.value,time)
@@ -43,6 +44,7 @@ test.each([
   expect((await check(timer.replace(a, b))).diagnostics).toHaveLength(1);
 });
 const nested = `class Action {
+ interpolant = null;
  /** @requires this.interpolant === null
   * @ensures Object.is(this.time,old(this.time))
   */
@@ -70,6 +72,8 @@ test('allows a statement before a null guard', async () => {
 });
 
 const store = `class Store {
+  /** @type {number|null} */
+  item = null;
   /** @param {number} n */
   fill(n) { this.item = n; }
   /** @requires this.item === null

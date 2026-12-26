@@ -7,6 +7,7 @@ import type { ClassInputs } from './load-program.js';
 import { libraryTypes, type Libraries } from './library.js';
 import { hiddenMisfits } from './undone-checks.js';
 import { locate } from './unsupported.js';
+import type { UnsetField } from './early-reads.js';
 import type { WrongStore } from './wrong-stores.js';
 
 const core = '@rattlescript/core';
@@ -135,7 +136,14 @@ export class MethodSources {
     readonly generated?: ClassInputs['generated'],
     /** Why a field of a class can hold a value of another type, from the {@link wrongStores} of an ordinary run. */
     readonly wrongStore?: WrongStore,
+    /** Why a field of a class can have no value in a new object. */
+    readonly unsetField?: UnsetField,
+    /** The paths of the files of the run, which can lead to more files by their imports. */
+    readonly inputs: readonly string[] = [],
   ) {}
+
+  /** The files that the method checker has parsed, for every method. */
+  readonly parsed = new Map<string, ts.SourceFile>();
 
   /** The line in the file that the user wrote, also for the JavaScript form of a TypeScript file. */
   line(file: ts.SourceFile, position: number) {

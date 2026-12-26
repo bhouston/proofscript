@@ -34,7 +34,7 @@ import {
   type Untrusted,
 } from './untrusted.js';
 import { classStandIns, standInForClass, sourceProgram } from './class-types.js';
-import { earlyReads } from './early-reads.js';
+import { earlyReads, type UnsetField } from './early-reads.js';
 import { usedClasses } from './patches.js';
 import { location } from './unsupported.js';
 import type { Diagnostic } from './ir.js';
@@ -52,6 +52,10 @@ export interface ClassInputs {
   distrusted: ReadonlyMap<string, ReadonlySet<string>>;
   /** The stores in all files of that run, since the second pass reads only the classes of a TypeScript file. */
   wrongStore: WrongStore;
+  /** The fields that `new` can leave without a value in that run. */
+  unsetField: UnsetField;
+  /** Every file that runs, and the generated ones. */
+  running: readonly string[];
 }
 
 /** What a caller of {@link loadProgram} needs besides the program itself. */
@@ -210,17 +214,29 @@ function rewriteProgram(
   const sourceHost = { ...host, getSourceFile: read };
   let written: ts.Program | undefined;
   // An ordinary run has looked for these two before it checks its classes.
-  let early: ReturnType<typeof earlyReads> | undefined;
+  let walked: ReturnType<typeof earlyReads> | undefined;
   const readsEarly = (path: string) => {
     written ??= sourceProgram(inputs.files, options, sourceHost);
     const checker = written.getTypeChecker();
     const files = written.getSourceFiles().filter((file) => !file.isDeclarationFile);
-    early ??= earlyReads(files, checker);
+    const { early } = (walked ??= earlyReads(files, checker));
     return written.getSourceFile(path)!.statements.flatMap((node) => {
-      if (!ts.isClassDeclaration(node) || !node.name || !hasContractTag(node) || !early!.size) return [];
-      const used = [node, ...usedClasses(node, checker, files).members.map((m) => m.cls)].find((c) => early!.has(c));
-      return used ? [{ node, problem: early!.get(used)! }] : [];
+      if (!ts.isClassDeclaration(node) || !node.name || !hasContractTag(node) || !early.size) return [];
+      const used = [node, ...usedClasses(node, checker, files).members.map((m) => m.cls)].find((c) => early.has(c));
+      return used ? [{ node, problem: early.get(used)! }] : [];
     });
+  };
+  // The class of a sibling file that only a comment names is not in the program of the inputs.
+  const siblings = new Map<string, UnsetField>();
+  const unsetField: UnsetField = (file, ...field) => {
+    written ??= sourceProgram(inputs.files, options, sourceHost);
+    if (written.getSourceFile(file))
+      return (walked ??= earlyReads(written.getSourceFiles(), written.getTypeChecker())).unset(file, ...field);
+    if (!siblings.has(file)) {
+      const program = sourceProgram([file], options, sourceHost);
+      siblings.set(file, earlyReads(program.getSourceFiles(), program.getTypeChecker()).unset);
+    }
+    return siblings.get(file)!(file, ...field);
   };
   const literalInstance = (path: string, { statements }: ts.SourceFile): Diagnostic | undefined => {
     if (classes || !statements.some((node) => ts.isClassDeclaration(node) && hasContractTag(node))) return;
@@ -253,6 +269,8 @@ function rewriteProgram(
     () => (libs ??= loadContracts(readPacks(), packs).libs),
     classes?.generated,
     classes?.wrongStore,
+    classes?.unsetField ?? unsetField,
+    classes?.running ?? inputs.files,
   );
   // Functions that contracts call by name. Native clauses read only `implies` that way.
   const calls = new Set(native.size ? ['implies'] : []);
@@ -407,9 +425,9 @@ function inspectProgram(
         ...diagnostic(error),
         ...(!error.file && options.configFilePath && { file: options.configFilePath as string }),
       });
-  const early = projected ? new Map() : earlyReads(program.getSourceFiles(), program.getTypeChecker());
-  const untrusted: Untrusted = projected ? new Map() : untrustedStatements(program, overloads, early, indexed);
-  const fields = new Set(early.values());
+  const walked = projected ? undefined : earlyReads(program.getSourceFiles(), program.getTypeChecker());
+  const untrusted: Untrusted = walked ? untrustedStatements(program, overloads, walked.early, indexed) : new Map();
+  const fields = new Set(walked?.early.values());
   // An augmentation changes the types of other files, so every proof may depend on it. A field without a value does not
   // make a type wrong: it only matters where a name leads to its class.
   for (const [node, distrust] of untrusted)
@@ -421,7 +439,7 @@ function inspectProgram(
       const problem = distrust(node.name.getText());
       if (!fields.has(problem)) problems.push(problem);
     }
-  return { problems, untrusted };
+  return { problems, untrusted, unsetField: walked?.unset };
 }
 
 // Read the models of the packs.
@@ -525,7 +543,15 @@ export function loadProgram(paths: string[], config: Settings, request: LoadRequ
           )
           .getTypeChecker()
       : undefined;
-  const { problems, untrusted } = inspectProgram(program, options, ambient, packs, taken, config.projected, indexed);
+  const { problems, untrusted, unsetField } = inspectProgram(
+    program,
+    options,
+    ambient,
+    packs,
+    taken,
+    config.projected,
+    indexed,
+  );
   if (problems.length) return { rejected: [...diagnostics, ...problems] };
   const contracts = loadContracts(packSources, packs);
   diagnostics.push(...contracts.diagnostics);
@@ -550,6 +576,7 @@ export function loadProgram(paths: string[], config: Settings, request: LoadRequ
       .map((source) => source.fileName),
     globals,
     untrusted,
+    unsetField,
     libs: contracts.libs,
     /** The sources of the packs that proofs may use. */
     contracts: contracts.declarations,

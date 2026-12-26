@@ -12,6 +12,7 @@ const file = join(dir, 'Box.js');
 const options = { isolated: true, numericMode: 'float64' } as const;
 const helpers = `
 export class Vector {
+  x = 0;
   /** @param {number} x
    * @writes this.x
    * @ensures Object.is(this.x,x)
@@ -21,6 +22,7 @@ export class Vector {
 /** @invariant this.radius >= 0 */
 export class Sphere {
   constructor(){
+    this.radius = 0;
     /** @type {Vector} */
     this.center = new Vector();
   }
@@ -95,6 +97,8 @@ test('checks an imported invariant before returning to the caller and invalidate
 test('checks receiver invariant even if the explicit postcondition says nothing about it', async () => {
   const shift = `/** @invariant this.lo <= this.hi */
     class Span {
+      lo = 0;
+      hi = 0;
       /** @ensures result === this */
       reset(){this.lo=this.hi;return this;}
     }`;
@@ -116,6 +120,7 @@ test('fork Box3 target sharing mutates either endpoint', async () => {
 });
 test('rejects temporary writes even if restored on return', async () => {
   const text = `class V {
+    x = 0;
     /** @preserves this.x
      * @ensures Object.is(this.x,old(this.x))
      */

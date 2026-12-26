@@ -155,6 +155,7 @@ test.each([
   writeFileSync(
     files.source,
     `export class Point {
+    x = 0;
     /** @param {Point} a
      * @param {Point} b
      * @requires ${requires}

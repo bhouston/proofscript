@@ -12,6 +12,15 @@ async function check(text: string, isolated = true) {
   writeFileSync(path, text);
   return verify([path], { isolated, numericMode: 'float64' });
 }
+/** Check the first files, with the others next to them. */
+async function checkFiles(files: Record<string, string>, checked: string[], isolated = true) {
+  const folder = mkdtempSync(join(directory, 'files-'));
+  for (const [name, text] of Object.entries(files)) writeFileSync(join(folder, name), text);
+  return verify(
+    checked.map((name) => join(folder, name)),
+    { isolated, numericMode: 'float64' },
+  );
+}
 
 type Method = { name?: string; params?: Record<string, string>; requires?: string; body: string };
 const method = ({ name = 'm', params = {}, requires = 'true', body }: Method) => `
@@ -100,6 +109,83 @@ describe('an invariant that reads a field of another object', () => {
       expect(verified).not.toContain(name);
       expect(diagnostics.map(({ message }) => message)).toContain(broken);
     }
+  });
+
+  const middle = `export class Middle {
+  constructor() {
+    /** @type {Inner} */
+    this.q = new Inner();
+    this.w = 0;
+  }
+  get size() { return this.q.n; }
+}
+`;
+  const byGetter = outer({ invariant: 'this.k.size <= 5', value: 'new Middle()' }).replace('{Inner}', '{Middle}');
+  test.each<[string, string]>([
+    ['the innermost object', user({ params: b, body: 'b.n = 100;' })],
+    ['the object with the getter', user({ params: { b: 'Middle' }, body: 'b.q.n = 100;' })],
+  ])('can be broken through a getter of a nested object by a write to %s', async (_, writer) => {
+    const { verified, diagnostics } = await check(inner() + middle + byGetter + writer);
+    expect(verified).not.toContain('User.m');
+    expect(diagnostics.map(({ message }) => message)).toContain(broken);
+  });
+
+  test.each<[string, string]>([
+    ['a class with the same members', 'export class Same { constructor() { this.n = 0; this.other = 0; } }'],
+    ['a class with fewer members', 'export class Same { constructor() { this.n = 0; } }'],
+  ])('can be broken through a parameter of %s', async (_, same) => {
+    const { verified } = await check(inner() + outer() + same + user({ params: { b: 'Same' }, body: 'b.n = 100;' }));
+    expect(verified).not.toContain('User.m');
+  });
+
+  const setter = {
+    invariant: 'this.k.n <= this.max',
+    members: method({ params: v, requires: 'v <= this.max', body: 'this.k.n = v;' }),
+  };
+  test.each<[string, string]>([
+    ['a chained store', 'export function share(o, x) { o.other = x.k = new Inner(); }'],
+    ['a store of another object', 'export function share(o, x) { o.k = x.k; }'],
+    ['a pattern', 'export function share(o, x) { ({ k: o.k } = x); }'],
+    ['a list pattern', 'export function share(o, x) { [o.k] = [x.k]; }'],
+    ['a loop', 'export function share(o, x) { for (o.k of [x.k]); }'],
+    ['a calculated key', 'export function share(o, x) { for (const key in x) o[key] = x[key]; }'],
+    ['a key that a pattern sets', "export function share(o, x) { let i = 0; [i] = ['k']; o[i] = x[i]; }"],
+    ['Object.assign', 'export function share(o, x) { Object.assign(o, x); }'],
+    [
+      'a constructor that returns another object',
+      'const one = {}; class One { constructor() { return one; } }\n' + 'export function share(o) { o.k = new One(); }',
+    ],
+    ['a class outside the program', 'export function share(o, x) { o.k = new Proxy(x.k, {}); }'],
+  ])('is not private to its object after %s', async (_, share) => {
+    const { verified } = await check(inner() + outer(setter) + share);
+    expect(verified).not.toContain('Outer.m');
+  });
+
+  test('stays private after stores of new objects and stores in arrays', async () => {
+    const other = `export function other(o, list) {
+  o.k = new Inner();
+  o.k = null;
+  for (let i = 0; i < 3; i++) list[i] = { ...o };
+}`;
+    expect((await check(inner() + outer(setter) + other)).verified).toEqual(['Outer.m']);
+  });
+
+  const files = {
+    'inner.js': inner(),
+    'outer.js': "import { Inner } from './inner.js';" + outer(setter),
+    'share.js': 'export function share(o, x) { o.k = x.k; }',
+    'user.js':
+      "import { Inner } from './inner.js';\nimport { Outer } from './outer.js';" +
+      user({ params: b, body: 'b.n = 100;' }) +
+      'export const keep = () => new Outer();',
+    'index.js': "export { share } from './share.js';\nexport { Outer } from './outer.js';",
+  };
+  test.each([true, false])('reads all files of the run and their imports (isolated: %s)', async (isolated) => {
+    const names = async (...checked: string[]) => (await checkFiles(files, checked, isolated)).verified;
+    expect(await names('outer.js')).toContain('Outer.m');
+    expect(await names('outer.js', 'share.js')).not.toContain('Outer.m');
+    expect(await names('outer.js', 'index.js')).not.toContain('Outer.m');
+    expect(await names('user.js')).not.toContain('User.m');
   });
 
   test.each<[string, string, string]>([

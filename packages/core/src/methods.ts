@@ -34,7 +34,7 @@ import {
   type TypedPlace,
 } from './field-types.js';
 import { bindingOf, bindingsOf, isGlobal, namesOf } from './scopes.js';
-import { extensionOf, importedScript, relativePath } from './extensions.js';
+import { extensionOf, importedScript, relativePath, javascriptFile } from './extensions.js';
 import { nullableDomain } from './null-guard.js';
 import { integerDomain } from './numeric-refinement.js';
 import { isEnumValue } from './refused-features.js';
@@ -299,20 +299,18 @@ function storedValues(cls: ts.ClassDeclaration, key: string) {
 const returns = (node: ts.Node): boolean =>
   (ts.isReturnStatement(node) && !!node.expression) || !!ts.forEachChild(node, returns);
 
-const copying =
-  /\b(?:assign|definePropert(?:y|ies)|setPrototypeOf|fromEntries|structuredClone|Reflect|Proxy|__proto__)\b/;
-/** Whether code of a file may store in a field, or make an object of a class, without naming the field. */
-function copiesFields(file: ts.SourceFile) {
+const copying = /^(?:assign|definePropert(?:y|ies)|setPrototypeOf|structuredClone|Reflect|Proxy|__proto__)$/;
+/** Whether code of a file may store in fields that it does not name. `position` tells if a calculated key is a number. */
+function copiesFields(file: ts.SourceFile, position: (key: ts.Expression) => boolean) {
   const visit = (node: ts.Node): boolean =>
     (ts.isIdentifier(node) && copying.test(node.text)) ||
-    ts.isSpreadAssignment(node) ||
-    (ts.isBindingElement(node) && !!node.dotDotDotToken) ||
-    ts.isForInStatement(node) ||
-    (ts.isElementAccessExpression(node) && !literalKey(node.argumentExpression) && changed(node)) ||
+    (ts.isElementAccessExpression(node) &&
+      changed(node) &&
+      !ts.isStringLiteralLike(node.argumentExpression) &&
+      !position(node.argumentExpression)) ||
     !!ts.forEachChild(node, visit);
   return visit(file);
 }
-const literalKey = (node: ts.Expression) => ts.isStringLiteralLike(node) || ts.isNumericLiteral(node);
 
 function assigns(node: ts.Node): node is ts.BinaryExpression {
   return ts.isBinaryExpression(node) && storing.has(node.operatorToken.getText());
@@ -613,7 +611,16 @@ export class Methods {
     if (cached) return cached;
     const text = this.checked?.generated?.get(path)?.text ?? ts.sys.readFile(path);
     if (text === undefined) throw new Error('Cannot resolve method dependency ' + path);
-    const source = ts.createSourceFile(path, text, ts.ScriptTarget.ES2022, true, ts.ScriptKind.JS);
+    const source =
+      this.checked?.parsed.get(path) ??
+      ts.createSourceFile(
+        path,
+        text,
+        ts.ScriptTarget.ES2022,
+        true,
+        javascriptFile.test(path) ? ts.ScriptKind.JS : ts.ScriptKind.TS,
+      );
+    this.checked?.parsed.set(path, source);
     if ((source as ts.SourceFile & { parseDiagnostics: readonly ts.Diagnostic[] }).parseDiagnostics.length)
       throw new Error('Invalid JavaScript in ' + path);
     moduleWrites(source);
@@ -956,10 +963,10 @@ export class Methods {
       .every((file) => this.roots.includes(file) || (files.size === 1 && files.has(file)));
   }
 
-  /** The classes with an invariant in the files that are read. */
+  /** The classes with an invariant in the files of the run. */
   withInvariants() {
-    const files = new Map([...this.roots, ...this.files.values()].map((file) => [resolve(file.fileName), file]));
-    return [...files.values()]
+    return this.program()
+      .filter((file) => javascriptFile.test(file.fileName))
       .flatMap((file) => file.statements.filter(ts.isClassDeclaration))
       .filter((cls) => cls.name && classInvariants(cls).length);
   }
@@ -997,7 +1004,7 @@ export class Methods {
       if (ts.isPropertyAccessExpression(node)) this.dataKeys(node.name.text, seen);
       ts.forEachChild(node, visit);
     };
-    for (const file of [...this.roots, ...this.files.values()])
+    for (const file of this.program())
       for (const cls of file.statements.filter(ts.isClassDeclaration))
         for (const member of cls.members)
           if (ts.isGetAccessor(member) && memberKey(member.name) === key && member.body) visit(member.body);
@@ -1009,14 +1016,77 @@ export class Methods {
    * in a field of this name has to be `= new C()` or `= null`, on any object in the files that are read.
    */
   ownsField(cls: ts.ClassDeclaration, key: string) {
-    const files = new Set([...this.lineage(cls).map((c) => c.getSourceFile()), ...this.roots]);
-    if (!cls.name || ![...this.chain(cls)].some((c) => storedValues(c, key).length)) return false;
-    return [...files].every(
-      (file) =>
-        !copiesFields(file) &&
-        fieldChanges(file).every(({ key: name, node }) => name !== key || this.makes(node, file)),
+    if (![...this.chain(cls)].some((c) => storedValues(c, key).length)) return false;
+    let owned = this.owned.get(key);
+    if (owned === undefined) {
+      const generated = this.checked?.generated;
+      owned = this.program()
+        // The code of a TypeScript file is in the file itself. The generated one has the names of its classes.
+        .filter((file) => !generated?.has(resolve(file.fileName)))
+        .every((file) => {
+          const form = resolve(file.fileName) + '.js';
+          const names = generated?.has(form) ? this.consult(() => this.load(form)) : file;
+          return (
+            !copiesFields(file, (index) => this.isIndex(index)) &&
+            fieldChanges(file).every(({ key: name, node }) => name !== key || this.makes(node, names))
+          );
+        });
+      this.owned.set(key, owned);
+    }
+    return owned;
+  }
+  private readonly owned = new Map<string, boolean>();
+
+  /** Whether a calculated key is certainly a number, such as a loop counter. */
+  private isIndex(node: ts.Expression, seen: readonly ts.Node[] = []): boolean {
+    if (ts.isNumericLiteral(node) || ts.isPostfixUnaryExpression(node)) return true;
+    if (ts.isPrefixUnaryExpression(node)) return node.operator !== ts.SyntaxKind.ExclamationToken;
+    if (ts.isParenthesizedExpression(node)) return this.isIndex(node.expression, seen);
+    if (ts.isBinaryExpression(node)) {
+      const operator = node.operatorToken.getText();
+      if (operator === '+') return this.isIndex(node.left, seen) && this.isIndex(node.right, seen);
+      return /^(?:[-*/%|&^]|\*\*|<<|>>>?)$/.test(operator);
+    }
+    const name = ts.isIdentifier(node) && bindingOf(node);
+    if (!name) return false;
+    if (seen.includes(name)) return true;
+    const { parent } = name;
+    const type = (ts.isParameter(parent) || ts.isVariableDeclaration(parent)) && declaredType(parent);
+    if (type) return this.numeric(type);
+    if (!ts.isVariableDeclaration(parent) || !parent.initializer) return false;
+    const isIndex = (value: ts.Expression) => this.isIndex(value, [...seen, name]);
+    return (
+      isIndex(parent.initializer) &&
+      namesOf(name.getSourceFile())
+        .get(name.text)!
+        .filter((use) => use !== name && changed(use))
+        .every(
+          ({ parent: change }) =>
+            ts.isPrefixUnaryExpression(change) ||
+            ts.isPostfixUnaryExpression(change) ||
+            (assigns(change) && isIndex(change.right)),
+        )
     );
   }
+
+  /** The files of the run, with those that they import. */
+  private program() {
+    if (this.all) return this.all;
+    const all = new Map(this.roots.map((file) => [resolve(file.fileName), file]));
+    const add = (path?: string) => {
+      if (!path || all.has(path)) return;
+      // A file that is missing or has a syntax error does not run.
+      const file = this.known(() => this.consult(() => this.load(path)));
+      if (file) all.set(path, file);
+    };
+    for (const path of this.checked?.inputs ?? []) add(resolve(path));
+    // The loop also reaches the files that it adds.
+    for (const file of all.values())
+      for (const { fileName } of ts.preProcessFile(file.text).importedFiles)
+        add(importedScript(file.fileName, fileName));
+    return (this.all = [...all.values()]);
+  }
+  private all?: ts.SourceFile[];
 
   /** Whether a place that changes a field stores a new object of a class there, or null. */
   private makes(node: ts.Node, file: ts.SourceFile): boolean {
@@ -1037,7 +1107,8 @@ export class Methods {
       // `this.k = o.k = new C()` stores one object twice.
       const stored = ts.findAncestor(v, (node) => node === value || assigns(node))!;
       if (!ts.isNewExpression(v) || !ts.isIdentifier(v.expression) || assigns(stored)) return false;
-      const cls = this.classDeclaration({ file, name: v.expression.text });
+      const { text } = v.expression;
+      const cls = this.known(() => this.consult(() => this.classDeclaration({ file, name: text })));
       // A constructor can return another object.
       return (
         !!cls && ![...this.chain(cls)].some((c) => c.members.some((m) => ts.isConstructorDeclaration(m) && returns(m)))
@@ -1235,6 +1306,8 @@ export class Methods {
         ts.isNewExpression(node) && ts.isIdentifier(node.expression)
           ? { file: node.getSourceFile(), name: node.expression.text }
           : namedType(declared);
+      const problem = type && this.unset(type, key);
+      if (problem) throw new Error(problem);
       const plain = ts.isObjectLiteralExpression(node)
         ? // A spread copies values. A computed key or a prototype may add an accessor.
           node.properties.every(
@@ -1472,6 +1545,12 @@ export class Methods {
       x === y ||
       (x.name?.text === y.name?.text && resolve(x.getSourceFile().fileName) === resolve(y.getSourceFile().fileName))
     );
+  }
+
+  /** Why a field can have no value in a new object, although its type does not say so. */
+  unset(type: ClassRef, key: string) {
+    const cls = this.classDeclaration(type);
+    return cls && this.checked?.unsetField?.(cls.getSourceFile().fileName, cls.name!.text, key);
   }
 
   // A field holds null or undefined only if its declaration says so.

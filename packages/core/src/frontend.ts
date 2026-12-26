@@ -165,7 +165,7 @@ import type { Diagnostic, Expr, Fn, Location, Nullable, Param, Shape, Sort, Stmt
 import { libraryTypes, platformFile, type Libraries } from './library.js';
 // oxlint-disable-next-line import/no-cycle -- the verifier stages call each other; breaking the cycle needs a redesign
 import { importProblem, type LibraryImport, type LibraryImports, type LibraryUse } from './library-imports.js';
-import { literalDeclaration, topLevel, type Untrusted } from './untrusted.js';
+import { inTypeQuery, literalDeclaration, topLevel, type Untrusted } from './untrusted.js';
 import { checkVars, isModule } from './var-scope.js';
 import { basename } from 'node:path';
 import { classChain } from './class-fields.js';
@@ -1218,6 +1218,10 @@ export function lower(
   const files = new Set(sources);
   // The files behind type imports. They are not checked, but their types are read.
   const types = library?.types ?? [];
+  const noTypeError = (d: ts.Declaration) => {
+    const problem = sources.includes(d.getSourceFile()) ? undefined : library?.typeProblem(d);
+    if (problem) fail(d, problem);
+  };
   // Every name of a module that a function uses must lead to a checked declaration or to one of a package. The types
   // that it uses can name others.
   function checkNames(node: ts.Node, seen = new Set<ts.Node>()): void {
@@ -1233,14 +1237,15 @@ export function lower(
       // The type has the members of each declaration of an interface.
       const all = ts.isInterfaceDeclaration(d) ? checker.getSymbolAtLocation(d.name)!.declarations! : [d];
       all.forEach((one) => seen.add(one));
-      for (const part of cls ? classChain(d, checker) : all) {
-        const problem = sources.includes(part.getSourceFile()) ? undefined : library?.typeProblem(part);
-        if (problem) fail(part, problem);
-      }
+      (cls ? classChain(d, checker) : all).forEach(noTypeError);
       // The methods of a class do not matter to a function that reads its fields.
       for (const part of cls ? classFieldTypes(d, checker) : all) checkNames(part, seen);
     };
     const use = importUse(node, [...sources, ...types], checker);
+    if (inTypeQuery(node))
+      for (const d of (use ? use.symbol : resolveSymbol(node, checker))?.declarations ?? [])
+        // The declaration of a name in a pattern does not have its value.
+        if (!ts.isSourceFile(d) && !d.getSourceFile().isDeclarationFile) noTypeError(topLevel(d) as ts.Declaration);
     const type = ts.isPartOfTypeNode(use?.node ?? node);
     if (!use) {
       const symbol = resolveSymbol(node, checker);
@@ -1294,7 +1299,8 @@ export function lower(
     }
     const name = declaration && names.get(declaration);
     if (!name)
-      return declaration && constants.has(declaration)
+      // `typeof limit` as a type only reads the type.
+      return declaration && (constants.has(declaration) || inTypeQuery(node))
         ? undefined
         : fail(use.node, moduleValue(use.node.getText(), declaration, true, checker, constants));
     if (use.node !== node) names.set(use.node as ts.PropertyAccessExpression, name);
