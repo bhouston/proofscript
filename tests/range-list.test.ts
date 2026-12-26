@@ -91,3 +91,37 @@ test('an empty range list precondition is diagnosed', async () => {
   const report = await check(append.replace('this.list.length < 4294967295', ''));
   expect(report.diagnostics[0]?.message).toBe('Expected one contract argument');
 });
+
+test('a contract can name a getter that returns the field', async () => {
+  const members = (getter: string) => `class Queue {
+  constructor(){
+    /** @type {Array<{start: number, count: number}>} */
+    this.items=[];
+    /** @type {Array<{start: number, count: number}>} */
+    this.others=[];
+    this.n=0;
+  }
+  ${getter}`;
+  const returns = 'get list(){return this.items;}';
+  for (const source of [append, clear]) {
+    const through = source.replace('class Queue {', members(returns));
+    const name = source === append ? 'Queue.add' : 'Queue.clear';
+    expect(await check(through)).toEqual({ verified: [name], diagnostics: [] });
+    // The body uses the field that the getter returns, or another one.
+    const body = /(\{)this\.list(?=[^{}]*[{;])/;
+    expect((await check(through.replace(body, '$1this.items'))).verified).toEqual([name]);
+    expect(
+      (await check(through.replace(returns, 'get list(){return this.others;}').replace(body, '$1this.items'))).verified,
+    ).toEqual([]);
+    for (const getter of [
+      'return this.n>0?this.items:this.others;',
+      'this.n=1;return this.items;',
+      'return this.list;',
+    ])
+      expect((await check(source.replace('class Queue {', members(`get list(){${getter}}`)))).verified).toEqual([]);
+  }
+  const swapped = append
+    .replace('{start,count}', '{start:count,count:start}')
+    .replace('class Queue {', members(returns));
+  expect((await check(swapped)).diagnostics[0]?.message).toBe('Postcondition failed');
+});

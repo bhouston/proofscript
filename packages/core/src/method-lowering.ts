@@ -263,6 +263,8 @@ function lowerWith(
   const replaced = new Set<string>();
   /** The fields without a type that a precondition says are null. */
   const absent = new Map<string, ts.Node>();
+  /** The classes of the objects that the checked method makes for omitted arguments. */
+  const newDefaults: ClassRef[] = [];
   let readsCell: ts.Node | undefined;
   let storesCell: ts.Node | undefined;
   let resizes: ts.Node | undefined;
@@ -369,6 +371,16 @@ function lowerWith(
     return id;
   }
 
+  /** Gives `this.items` for `this.list` if the class has `get list() { return this.items; }`. */
+  const storedIn = (type: ClassRef) => (path: string) => {
+    const name = /^this\.(\w+)$/.exec(path)?.[1];
+    const only = name && methods.accessor(type, name)?.body?.statements[0];
+    const value = only && ts.isReturnStatement(only) ? only.expression : undefined;
+    return value && ts.isPropertyAccessExpression(value) && value.expression.kind === ts.SyntaxKind.ThisKeyword
+      ? value.getText()
+      : path;
+  };
+
   /** What the invariants of a class say about sequences. */
   function classSequences(type: ClassRef) {
     if (!methods.invariants(type).some(({ comment }) => sequenceClause.test(String(comment)))) return;
@@ -432,6 +444,9 @@ function lowerWith(
     if (ts.isAccessor(root) && object.object!.path !== 'this' && !cls.record && !methods.dataField(cls, key))
       fail(node, 'Expected a class without a base class that declares ' + key);
     if (cls.record && !cls.record.has(key)) fail(node, 'Undeclared numeric record field ' + key);
+    // No caller has to show that the object of an omitted argument has the field.
+    if (newDefaults.some((type) => methods.sameType(type, cls)) && !methods.givesField(cls, key))
+      fail(node, `The default new ${cls.name}() has no field ${key}`);
     const annotation = methods.fieldTypeNode(cls, key);
     if (annotation && ts.isTypeLiteralNode(annotation)) {
       const record = methods.field(cls, key);
@@ -528,7 +543,7 @@ function lowerWith(
     const callee = ts.isCallExpression(value) ? value.expression : value;
     if (callee !== value && ts.isIdentifier(callee)) {
       const cls = { file: value.getSourceFile(), name: callee.text };
-      const { fn } = methods.helper(cls);
+      const fn = methods.helper(cls);
       return returnType(fn) ? annotated(fn)?.declared : resultOf(cls, fn, ...original(fn));
     }
     if (!ts.isPropertyAccessExpression(callee)) return;
@@ -633,8 +648,11 @@ function lowerWith(
       // A call records what the default reads. The method itself can be called without the argument too.
       if (readsField && !expanded)
         accesses.push({ root: 'this', key: (fallback as ts.PropertyAccessExpression).name.text, kind: 'read' });
-      if (fallback && !scalarDefault(param) && !readsField && !(declared?.array && isEmptyArray(fallback)))
+      const created = declared?.type && !declared.union && methods.freshDefault(param);
+      const fresh = !!created && methods.sameType(created, declared.type!);
+      if (fallback && !scalarDefault(param) && !readsField && !fresh && !(declared?.array && isEmptyArray(fallback)))
         fail(param, 'Unsupported parameter default');
+      if (fresh && !expanded) newDefaults.push(created);
       const name = param.name.getText();
       if (declared?.sort === 'object') objects.set(name, { ...reference(declared), path: name });
       params.push({
@@ -697,7 +715,7 @@ function lowerWith(
     const counters = new Map<ts.Symbol, number>();
     const counterValue = (node: ts.Node) =>
       ts.isIdentifier(node) ? counters.get(checker.getSymbolAtLocation(node)!) : undefined;
-    const sequences = sequencePaths(declaration.body!, checker);
+    const sequences = sequencePaths(declaration.body!, checker, storedIn(type));
     let temporaries = 0;
 
     /** The type of a field, which the method then uses. */
@@ -1159,7 +1177,10 @@ function lowerWith(
     }
 
     /** The class of `new C(...)` or `new this.constructor(...)`. */
-    function made({ expression: callee }: ts.NewExpression): ClassRef | undefined {
+    function made(node: ts.NewExpression): ClassRef | undefined {
+      const { expression: callee, parent } = node;
+      // The checker of this file does not know the names in a default of another one.
+      if (ts.isParameter(parent) && parent.initializer === node) return methods.freshDefault(parent);
       if (callee.getText() === 'this.constructor') return self.object!.type;
       const binding = ts.isIdentifier(callee) && checker.getSymbolAtLocation(callee)?.declarations?.[0];
       if (
@@ -1169,7 +1190,7 @@ function lowerWith(
         return { file, name: callee.getText() };
     }
 
-    /** The callee is a method of an object, a class, or a function with a single return. */
+    /** The callee is a method of an object, a class, or a top-level function. */
     function call(
       lowering: Lowering,
       node: ts.CallExpression | ts.NewExpression,
@@ -1202,7 +1223,7 @@ function lowerWith(
       const target = created
         ? methods.creator(created, !ts.isIdentifier(callee))
         : ts.isIdentifier(callee)
-          ? methods.helper(cls).fn
+          ? methods.helper(cls)
           : methods.method(cls, callee.name.text, true);
       if (target === root) fail(node, 'Recursive method call');
       const before = lowered.find((body) => body.method === target);

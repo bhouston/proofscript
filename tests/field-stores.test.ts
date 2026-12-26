@@ -271,6 +271,111 @@ test.each([
   expect(await check(undone(body))).toEqual({ verified: ['Lamp.read'], messages: [] });
 });
 
+/** The verified methods of an ordinary run, and what it says about fields. */
+async function run(files: Record<string, string>) {
+  const folder = join(dir, String(++index));
+  mkdirSync(folder);
+  for (const [name, text] of Object.entries(files)) writeFileSync(join(folder, name), text);
+  const { verified, diagnostics } = await verify([join(folder, Object.keys(files)[0]!)]);
+  return { verified, messages: diagnostics.map((d) => d.message).filter((message) => message.startsWith('Field ')) };
+}
+const typed = `export class Point {
+  x: number = 0;
+  y: number = 0;
+  /** @ensures result === true */
+  known(): boolean { return this.x > 0 || this.x <= 0 || Number.isNaN(this.x); }
+  /** @ensures Object.is(result, this.y) */
+  second(): number { return this.y; }
+}
+`;
+const inLine = (place: string) => [
+  expect.stringMatching(new RegExp(`^Field x is given a value of another type in line ${place}: `)),
+];
+
+// The methods of a TypeScript file are read apart from its other code.
+test.each([
+  "function store(p: Point) { p.x = 'a'; }",
+  "const store = (p: Point) => { p.x += 'a'; };",
+  "const p = new Point(); p.x = 'a';",
+  "function store(p: Point) { p.x! = 'a'; }",
+  "function store(p: Point) { p['x'] = 'a'; }",
+  "function store(p: Point, key: 'x') { p[key] = 'a'; }",
+  "function store(p: Point) { [p.x] = ['a']; }",
+  'function store(p: Point) { const o = { a: 1 }; p.x = o.b; }',
+  "function store(p: Point) { p.x = 'a' as number; }",
+  "function store(p: Point) { const v: number = 'a'; p.x = v; }",
+  'function store(p: Point) { delete p.x; }',
+  'function store(p: Point, v?: number) { p.x = v; }',
+  "function store(p: { x: number }) { p.x = 'a'; }",
+  "function store<T extends Point>(p: T) { p.x = 'a'; }",
+  "function store(p: Point | null) { if (p) p.x = 'a'; }",
+  "class Pixel extends Point { store() { this.x = 'a'; } }",
+  "function store(p: Readonly<Point>) { p.x = 'a'; }",
+  "class Pixel extends Point { x: string = 'a'; }",
+  "function store(p: Point) { /* @ts-ignore */ p.x = 'a'; }",
+  'class Box { g: number | null = 1; }\nfunction store(p: Point, b: Box, f: () => void) { if (b.g !== null) { f(); p.x = b.g; } }',
+])('rejects the readers of a field in a TypeScript file with this code: %s', async (code) => {
+  const { verified, messages } = await run({ 'main.ts': `${typed}${code}\n` });
+  expect(verified).toEqual(['Point.second']);
+  expect(messages).toEqual(inLine('\\d+ of main\\.ts'));
+});
+
+test.each([
+  'function store(p: Point) { p.x = 1; p.x++; }',
+  "class Name { x: string = 'a'; }\nfunction store(n: Name) { n.x = 1; }",
+  "class Name { z: number = 0; }\nfunction store(n: Name, key: 'z') { n[key] = 'a'; }",
+  'function store(p: Point) { const s: string = 1; p.x = 1; }',
+  // A point does not have the shape of these.
+  "function store(p: { x: number; far: number }) { p.x = 'a'; }",
+  'function store(p: { x: string }) { p.x = 1; }',
+  // The class of the object is unknown, and a cast is trusted.
+  'function store(p: any, v: string) { p.x = v; }',
+  "function store(p: Point) { p.x = 'a' as any; }",
+  'class Box { g: number | null = 1; }\nfunction store(p: Point, b: Box, f: () => void) { const { g } = b; if (g !== null) { f(); p.x = g; } }',
+])('keeps the readers of a field in a TypeScript file with this code: %s', async (code) => {
+  const { verified, messages } = await run({ 'main.ts': `${typed}${code}\n` });
+  expect(verified).toEqual(['Point.known', 'Point.second']);
+  expect(messages).toEqual([]);
+});
+
+test.each([
+  ['store.ts', "import type { Point } from './main.js';\nexport function store(p: Point) { p.x = VALUE; }"],
+  [
+    'store.ts',
+    "// @ts-nocheck\nimport { Point } from './main.js';\nexport const store = (p: Point) => { p.x = VALUE; };",
+  ],
+  ['store.js', "/** @param {import('./main.js').Point} p */\nexport function store(p) { p.x = VALUE; }"],
+])('finds a store in another file, %s: %s', async (name, code) => {
+  const files = (value: string) => ({
+    'main.ts': `import { store } from './store.js';\n${typed}export const run = () => store(new Point());\n`,
+    [name]: code.replace('VALUE', value),
+  });
+  const { verified, messages } = await run(files("'a'"));
+  expect(verified).toEqual(['Point.second']);
+  expect(messages).toEqual(inLine(`\\d of ${name}`));
+  expect(await run(files('1'))).toEqual({ verified: ['Point.known', 'Point.second'], messages: [] });
+});
+
+test('finds a store in a field of an imported class in a third file', async () => {
+  const files = (value: string) => ({
+    'main.ts': `import { Point } from './point.js';
+import { store } from './store.js';
+export class Lamp {
+  at: Point = new Point();
+  /** @ensures result === true */
+  known(): boolean { return this.at.x > 0 || this.at.x <= 0 || Number.isNaN(this.at.x); }
+}
+export const run = (lamp: Lamp) => store(lamp.at);
+`,
+    'point.ts': 'export class Point { x: number = 0; }\n',
+    'store.ts': `import { Point } from './point.js';\nexport function store(p: Point) { p.x = ${value}; }\n`,
+  });
+  const { verified, messages } = await run(files("'a'"));
+  expect(verified).toEqual([]);
+  expect(messages).toEqual(inLine('2 of store\\.ts'));
+  expect((await run(files('1'))).verified).toEqual(['Lamp.known']);
+});
+
 const constants = {
   'constants.js': "export const Once = 1;\nexport const Repeat = -1;\nexport const Name = 'a';\n",
   'one.js': 'export class One {}\nexport const Once = 1;\n/** @typedef {number} Index */\n',

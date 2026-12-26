@@ -337,16 +337,19 @@ const checked = (body: string) => `/**
 export function root(n) { ${body} }
 `;
 
-test('isolated functions and methods can throw, and a method cannot call every function that throws', async () => {
+test('isolated functions and methods can throw, and a method can call a function that throws', async () => {
   const throwing = `if (!(n >= 0)) throw new RangeError('n ' + n); return n;`;
   const ok = await check(checked(throwing), { isolated: true }, '.js');
   expect(ok).toEqual({ verified: ['root'], mayThrow: ['root'], messages: [] });
   const wrong = await check(checked(throwing.replace('0', '-1')), { isolated: true }, '.js');
   expect(wrong).toMatchObject({ verified: [], messages: ['Postcondition failed'] });
   const cases = [
-    ['return root(n);', 'Expected a pure single-return helper: root'],
-    ['this.count = -1; const m = root(n); this.count = 0; return m;', 'Expected a pure single-return helper: root'],
-    ['this.count = -1; const m = via(n); this.count = 0; return m;', 'Expected a pure single-return helper: via'],
+    ['return root(n);', undefined],
+    ['this.count = -1; const m = root(n); this.count = 0; return m;', undefined],
+    ['this.count = -1; const m = via(n); this.count = 0; return m;', undefined],
+    ['return Math.max(root(n), 0);', undefined],
+    ['this.count = root(n) + 1; return 1;', 'This statement does more after the call of root'],
+    ['const m = root(n); return m - 1;', 'Postcondition failed'],
   ] as const;
   const via = '\n/** @param {number} n @returns {number} */\nfunction via(n) { return root(n); }\n';
   const modes = [{}, { numericMode: 'float64' }, { numericMode: 'safe-integer' }] as const;
@@ -360,9 +363,36 @@ test('isolated functions and methods can throw, and a method cannot call every f
         options,
         '.js',
       );
-      expect(report.verified).not.toContain('Counter.next');
-      expect(report.messages).toContain(message);
+      if (message) {
+        expect(report.verified).not.toContain('Counter.next');
+        expect(report.messages).toContainEqual(expect.stringContaining(message));
+      } else {
+        expect(report.verified).toContain('Counter.next');
+        expect(report.mayThrow).toContain('Counter.next');
+      }
     }
+});
+
+test('the invariant of a class holds where a function that a method calls throws', async () => {
+  const source = (body: string) => `${checked('if (!(n >= 0)) throw new RangeError(); return n;')}
+/** @invariant this.count >= 0 */
+export class Counter {
+  constructor() { this.count = 0; }
+  ${checked(body).replace('export function root', 'next')}
+}`;
+  const kept = await check(
+    source('const m = root(n); this.count = -1; this.count = 0; return m;'),
+    { isolated: true },
+    '.js',
+  );
+  expect(kept.verified).toContain('Counter.next');
+  const broken = await check(
+    source('this.count = -1; const m = root(n); this.count = 0; return m;'),
+    { isolated: true },
+    '.js',
+  );
+  expect(broken.verified).not.toContain('Counter.next');
+  expect(broken.messages).toEqual(['The class invariant of Counter can be broken where this throws']);
 });
 
 test('evidence, review and linear proofs cover functions that throw', async () => {

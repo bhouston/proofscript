@@ -49,16 +49,17 @@ export interface FloatTerm {
 }
 
 /**
- * A value that is `z` if it is valid, and NaN if it is not. It is never -0. If `z` can pass 2^53, the value is `z` after
- * one rounding, so it compares with a safe integer as `z` does. See `Sum`.
+ * A value that is `z` if it is valid, and NaN if it is not. It is -0 only where `minusZero` holds. If `z` can pass
+ * 2^53, the value is `z` after one rounding, so it compares with a safe integer as `z` does. See `Sum`.
  */
 export interface Whole {
   valid: Bool;
   z: Arith;
   /** The largest size of `z`. */
   limit: number;
+  minusZero?: Bool;
 }
-/** What is known without an assumption: a value of this kind, a literal or a safe integer, which can also be -0. */
+/** What is known without an assumption: a value of this kind, a literal or a safe integer. */
 export function wholeOf(x: FloatTerm): Whole | undefined {
   if (x.whole) return x.whole;
   const { ctx } = x.z;
@@ -68,9 +69,9 @@ export function wholeOf(x: FloatTerm): Whole | undefined {
     return Number.isSafeInteger(literal) && !Object.is(literal, -0)
       ? { valid, z: ctx.Int.val(literal), limit: Math.abs(literal) }
       : undefined;
-  return x.integer && { valid, z: x.integer.z, limit: Number.MAX_SAFE_INTEGER };
+  if (x.integer) return { valid, z: x.integer.z, limit: Number.MAX_SAFE_INTEGER, minusZero: x.integer.negativeZero };
 }
-export function fromWhole(whole: Whole): FloatTerm {
+export function fromWhole(whole: Omit<Whole, 'minusZero'>): FloatTerm {
   const { valid, z } = whole;
   const { ctx } = z;
   const value = ctx.If(valid, promote(z), ctx.Float.NaN(ctx.Float.sort64()));

@@ -584,7 +584,7 @@ describe('the engine rejects IR that no lowering produces', () => {
       return diagnostics.map(({ message }) => message);
     };
     expect(await verdict([self, f])).toContain('Recursion through g is unsupported');
-    expect(await verdict([{ ...self, decreases: undefined }, f])).toContain('Recursive call to g requires decreases');
+    expect(await verdict([{ ...self, decreases: undefined }, f])).toContain('Recursion through g is unsupported');
   });
 
   test('an expanded callback still owes its growth obligation', async () => {
@@ -2020,7 +2020,7 @@ class Model {
     ],
     [
       'cannot be made by its own constructor',
-      'requires decreases',
+      'Recursion through Cell.constructor is unsupported',
       N + 'true',
       'return new Cell().n;',
       'constructor() { this.n = 1; this.k = new Cell().n; }',
@@ -2209,6 +2209,9 @@ class Model {
   const P = '@returns {Point}\n@ensures ';
   const loop = 'for (let i = 0; i < 3; i++) { invariant(i >= 0 && i <= 3 && temp.x === 1); this.size = i; }';
 
+  // The shape of Ray.distanceSqToPoint in Three.js.
+  const again = (second: string) => `const x = temp.set(p.x).x; if (x < 0) return 0; ${second} return temp.x;`;
+
   test.each([
     ['keeps what the method writes', N + 'result === 3', 'temp.set(3); return temp.x;'],
     ['is none of the other objects', B + '!result', 'return temp === this.at || p === temp || temp === other;'],
@@ -2221,6 +2224,16 @@ class Model {
     ['is the same one in a called method', N + 'result === 4', 'temp.set(9); return this.twice(temp);'],
     ['can be read in a loop', N + 'result === 1', `temp.x = 1; ${loop} return temp.x;`],
     ['can hold constants', N + 'result === 1001', 'return axis.x + axis.y;'],
+    [
+      'can be written again after an early return',
+      N + 'p.x < 0 ? result === 0 : Object.is(result, this.at.x)',
+      again('temp.set(this.at.x);'),
+    ],
+    [
+      'can be written first after an early return',
+      N + 'result === 1 || test',
+      'if (test) return 0; temp.x = 1; return temp.x;',
+    ],
     ['need not be the result', P + 'result === p', 'let q = temp.set(1); q = p; return q;'],
   ])('%s', async (_, contract, body) => {
     expect(await check(source(contract, body), 'Model.use')).toBeUndefined();
@@ -2251,6 +2264,24 @@ class Model {
       'Postcondition failed',
       N + 'result === 9',
       'temp.x = 9; this.twice(p); return temp.x;',
+    ],
+    [
+      'keeps the first write if there is no second one',
+      'Postcondition failed',
+      N + 'p.x < 0 ? result === 0 : Object.is(result, this.at.x)',
+      again(''),
+    ],
+    [
+      'is not written on a path after an early return',
+      'The field x can have no value here',
+      N + 'true',
+      'if (this.size < 0) return 0; if (test) temp.x = 1; return temp.x;',
+    ],
+    [
+      'gets nothing from the path that returns',
+      'The field x can have no value here',
+      N + 'true',
+      'if (test) { temp.x = 1; return temp.x; } return temp.x;',
     ],
     [
       'cannot be the result',
@@ -2307,7 +2338,7 @@ test('a callee that calls itself is rejected', async () => {
   /** @return {void} */`,
   );
   const diagnostic = await check(code, 'Point.change');
-  expect(diagnostic?.message).toContain('requires decreases');
+  expect(diagnostic?.message).toContain('Recursion through Point.again is unsupported');
 });
 
 describe('a call in only one operand or branch', () => {
@@ -2373,7 +2404,7 @@ describe('a call in only one operand or branch', () => {
   });
 });
 
-describe('a function with a single return', () => {
+describe('a function that a method calls', () => {
   const helpers = `
 /** @param {number} v @param {number} lo @param {number} hi @returns {number} */
 function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
@@ -2389,6 +2420,17 @@ function width(p) { return p.x; }
 function again(v) { return again(v); }
 /** @param {number} v @returns {number} */
 function two(v) { if (v > 0) return v; return 0; }
+/** @param {number} v @returns {number} */
+function steps(v) { let sum = 0; v = v + 1; for (let i = 0; i < 3; i++) sum += 1; return sum + v; }
+/** @param {number} v @returns {number} */
+function calls(v) { const w = two(v); return w + two(1); }
+/** @param {Point} p @returns {number} */
+function cleared(p) { p.clear(); return p.x; }
+let total = 0;
+/** @param {number} v @returns {number} */
+function count(v) { total = total + v; return total; }
+/** @param {number} v @returns {number} */
+function nested(v) { function inner() { return v; } return inner(); }
 /** @param {number} v */
 function untyped(v) { return v; }
 /** @param {number} v @param {number} [by=2] @returns {number} */
@@ -2412,6 +2454,14 @@ function receiver(v) { return this.x; }
     ['an object', '@ensures result', 'this.x = 1; a.x = 2; return width(a) === 2;'],
     ['no result type', '@ensures result', 'return untyped(1) > 0;'],
     ['a default', '@ensures result', 'return times(3) === 6 && times(3, 1) === 3;'],
+    ['two returns', '@ensures result', 'return two(3) === 3 && two(-3) === 0;'],
+    [
+      'a local, a changed parameter and a loop',
+      '@requires a.x === 1; @ensures result && a.x === 1',
+      'return steps(a.x) === 5;',
+    ],
+    ['a function that calls others', '@ensures result', 'return calls(3) === 4;'],
+    ['a method call in a function', '@requires a !== this; @ensures result && a.x === 0', 'return cleared(a) === 0;'],
   ])('verifies: %s', async (_, rule, body) => {
     expect(await check(source(rule, body), 'Point.change')).toBeUndefined();
   });
@@ -2425,6 +2475,15 @@ function receiver(v) { return this.x; }
     ['its own postcondition says nothing', '@ensures result', 'return root(4) === 12;', 'Postcondition'],
     ['its precondition', '@requires a.x > -1; @ensures true', 'return root(a.x) >= 0;', 'Precondition'],
     ['NaN', '@ensures result', 'return inside(clamp(a.x, 0, 1));', 'Postcondition'],
+    ['two returns', '@ensures result', 'return two(a.x) === a.x;', 'Postcondition'],
+    ['a loop', '@requires a.x === 1; @ensures result', 'return steps(a.x) === 4;', 'Postcondition'],
+    [
+      'a method call in a function',
+      '@requires a !== this; @ensures Object.is(a.x, old(a.x))',
+      'return cleared(a) === 0;',
+      'Postcondition',
+    ],
+    ['recursion', '@ensures true', 'return again(1) > 0;', 'Recursion through again is unsupported'],
     ['a branch', '@ensures true', 'return a.x < 0 && root(a.x) > 1;', 'Precondition'],
     ['a numeric type', '@ensures true', 'return next(255) === 256;', ''],
     ['an object', '@ensures result', 'this.x = 1; a.x = 2; return width(this) === 1;', 'Postcondition'],
@@ -2434,12 +2493,12 @@ function receiver(v) { return this.x; }
     if (message === 'Precondition') expect(found!.message).toBe('Precondition failed calling root');
   });
   test.each([
-    ['two returns', 'return two(1) > 0;', 'Expected a pure single-return helper: two'],
     ['a local with its name', 'const root = 1; return root(1) > 0;', 'Only direct calls'],
     ['a later local with its name', 'const v = clamp(1, 2, 3); const clamp = 1; return v > 0;', 'Only direct calls'],
     ['a missing argument', 'return clamp(1, 2) > 0;', 'Expected every argument of clamp'],
     ['a receiver', 'return receiver(1) > 0;', 'ThisKeyword'],
-    ['recursion', 'return again(1) > 0;', 'Expected a pure single-return helper: again'],
+    ['a module variable', 'return count(1) > 0;', 'Assignment only supported'],
+    ['a nested function', 'return nested(1) > 0;', 'FunctionDeclaration'],
   ])('stays unsupported: %s', async (_, body, message) => {
     await expect(check(source('@ensures true', body), 'Point.change')).rejects.toThrow(message);
   });

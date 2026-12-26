@@ -76,6 +76,7 @@ These options are used as written:
 | `paths`, `baseUrl`, `rootDirs`                                                                                                                   | Resolve [path aliases](#path-aliases).                                                                                                |
 | `allowImportingTsExtensions`, `rewriteRelativeImportExtensions`                                                                                  | Allow imports that end in `.ts`, `.mts` or `.cts`.                                                                                    |
 | `jsx`, `jsxFactory`, `jsxFragmentFactory`, `jsxImportSource`, `reactNamespace`                                                                   | Check the types of JSX.                                                                                                               |
+| `exactOptionalPropertyTypes`                                                                                                                     | Keep `undefined` in types such as `Required<{ v?: number \| undefined }>`.                                                            |
 
 These options are fixed, because proofs rely on them:
 
@@ -90,13 +91,17 @@ These options are fixed, because proofs rely on them:
 | `moduleDetection`                     | `force` | Each source file is a module.                                                                                              |
 | `noEmit`                              | `true`  | `check` writes nothing. `rts build` has its own `--outDir`.                                                                |
 
+A proof reads every type as `strict` does. In a project without `strictNullChecks`, `tsc` accepts `null` for a parameter `x: number`. No proof covers such a call. Turn the option on in the project, or use [`--checked-exports`](jsdoc.md#check-calls-at-run-time), which tests the arguments.
+
+With `noUncheckedIndexedAccess`, the type that TypeScript infers from a read such as `list[0]` includes `undefined`. RattleScript rejects a function that uses such an inferred type without the option on, as in `x: typeof first` after `const first = list[0]`, or a class with the field `first = list[0]`. Declare the type there. In code and contracts, `list[0]` has the type of an element, and RattleScript proves that the element exists.
+
 All other options have no effect. They fall into three groups:
 
-- **Extra errors,** such as `noUnusedLocals`, `noUncheckedIndexedAccess`, `exactOptionalPropertyTypes` and `noImplicitReturns`. Run `tsc` for these. RattleScript proves array bounds itself.
+- **Extra errors,** such as `noUnusedLocals` and `noImplicitReturns`. Run `tsc` for these.
 - **Output,** such as `outDir`, `declaration`, `sourceMap`, `useDefineForClassFields` and `composite`.
 - **Editor and build speed,** such as `incremental`, `plugins` and `watchOptions`.
 
-`--isolated` and class checks look at one function or method at a time. They use the contracts that `lib` and `types` select, with ES2022 types and no other project option.
+`--isolated` and class checks look at one function or method at a time. They use the contracts that `lib` and `types` select, with ES2022 types, `exactOptionalPropertyTypes` and no other project option.
 
 As in `tsc`, `bigint` literals such as `1n` in code or contracts need `target` ES2020 or later.
 
