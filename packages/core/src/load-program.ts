@@ -23,7 +23,6 @@ import { nativeSources } from './proof-imports.js';
 import { globalTypes, withNumericTypes } from './jsdoc-numeric.js';
 import { annotate, type Rejection } from './jsdoc.js';
 import { MethodSources } from './method-source.js';
-import { contractClass } from './methods.js';
 import { confusedLimit, limitName, hasContractTag } from './contract-expression.js';
 import { contractCalls, globalValues, ownCall } from './module-writes.js';
 import {
@@ -43,7 +42,7 @@ import type { Settings } from './settings.js';
 /** The classes of an ordinary run, which the isolated method checker reads in a second pass. */
 export interface ClassInputs {
   roots: string[];
-  /** Rewritten TypeScript classes, by the path of the generated .js file. */
+  /** Rewritten TypeScript classes, also those that only another class uses, by the path of the generated .js file. */
   generated: ReadonlyMap<string, { text: string; origin: (offset: number) => number; source: ts.SourceFile }>;
   /** The global values of that run, whose declaration files the second pass leaves out. */
   globals: readonly ts.Identifier[];
@@ -190,7 +189,11 @@ function rewriteProgram(
       const [parsing] = format;
       const { languageVersion, impliedNodeFormat } =
         typeof parsing === 'object' ? parsing : { languageVersion: parsing, impliedNodeFormat: undefined };
-      const source = () => parse(path, ...format);
+      const generated = classes?.generated.get(path)?.text;
+      const source = () =>
+        generated === undefined
+          ? parse(path, ...format)
+          : ts.createSourceFile(path, generated, parsing, true, ts.ScriptKind.JS);
       parsedFiles.set(
         path,
         dirname(path) === libraryFolder || bundled.includes(path)
@@ -232,13 +235,14 @@ function rewriteProgram(
     (path) => (dirname(path) === libraryFolder ? readLibrary(basename(path)) : read(path, ts.ScriptTarget.ES2022)),
     // The diagnostics come from the load of the whole program.
     () => (libs ??= loadContracts(readPacks(), packs).libs),
+    classes?.generated,
   );
   // Functions that contracts call by name. Native clauses read only `implies` that way.
   const calls = new Set(native.size ? ['implies'] : []);
   const originals = new Map<string, string>();
   const usage = trackFields && projected ? new Map<string, MethodFields>() : undefined;
   const packSources = new Map<string, ts.SourceFile>();
-  // Project classes from the original source before inserting function contracts.
+  // Files with classes, before the contracts of functions are inserted.
   const classFiles = new Map<string, ts.SourceFile>();
   const annotations = new Map<string, Parsed>();
   const annotationErrors = new Map<string, Rejection>();
@@ -255,11 +259,7 @@ function rewriteProgram(
     if (libraryFiles.has(path)) return libraryFiles.get(path);
     let parsed = native.get(path);
     if (!parsed) {
-      const generated = classes?.generated.get(path)?.text;
-      const original =
-        generated === undefined
-          ? read(path, format, ...args)
-          : ts.createSourceFile(path, generated, format, true, ts.ScriptKind.JS);
+      const original = read(path, format, ...args);
       if (original && definitions.includes(path)) {
         if (projectPacks.has(path)) return annotateDeclarations(packForChecker(original), format);
         packSources.set(path, original);
@@ -268,7 +268,7 @@ function rewriteProgram(
           packForChecker(original, (declared ??= libraryMembers(options, readLibrary))),
         );
       }
-      if (!projected && original && implementationFile(path) && original.statements.some(contractClass))
+      if (!projected && original && implementationFile(path) && original.statements.some(ts.isClassDeclaration))
         classFiles.set(path, original);
       if (original?.isDeclarationFile && !platformFile(original)) return annotateDeclarations(original, format);
       if (!original || original.isDeclarationFile || !implementationFile(path)) return original;

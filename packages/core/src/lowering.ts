@@ -119,11 +119,13 @@ export function marker(checker: ts.TypeChecker, call: ts.CallExpression) {
 }
 
 /** Whether a name is the global undefined, which has no declaration. */
-export const isUndefined = ({ checker }: Lowering, node: ts.Expression, scope: Scope) =>
-  ts.isIdentifier(node) &&
-  node.text === 'undefined' &&
-  !checker.getSymbolAtLocation(node)?.declarations?.length &&
-  !scope.has('#undefined');
+export const isUndefined = (lowering: Lowering, node: ts.Expression, scope: Scope): boolean =>
+  ts.isParenthesizedExpression(node)
+    ? isUndefined(lowering, node.expression, scope)
+    : ts.isIdentifier(node) &&
+      node.text === 'undefined' &&
+      !lowering.checker.getSymbolAtLocation(node)?.declarations?.length &&
+      !scope.has('#undefined');
 
 /** Whether a call stands for a clause in a comment or a .rts file, which runs no code. */
 export const generated = (call: ts.CallExpression) => call.expression.getText().startsWith('__rattlescript_');
@@ -143,7 +145,7 @@ function isGetter(name: ts.Node, checker: ts.TypeChecker): boolean {
 }
 
 /** Whether a call runs in a node, outside the statements in it. Each step of `for...of` calls an iterator. */
-function hasCall(node: ts.Node, checker: ts.TypeChecker): boolean {
+export function hasCall(node: ts.Node, checker: ts.TypeChecker): boolean {
   if (ts.isCallExpression(node) || ts.isNewExpression(node)) return !(ts.isCallExpression(node) && generated(node));
   if (ts.isForOfStatement(node) || ts.isObjectBindingPattern(node)) return true;
   // A Proxy can run code or throw.
@@ -317,6 +319,8 @@ export class Lowering {
   readonly mutable = new Set<string>();
   /** The IR names of the local Maps and Sets in scope. */
   readonly collections = new Set<string>();
+  /** The IR names of the local Dates in scope, whose sort is that of their time value. */
+  readonly dates = new Set<string>();
   /** The library fields that the function or a method contract mentions. */
   readonly fieldsRead = new Set<string>();
   /**
@@ -457,6 +461,7 @@ export class Lowering {
     // These describe a binding of the same name in a scope that has ended.
     this.mutable.delete(name);
     this.collections.delete(name);
+    this.dates.delete(name);
     this.names.set(this.checker.getSymbolAtLocation(id)!, path ?? name);
     return name;
   }

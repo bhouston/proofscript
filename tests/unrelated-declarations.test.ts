@@ -609,6 +609,23 @@ test('contracts of a file that only types are imported from are counted', async 
   expect(both.diagnostics).toHaveLength(1);
 });
 
+test('an invariant of a class that only types are imported from is counted', async () => {
+  const [file, other] = save({
+    'a.ts': `import type { Account } from './b.js';
+export class Teller {
+  /** @ensures result >= 1 */
+  read(p: Account): number { return p.balance; }
+}`,
+    // No new object has this invariant.
+    'b.ts': '/** @invariant this.balance >= 1 */\nexport class Account {\n  balance = 0;\n}',
+  });
+  expect(await verify([file!])).toMatchObject({
+    verified: ['Teller.read'],
+    unchecked: 1,
+    typesOnly: [{ file: other, contracts: 1 }],
+  });
+});
+
 describe('a subclass in another file that overrides a method', () => {
   const get = 'get(): number { return -7; }';
   const load = "import { Counter } from './a.js';\n";

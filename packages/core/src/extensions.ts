@@ -48,6 +48,20 @@ export function pathCandidates(base: string) {
   };
 }
 
+/**
+ * The JavaScript file that a relative import in the file `from` loads. A path without an extension must have one meaning
+ * for every tool. A file named with its extension need not exist.
+ */
+export function importedScript(from: string, name: string): string | undefined {
+  if (!relativePath(name)) return;
+  const path = resolve(dirname(from), name);
+  if (javascriptFile.test(name)) return path;
+  const target = [path, resolve(path, 'index')]
+    .flatMap((stem) => ['.js', '.jsx', '.mjs', '.cjs'].map((extension) => stem + extension))
+    .find((file) => ts.sys.fileExists(file));
+  return target && !pathCandidates(path).rival(target, (file) => ts.sys.fileExists(file)) ? target : undefined;
+}
+
 const methodMark = '#methods';
 /**
  * The file name in the locations of methods lowered from the source itself. An isolated check rewrites the
